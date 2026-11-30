@@ -45,11 +45,12 @@ app.use((_req, res, next) => {
 const corsOrigins = (process.env.CORS_ORIGINS || '').split(',').map((o) => o.trim()).filter(Boolean);
 if (corsOrigins.length) app.use(cors({ origin: corsOrigins }));
 // Corps volumineux uniquement pour les routes de synchronisation ; 1 Mo partout ailleurs.
+app.use('/api/deliveries/import', express.json({ limit: '7mb' }));
 app.use(['/api/sync', '/api/clinical/sync', '/api/clinical/import'], express.json({ limit: '50mb' }));
 app.use(express.json({ limit: '1mb' }));
 app.get('/', (_req,res)=>res.sendFile(path.join(__dirname,'index.html')));
 app.get('/index.html', (_req,res)=>res.sendFile(path.join(__dirname,'index.html')));
-for(const asset of ['clinical-ui.js','clinical-fields.js','dashboard.js','portal.css','dispensation_summary.js','requisitions-ui.js','requisitions-filters.js',
+for(const asset of ['delivery-archive-ui.js','clinical-ui.js','clinical-fields.js','dashboard.js','portal.css','dispensation_summary.js','requisitions-ui.js','requisitions-filters.js',
     'requisition-comparison.js','requisition-comparison-export.js','requisition-comparison.css'])app.get('/'+asset,(_req,res)=>res.sendFile(path.join(__dirname,asset)));
 const exportAssets = {
     'requisition-pdf.js': ['jspdf', 'jspdf.umd.min.js'],
@@ -116,6 +117,7 @@ const NEON_COLUMNS = {
 };
 
 const clinical=require('./clinical-api')(app,pool,DATABASE_URL,Object.keys(NEON_COLUMNS));
+const deliveryImport = require('./delivery-import');
 require('./requisitions-api').installRequisitions(app, pool);
 
 function normalizeRecord(table, record) {
@@ -245,16 +247,19 @@ app.post('/api/sync/bulk-upsert', async (req, res) => {
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
+        if (table === 'livraisons_district' && records.length) await deliveryImport.lock(client);
         let imported = 0;
         for (let i = 0; i < records.length; i += 250) {
-            imported += await upsertRecordBatch(client, table, records.slice(i, i + 250));
+            const batch = records.slice(i, i + 250);
+            if (table === 'livraisons_district') await deliveryImport.reconcileLocal(client, batch);
+            imported += await upsertRecordBatch(client, table, batch);
         }
         await client.query('COMMIT');
         res.json({ ok: true, table, imported });
     } catch (err) {
         await client.query('ROLLBACK').catch(() => {});
         console.error(`Erreur bulk ${table}:`, err.message);
-        res.status(500).json({ ok: false, table, error: err.message });
+        res.status(err.status || 500).json({ ok: false, table, error: err.message });
     } finally {
         client.release();
     }

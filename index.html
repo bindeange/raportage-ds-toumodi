@@ -181,6 +181,15 @@
         <div id="clinical-home" class="no-disp"></div>
         <!-- Liste des rapports -->
         <div id="agent-home">
+            <button type="button" id="archive-open" class="btn-small">Archives</button>
+            <dialog id="report-archive">
+                <form id="archive-form">
+                    <div class="section-heading"><h2>Archives des rapports de stock</h2><button type="button" id="archive-close">Fermer</button></div>
+                    <label>Mois du rapport <input id="archive-month" type="month" required></label>
+                    <button class="primary-action" type="submit">Télécharger le PDF</button>
+                    <p id="archive-status" role="status"></p>
+                </form>
+            </dialog>
             <h3 style="color:var(--primary); border-bottom:2px solid var(--success); padding-bottom:5px;">Mes rapports a saisir</h3>
             <div class="table-scroll">
                 <table>
@@ -300,11 +309,31 @@
             </div>
 
             <div id="district-livraisons-view" class="no-disp">
+                <section id="delivery-import-page" hidden aria-labelledby="delivery-import-heading">
+                    <div class="section-heading"><h3 id="delivery-import-heading" tabindex="-1">Importer des livraisons Excel</h3><button type="button" id="delivery-import-back">Retour aux livraisons</button></div>
+                    <p>Dans la première feuille, utilisez les en-têtes Code produit, Structure, Quantité et Date de livraison. Saisissez les codes avec des zéros initiaux au format texte. La DCI est recherchée dans le catalogue.</p>
+                    <label>Fichier Excel <input type="file" id="delivery-import-file" accept=".xlsx"></label>
+                    <button type="button" id="delivery-import-analyze">Analyser le fichier</button>
+                    <div id="delivery-import-review" hidden>
+                        <div class="form-actions">
+                            <button type="button" id="delivery-import-filter" aria-pressed="false">Codes produits inconnus ou ambigus</button>
+                            <button type="button" id="delivery-import-submit" class="primary-action">Importer la sélection</button>
+                        </div>
+                        <div class="table-scroll"><table>
+                            <thead><tr><th>Importer</th><th>Ligne</th><th>Code produit</th><th>DCI</th><th>Structure</th><th>Quantité</th><th>Date de livraison</th><th>Contrôle</th></tr></thead>
+                            <tbody id="delivery-import-rows"></tbody>
+                        </table></div>
+                        <div class="pagination"><button type="button" id="delivery-import-prev">Précédent</button><span id="delivery-import-count"></span><button type="button" id="delivery-import-next">Suivant</button></div>
+                    </div>
+                    <p id="delivery-import-status" role="status"></p>
+                </section>
+                <div id="delivery-list-page">
                 <div class="district-filters">
                     <label><b>PERIODE :</b><select id="livraisons-period" onchange="loadDistrictLivraisons()"></select></label>
                     <label><b>ESPC :</b><select id="livraisons-espc" onchange="loadDistrictLivraisons()"></select></label>
                     <label><b>PROGRAMME :</b><select id="livraisons-programme" onchange="loadDistrictLivraisons()"></select></label>
                     <button class="btn-small" style="background:var(--accent);" onclick="loadDistrictLivraisons()">Actualiser</button>
+                    <button class="btn-small" type="button" id="delivery-import-open">Importer un fichier Excel</button>
                     <button class="btn-small" style="background:var(--danger);" onclick="deleteDistrictLivraisonsPeriod()">Supprimer livraisons periode</button>
                 </div>
                 <div class="dashboard-wrap">
@@ -324,6 +353,7 @@
                         </thead>
                         <tbody id="livraisons-body"></tbody>
                     </table>
+                </div>
                 </div>
             </div>
 
@@ -419,6 +449,7 @@
 <script src="/dispensation_summary.js"></script>
 <script src="/clinical-fields.js?v=20260920"></script>
 <script src="/clinical-ui.js?v=20260920"></script>
+<script src="/delivery-archive-ui.js"></script>
 <script src="/requisitions-filters.js?v=1"></script>
 <script src="/requisitions-ui.js?v=filtres"></script>
 <link rel="stylesheet" href="/requisition-comparison.css">
@@ -893,6 +924,8 @@ async function showDistrictBilanView() {
 
 async function showDistrictLivraisonsView() {
     setDistrictTab('livraisons');
+    document.getElementById('delivery-import-page').hidden = true;
+    document.getElementById('delivery-list-page').hidden = false;
     await loadDistrictEspcs();
     fillDistrictPeriodSelect('livraisons-period');
     if (!document.getElementById('livraisons-espc').innerHTML.trim()) {

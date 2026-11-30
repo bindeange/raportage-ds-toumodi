@@ -33,6 +33,17 @@ module.exports=function installClinical(app,pool,databaseUrl,legacyTables){
  app.use('/api',async(req,res,next)=>{try{await ready;const token=String(req.headers.authorization||'').replace(/^Bearer /,'');const [p,sig]=token.split('.');if(!p||!safeEqual(sig,crypto.createHmac('sha256',signingKey).update(p).digest('base64url')))throw fail('Connexion requise.',401);let data;try{data=JSON.parse(Buffer.from(p,'base64url'));}catch{throw fail('Session invalide.',401);}if(data.exp<Date.now())throw fail('Session expirée.',401);const actor=await actorById(data.id);if(!allowed(actor))throw fail('Accès refusé.',403);req.clinicalActor=actor;if(!req.path.startsWith('/clinical/')&&req.path!=='/query'&&actor.role!=='ADMIN')throw fail('Accès réservé au district.',403);next();}catch(e){res.status(e.status||503).json({ok:false,error:e.status?e.message:'Service en cours de démarrage.'});}});
  async function scope(req){const requested=String(req.body?.code_dhis2??req.query?.code_dhis2??'').trim(),a=req.clinicalActor;if(a.role!=='ADMIN'&&requested!==String(a.code_dhis2||''))throw fail('Accès limité aux patients de votre structure.',403);const q=await pool.query("SELECT id,nom_entite,role,code_structure,code_dhis2 FROM entites WHERE code_dhis2=$1 AND role='USER' AND upper(nom_entite) NOT LIKE '%ICCM%' AND upper(coalesce(code_structure,'')) NOT LIKE '%ICCM%'",[requested]);if(q.rows.length!==1)throw fail('Structure DHIS2 introuvable ou ambiguë.');return q.rows[0];}
  function period(b){const m=Number(b.mois),y=Number(b.annee);if(!Number.isInteger(m)||m<1||m>12||!Number.isInteger(y)||y<2020||y>2100)throw fail('Période invalide.');return[m,y];}
+ app.post('/api/deliveries/import',route(async(req,res)=>{
+  if(req.clinicalActor.role!=='ADMIN')throw fail('Accès réservé au district.',403);
+  res.json(await require('./delivery-import').importDeliveries(pool,req.body));
+ }));
+ app.get('/api/clinical/report-archive',route(async(req,res)=>{
+  const actor=req.clinicalActor;
+  if(actor.role!=='USER')throw fail('Accès réservé aux structures.',403);
+  const [m,y]=period(req.query),pdf=await require('./report-archive').readArchive(pool,actor,m,y);
+  if(!pdf)throw fail('Aucun rapport de stock enregistré pour ce mois.',404);
+  res.attachment(`rapports-${y}-${String(m).padStart(2,'0')}.pdf`).type('application/pdf').send(pdf);
+ }));
  async function reports(client,s,m,y){return(await client.query('SELECT * FROM clinical_reports WHERE code_dhis2=$1 AND (annee<$2 OR (annee=$2 AND mois<=$3)) ORDER BY annee,mois',[s.code_dhis2,y,m])).rows;}
  const listStructures=async actor=>actor.role==='ADMIN'?(await pool.query("SELECT id,nom_entite,role,code_structure,code_dhis2 FROM entites WHERE role='USER' AND upper(nom_entite) NOT LIKE '%ICCM%' AND upper(coalesce(code_structure,'')) NOT LIKE '%ICCM%' AND nom_entite NOT ILIKE 'ASC:%' ORDER BY nom_entite")).rows:[actor];
  // Données de session : uniquement après connexion (un ESPC ne reçoit que sa propre structure).
@@ -65,6 +76,37 @@ module.exports=function installClinical(app,pool,databaseUrl,legacyTables){
   res.json({ok:true,scope:a.role==='ADMIN'?'district':'structure',...stats.build({structures,reports,m,y})});
  }));
  function refDateFor(m,y){const monthEnd=new Date(Date.UTC(y,m,0)).toISOString().slice(0,10),today=new Date().toISOString().slice(0,10);return today<monthEnd?today:monthEnd;}
+ app.post('/api/clinical/base',route(async(req,res)=>{
+  if(req.clinicalActor.role!=='ADMIN')throw fail('Accès réservé au district.',403);
+  const [m,y]=period(req.body),ref=refDateFor(m,y);
+  const structures=(await listStructures(req.clinicalActor)).filter(s=>s.code_dhis2);
+  const {rows: history}=await pool.query(`SELECT code_dhis2,mois,annee,revision,rows_json FROM clinical_reports
+   WHERE code_dhis2=ANY($1::text[]) AND (annee,mois)<=($2,$3) ORDER BY annee,mois`,[structures.map(s=>s.code_dhis2),y,m]);
+  const byStructure=new Map(structures.map(s=>[s.code_dhis2,[]]));
+  for(const record of history)byStructure.get(record.code_dhis2).push(record);
+  const {rows: options}=await pool.query('SELECT payload FROM clinical_options WHERE id=1');
+  const rows=structures.flatMap(s=>{
+   const records=byStructure.get(s.code_dhis2),target=records.find(r=>Number(r.mois)===m&&Number(r.annee)===y);
+   const monthly=new Set((target?.rows_json||[]).map(r=>r.patient_code));
+   return model.snapshot(records,m,y)
+    .map(r=>({...r,structure:s.nom_entite,code_dhis2:s.code_dhis2,revision:target?.revision||0,
+      monthly:monthly.has(r.patient_code),status:fields.status(r,ref)}))
+    .sort((a,b)=>String(a.patient_code).localeCompare(String(b.patient_code),'fr'));
+  });
+  if(!req.body.export)return res.json({ok:true,rows,structures,options:options[0]?.payload||{}});
+  const {structure='',status='',search=''}=req.body.filters||{};
+  const keys=Object.keys(fields.fields),needle=String(search).trim().toLocaleLowerCase('fr');
+  const selected=rows.filter(r=>(!structure||r.code_dhis2===structure)&&(!status||r.status===status)
+    &&(!needle||[r.structure,r.status,...keys.map(k=>r[k])].some(v=>String(v??'').toLocaleLowerCase('fr').includes(needle))));
+  const book=new (require('exceljs').Workbook)(),sheet=book.addWorksheet('File active',{views:[{state:'frozen',ySplit:1}]});
+  sheet.addRow(['Structure','Statut',...keys.map(k=>fields.fields[k][0])]);
+  for(const r of selected)sheet.addRow([r.structure,r.status,...keys.map(k=>r[k]??'')]);
+  sheet.autoFilter={from:{row:1,column:1},to:{row:selected.length+1,column:keys.length+2}};
+  sheet.getRow(1).font={bold:true};
+  sheet.columns.forEach((column,i)=>{column.width=i<3?28:23;});
+  res.attachment(`file-active-${y}-${String(m).padStart(2,'0')}.xlsx`)
+   .type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').send(Buffer.from(await book.xlsx.writeBuffer()));
+ }));
  // Vue combinée district : fusionne tous les patients de toutes les structures rattachées, par code (hors AES/MOBILE).
  // Lecture seule — un patient se modifie toujours depuis sa propre structure.
  async function districtPatients(structures,m,y){
