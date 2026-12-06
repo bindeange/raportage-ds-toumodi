@@ -12,12 +12,13 @@ module.exports=function installClinical(app,pool,databaseUrl,legacyTables){
  const ready=(async()=>{
   await pool.query(`ALTER TABLE entites ADD COLUMN IF NOT EXISTS code_dhis2 text;
    CREATE TABLE IF NOT EXISTS clinical_reports(code_dhis2 text NOT NULL,mois integer NOT NULL,annee integer NOT NULL,rows_json jsonb NOT NULL DEFAULT '[]',summary_json jsonb,status text NOT NULL DEFAULT 'BROUILLON',revision integer NOT NULL DEFAULT 1,updated_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(code_dhis2,mois,annee));
-   CREATE TABLE IF NOT EXISTS clinical_options(id integer PRIMARY KEY DEFAULT 1,payload jsonb NOT NULL);`);
+   CREATE TABLE IF NOT EXISTS clinical_options(id integer PRIMARY KEY DEFAULT 1,payload jsonb NOT NULL);
+   CREATE TABLE IF NOT EXISTS pnls_dhis2_links(code_dhis2 text PRIMARY KEY, pnls_id text NOT NULL UNIQUE);`);
   // The legacy SQL endpoint uses a separate login that has no access to patient tables or passwords.
   const role='reporting_legacy_api',pw=crypto.createHmac('sha256',signingKey).update('legacy-db-login').digest('hex');
   await pool.query(`DO $$ BEGIN CREATE ROLE ${role} LOGIN NOINHERIT; EXCEPTION WHEN duplicate_object THEN NULL; END $$; ALTER ROLE ${role} PASSWORD '${pw}'; GRANT USAGE ON SCHEMA public TO ${role};`);
   for(const table of legacyTables){if(['entites','parametres'].includes(table))continue;if(!(await pool.query('SELECT to_regclass($1) AS name',[table])).rows[0].name)continue;await pool.query(`GRANT SELECT ON TABLE public.${table} TO ${role}`);if(['rapports','rapport_stock_details','rapport_indicateurs'].includes(table)){await pool.query(`GRANT INSERT,UPDATE,DELETE ON TABLE public.${table} TO ${role}`);const q=await pool.query('SELECT pg_get_serial_sequence($1,$2) AS seq',[table,'id']);if(q.rows[0]?.seq)await pool.query(`GRANT USAGE,SELECT ON SEQUENCE ${q.rows[0].seq} TO ${role}`);}}
-  await pool.query(`GRANT SELECT(id,nom_entite,login,role,code_structure,code_dhis2) ON entites TO ${role}; REVOKE ALL ON clinical_reports,clinical_options FROM PUBLIC,${role};`);
+  await pool.query(`GRANT SELECT(id,nom_entite,login,role,code_structure,code_dhis2) ON entites TO ${role}; REVOKE ALL ON clinical_reports,clinical_options,pnls_dhis2_links FROM PUBLIC,${role};`);
   const url=new URL(databaseUrl);url.username=role;url.password=pw;legacyPool=new Pool({connectionString:url.toString(),ssl:{rejectUnauthorized:false}});
  })();ready.catch(e=>console.error('Clinical initialization failed:',e.message));
  const allowed=s=>s&&s.role==='ADMIN'||s&&s.role==='USER'&&!/ICCM/i.test((s.nom_entite||'')+' '+(s.code_structure||''));
@@ -318,15 +319,54 @@ function evaluateImport(rawRows,known,monthlyRows,opts,m,y,origin){
  const periodKey=(m,y)=>y+'-'+String(m).padStart(2,'0');
  const {reader:pnlsReader}=require('./pnls-sync');
  const pnlsDirectory=require('./pnls-download');
+ function configuredPnlsLinks(){
+  let links;
+  try{links=JSON.parse(process.env.PNLS_STRUCTURE_IDS||'{}');}
+  catch{throw fail('Le paramètre PNLS_STRUCTURE_IDS est invalide.',503);}
+  if(!links||Array.isArray(links)||typeof links!=='object')throw fail('Le paramètre PNLS_STRUCTURE_IDS doit associer les codes DHIS2 aux identifiants PNLS-CI.',503);
+  const ids=Object.values(links).map(String);
+  if(new Set(ids).size!==ids.length||ids.some(id=>!/^[1-9][0-9]{0,9}$/.test(id))){
+   throw fail('Identifiants PNLS-CI invalides ou répétés dans PNLS_STRUCTURE_IDS.',503);
+  }
+  return links;
+ }
+ async function pnlsIdByDhis2(code){
+  const links=configuredPnlsLinks();
+  const {rows}=await pool.query('SELECT pnls_id FROM pnls_dhis2_links WHERE code_dhis2=$1',[code]);
+  const id=String(rows[0]?.pnls_id??(Object.hasOwn(links,code)?links[code]:''));
+  if(!id)return '';
+  if(Object.entries(links).some(([other,configured])=>other!==code&&String(configured)===id))throw fail('Cet identifiant PNLS-CI est déjà rattaché à un autre code DHIS2.',409);
+  const {rows:others}=await pool.query('SELECT code_dhis2 FROM pnls_dhis2_links WHERE pnls_id=$1 AND code_dhis2<>$2',[id,code]);
+  if(others.length)throw fail('Cet identifiant PNLS-CI est déjà rattaché à un autre code DHIS2.',409);
+  return id;
+ }
+ app.get('/api/clinical/pnls/link',route(async(req,res)=>{
+  if(req.clinicalActor.role!=='ADMIN')throw fail('Accès district requis.',403);
+  const structure=await scope(req);
+  res.json({ok:true,id:await pnlsIdByDhis2(structure.code_dhis2)});
+ }));
+ app.post('/api/clinical/pnls/link',route(async(req,res)=>{
+  if(req.clinicalActor.role!=='ADMIN')throw fail('Accès district requis.',403);
+  const structure=await scope(req);
+  const code=structure.code_dhis2,id=String(req.body.pnls_id||'');
+  if(!pnlsDirectory.directory.some(([key])=>key===id))throw fail('Sélectionnez un établissement PNLS-CI de Toumodi.');
+  if(Object.entries(configuredPnlsLinks()).some(([other,configured])=>other!==code&&String(configured)===id)){
+   throw fail('Cet établissement PNLS-CI est déjà rattaché à un autre code DHIS2.',409);
+  }
+  try{
+   await pool.query('INSERT INTO pnls_dhis2_links(code_dhis2,pnls_id) VALUES($1,$2) ON CONFLICT(code_dhis2) DO UPDATE SET pnls_id=EXCLUDED.pnls_id',[code,id]);
+  }catch(error){
+   if(error.code==='23505')throw fail('Cet établissement PNLS-CI est déjà rattaché à un autre code DHIS2.',409);
+   throw error;
+  }
+  res.json({ok:true,id});
+ }));
  async function syncPnlsStructure(req,structure,m,y,download,opts){
   const stored=await reports(pool,structure,m,y);
   if(stored.some(r=>r.mois===m&&r.annee===y))return {status:'existing'};
-  let mapping;
-  try{mapping=JSON.parse(process.env.PNLS_STRUCTURE_IDS||'{}');}
-  catch{throw fail('Le paramètre PNLS_STRUCTURE_IDS est invalide.',503);}
   const key=structure.code_dhis2;
-  const id=String(Object.hasOwn(mapping||{},key)?mapping[key]:pnlsDirectory.match(structure.nom_entite));
-  if(!pnlsDirectory.url(id,m,y))return {status:'unmapped',message:'Structure sans correspondance PNLS-CI : « '+structure.nom_entite+' » (code '+key+'). Associez-la avec PNLS_STRUCTURE_IDS.'};
+  const id=await pnlsIdByDhis2(key);
+  if(!id)return {status:'unmapped',message:'Aucune correspondance PNLS-CI pour le code DHIS2 '+key+'.'};
   const data=await download(id,m,y);
   let parsed;
   try{parsed=await importer.parseWorkbook(data,{includeMetadata:true});}

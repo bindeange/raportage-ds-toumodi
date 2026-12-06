@@ -143,11 +143,11 @@ test('synchronisation sur export : valide le transmis, conserve le local en brou
 });
 
 test('le téléchargement PNLS-CI demande le dernier import de la bonne structure et du bon mois',()=>{
- const {directory,match,url}=require('./pnls-download');
+ const {directory,url}=require('./pnls-download');
  assert.equal(directory.length,54);
- assert.equal(match('HG public de Toumodi'),'2116');
- assert.equal(match('Clinique Medical Tabitha'),'9203');
- assert.equal(match('Tabitha'),'');
+
+
+
  assert.equal(url('9202',12,2026),'https://fileactive-pnlsci.bluesquare.org/active_list/patient_list_upload_format/9202/2026-12/?mode=last_import&format=xls');
  assert.equal(url('2116',1,2027).includes('/2116/2027-01/'),true);
  assert.equal(url('2116',13,2026),'');
@@ -182,4 +182,37 @@ test('une réponse de connexion PNLS-CI ne passe jamais pour un registre vide',a
  await assert.rejects(get('2116',12,2026),/n’a pas fourni de classeur/);
  const missing=reader(async()=>assert.fail('aucun appel attendu'),{});
  await assert.rejects(missing('2116',12,2026),/Configurez les accès/);
+});
+
+test('le rattachement PNLS-CI est enregistré et lu par le code DHIS2 exact',async()=>{
+ const routes=new Map(), linked=new Map();
+ const register=(path,handler)=>routes.set(path,handler);
+ const structure={code_dhis2:'Abc123XyZ99',nom_entite:'HG PUBLIC de TOUMODI',code_structure:'12345'};
+ const pool={async query(sql,args){
+  if(sql.includes('SELECT id,nom_entite,role'))return {rows:args?.[0]===structure.code_dhis2?[structure]:[]};
+  if(sql.includes('SELECT pnls_id FROM pnls_dhis2_links'))return {rows:linked.has(args[0])?[{pnls_id:linked.get(args[0])}]:[]};
+  if(sql.includes('INSERT INTO pnls_dhis2_links')){linked.set(args[0],args[1]);return {rows:[]};}
+  return {rows:[]};
+ }};
+ const saved=process.env.PNLS_STRUCTURE_IDS;
+ delete process.env.PNLS_STRUCTURE_IDS;
+ try{
+  installClinical({get:(path,fn)=>register('GET '+path,fn),post:(path,fn)=>register('POST '+path,fn),use(){}},pool,'postgres://example:example@localhost/test',[]);
+  async function call(method,path,role='ADMIN',input={}){
+   const endpoint=routes.get(method+' /api/clinical/pnls/'+path);
+   const res={code:200,set(){},status(n){this.code=n;return this;},json(data){this.data=data;}};
+   await endpoint({clinicalActor:{role,code_dhis2:structure.code_dhis2},[method==='GET'?'query':'body']:{code_dhis2:structure.code_dhis2,...input}},res);
+   return res;
+  }
+  const missing=await call('POST','sync-month','ADMIN',{mois:12,annee:2026});
+  assert.equal(missing.data.status,'unmapped');
+  assert.match(missing.data.message,/Abc123XyZ99/);
+  assert.equal((await call('POST','link','USER',{pnls_id:'2116'})).code,403);
+  assert.equal((await call('POST','link','ADMIN',{pnls_id:'2116'})).data.id,'2116');
+  structure.nom_entite='Nom modifié';
+  assert.equal((await call('GET','link')).data.id,'2116');
+  assert.equal((await call('GET','link','ADMIN',{code_dhis2:'abc123xyz99'})).code,400);
+ }finally{
+  if(saved===undefined)delete process.env.PNLS_STRUCTURE_IDS;else process.env.PNLS_STRUCTURE_IDS=saved;
+ }
 });
