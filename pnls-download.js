@@ -61,9 +61,28 @@
     ];
     const normalize=name=>String(name||'').normalize('NFD').replace(/\p{Mark}/gu,'')
         .toUpperCase().replace(/[^A-Z0-9]/g,'');
+    const noise=new Set(['ESPC','CSR','CSU','CSUS','CSRD','CSRDM','CSUD','CSUDM','CSRI','DM','D','I','PUBLIC','PRIVE',
+        'PRIV','PV','DE','DU','DES','LA','LE','LES','DIST','DISTRICT','CS','CSURB','CSRUR']);
+    const plain=name=>String(name||'').normalize('NFD').replace(/\p{Mark}/gu,'').toUpperCase();
+    // Cœur du nom : sans type de structure, statut ni parenthèse « (dist. TOUMODI) ».
+    const core=name=>plain(name).replace(/\([^)]*\)/g,' ').split(/[^A-Z0-9]+/)
+        .filter(t=>t&&!noise.has(t)).join('');
+    const family=name=>(plain(name).match(/\b(CSUS|CSU|CSR|HG|INF|CLINIQUE|CENTRE|MATERNITE|CABINET|ESPC)\b/)||[])[1]||'';
     function match(name){
-        const candidates=directory.filter(([,label])=>normalize(label)===normalize(name));
-        return candidates.length===1?candidates[0][0]:'';
+        const exact=directory.filter(([,label])=>normalize(label)===normalize(name));
+        if(exact.length===1)return exact[0][0];
+        const key=core(name);
+        if(key.length<3)return '';
+        const same=directory.filter(([,label])=>core(label)===key);
+        if(same.length===1)return same[0][0];
+        if(same.length>1){
+            const kind=family(name);
+            const byKind=kind?same.filter(([,label])=>family(label)===kind):[];
+            return byKind.length===1?byKind[0][0]:'';
+        }
+        if(key.length<5)return '';
+        const near=directory.filter(([,label])=>{const c=core(label);return c.includes(key)||key.includes(c)&&c.length>=5;});
+        return near.length===1?near[0][0]:'';
     }
     function url(id,month,year){
         if(!directory.some(([key])=>key===id)||!Number.isInteger(month)||month<1||month>12||

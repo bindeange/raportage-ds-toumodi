@@ -326,7 +326,7 @@ function evaluateImport(rawRows,known,monthlyRows,opts,m,y,origin){
   catch{throw fail('Le paramètre PNLS_STRUCTURE_IDS est invalide.',503);}
   const key=structure.code_dhis2;
   const id=String(Object.hasOwn(mapping||{},key)?mapping[key]:pnlsDirectory.match(structure.nom_entite));
-  if(!pnlsDirectory.url(id,m,y))return {status:'unmapped',message:'Structure sans correspondance PNLS-CI.'};
+  if(!pnlsDirectory.url(id,m,y))return {status:'unmapped',message:'Structure sans correspondance PNLS-CI : « '+structure.nom_entite+' » (code '+key+'). Associez-la avec PNLS_STRUCTURE_IDS.'};
   const data=await download(id,m,y);
   let parsed;
   try{parsed=await importer.parseWorkbook(data,{includeMetadata:true});}
