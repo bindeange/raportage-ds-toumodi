@@ -1,7 +1,6 @@
 const regimes=['ABC/3TC/ATV-r','ABC/3TC/DTG','ABC/3TC/EFV','ABC/3TC/LPV-r','ABC/3TC/NVP','AZT/3TC/ABC','AZT/3TC/ATV-r','AZT/3TC/DTG','AZT/3TC/EFV','AZT/3TC/LPV-r','AZT/3TC/TDF','TDF/3TC/ATV-r','TDF/3TC/DTG','TDF/3TC/EFV','TDF/3TC/LPV-r'];
 const truth=v=>[true,1,'1','t','true','Oui','oui'].includes(v);
-const SPECIAL_CODES=['AES','MOBILE'];
-const isSpecialCode=c=>SPECIAL_CODES.includes(String(c||'').trim().toUpperCase());
+const {isSpecialCode,SPECIAL_CODES}=require('./clinical-fields');
 // Enfant sous prophylaxie (code se terminant par e1 à e10) : hors file active, comme AES/MOBILE.
 // Un code se terminant par « e » seul (sans chiffre) est un enfant sous trithérapie : compté normalement.
 const isProphylaxisChild=c=>/^.*\d[eE](?:10|[1-9])$/.test(String(c||'').trim());

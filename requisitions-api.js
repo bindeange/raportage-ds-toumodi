@@ -1,3 +1,4 @@
+const { readDistrictStock } = require('./district-stock');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -58,7 +59,7 @@ async function graphql(query, variables, token, signal) {
     } catch {
         throw error('mSupply ne répond pas. Réessayez.', 502);
     }
-    if (result.errors?.length || !result.data) throw error('mSupply a refusé la lecture des réquisitions.', 502);
+    if (result.errors?.length || !result.data) throw error('mSupply a refusé la requête.', 502);
     return result.data;
 }
 
@@ -96,7 +97,7 @@ function requisitionRows(requisition, bounds) {
     });
 }
 
-async function readRequisitions(username, password, bounds) {
+async function connectMsupply(username, password) {
     const store = process.env.MSUPPLY_STORE_ID || defaultStore;
     const signal = AbortSignal.timeout(75000);
     const { authToken } = await graphql(loginQuery, { username, password }, null, signal);
@@ -104,6 +105,18 @@ async function readRequisitions(username, password, bounds) {
     if (!authToken.user?.stores?.nodes?.some(item => item.id === store)) {
         throw error('Ce compte mSupply ne donne pas accès au magasin du district.', 403);
     }
+    return { store, query: (operation, variables) => graphql(operation, variables, authToken.token, signal) };
+}
+
+function credentials(body) {
+    const { username, password } = body || {};
+    if (typeof username !== 'string' || !username.trim() || username.length > 200 ||
+        typeof password !== 'string' || !password || password.length > 512) throw error('Saisissez vos accès mSupply.');
+    return [username.trim(), password];
+}
+
+async function readRequisitions(username, password, bounds) {
+    const { store, query } = await connectMsupply(username, password);
     const lastDay = new Date(new Date(bounds.end).getTime() - 86400000).toISOString().slice(0, 10);
     const filter = { type: { equalTo: 'RESPONSE' }, createdDatetime: {
         afterOrEqualTo: bounds.start, beforeOrEqualTo: `${lastDay}T23:59:59.999999Z`
@@ -112,7 +125,7 @@ async function readRequisitions(username, password, bounds) {
     const rows = [];
     let expected;
     do {
-        const { requisitions } = await graphql(listQuery, { store, filter, page: { first: 20, offset: ids.size } }, authToken.token, signal);
+        const { requisitions } = await query(listQuery, { store, filter, page: { first: 20, offset: ids.size } });
         expected ??= requisitions?.totalCount;
         if (!Number.isInteger(expected) || expected < 0 || requisitions?.totalCount !== expected ||
             !Array.isArray(requisitions.nodes) || (!requisitions.nodes.length && ids.size < expected)) {
@@ -179,6 +192,34 @@ function installRequisitions(app, pool) {
             medicament_id: row.medicament_id, requisition_number: row.requisition_number, values: row.fields.slice(4, 10)
         })) });
     }, false));
+    app.get('/api/stock-information', route(async (req, res) => {
+        const month = period(req.query.month).start.slice(0, 10);
+        const structure = Number(req.query.structure);
+        if (!Number.isInteger(structure) || structure <= 0 || structure > 2147483647) {
+            throw error('Structure invalide.');
+        }
+        const { rows } = await pool.query(
+            `SELECT * FROM (${comparisonSql.trim().replace(/;$/, '')}) stocks WHERE structure_id=$3 AND mapping_issue IS NULL`,
+            [month, month, structure]);
+        const validated = new Set(['Valide', 'Validé', 'VALIDE', 'VALIDÉ']);
+        res.json({ok:true,rows:rows.flatMap(row => {
+            const report = row.physical?.find(source => validated.has(source.status));
+            const requisition = row.msupply?.[0];
+            if (!report && !requisition) return [];
+            return [{ code:row.code, product:row.item, programme:row.programme,
+                report:report ? { quantity:report.values[3], date:report.date } : null,
+                requisition:requisition ? { quantity:requisition.values[3], number:requisition.number,
+                    date:requisition.created, status:requisition.status } : null }];
+        })});
+    }));
+    app.post('/api/stock-information/district', route(async (req, res) => {
+        const { store, query } = await connectMsupply(...credentials(req.body));
+        try {
+            res.json({ ok: true, ...await readDistrictStock(query, store) });
+        } catch (err) {
+            throw error(err.message, 502);
+        }
+    }));
     app.get('/api/requisitions/comparison', route(async (req, res) => {
         const { start } = period(req.query.month);
         const month = start.slice(0, 10);
@@ -193,10 +234,8 @@ function installRequisitions(app, pool) {
         res.json({ ok: true, month: req.query.month, rows });
     }));
     app.post('/api/requisitions/import', route(async (req, res) => {
-        const { month, username, password } = req.body || {};
-        const bounds = period(month);
-        if (typeof username !== 'string' || !username.trim() || username.length > 200 ||
-            typeof password !== 'string' || !password || password.length > 512) throw error('Saisissez vos accès mSupply.');
+        const bounds = period(req.body?.month);
+        const [username, password] = credentials(req.body);
         const importedAt = new Date().toISOString();
         const { rows, count } = await readRequisitions(username.trim(), password, bounds);
         const client = await pool.connect();

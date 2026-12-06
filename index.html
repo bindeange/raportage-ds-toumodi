@@ -13,7 +13,10 @@
         select, input { width: 100%; padding: 12px; margin: 8px 0; border: 1px solid #ccc; border-radius: 8px; box-sizing: border-box; font-size: 14px; }
         button { padding: 12px 20px; border: none; border-radius: 8px; cursor: pointer; font-weight: bold; transition: 0.3s; }
         .btn-login { background: var(--success); color: white; width: 100%; font-size: 16px; }
-        .btn-small { color:white; padding:6px 14px; }
+        .btn-small { color:#173c31; background:#eaf1ed; border:1px solid #a5b8ae; padding:6px 14px; }
+        .btn-small[style*="background"] { color:#101817; }
+        .btn-small[style*="#34495e"] { color:#fff; }
+        #stock-info-form [hidden] { display:none; }
         .district-menu { display:flex; gap:10px; margin-bottom:15px; flex-wrap:wrap; }
         .district-menu button { background:#ecf0f1; color:var(--primary); border:1px solid #ccd1d1; }
         .district-menu button.active { background:var(--primary); color:white; }
@@ -181,6 +184,7 @@
         <div id="clinical-home" class="no-disp"></div>
         <!-- Liste des rapports -->
         <div id="agent-home">
+            <button type="button" class="primary-action" onclick="showArvDispensation()">Saisir la dispensation ARV</button>
             <button type="button" id="archive-open" class="btn-small">Archives</button>
             <dialog id="report-archive">
                 <form id="archive-form">
@@ -209,10 +213,12 @@
                 <button id="district-tab-livraisons" onclick="showDistrictLivraisonsView()">Livraisons</button>
                 <button id="district-tab-requisitions" onclick="showDistrictRequisitions()">Réquisitions</button>
                 <button id="district-tab-requisition-comparison" onclick="showDistrictRequisitionComparison()">Écarts mSupply</button>
+                <button id="district-tab-information" onclick="showDistrictInformation()">INFORMATIONS</button>
                 <button id="district-tab-period" onclick="showPeriodManager()">Periode</button>
                 <button id="district-tab-passwords" onclick="showPasswordManager()">Mots de passe</button>
             </div>
 
+            <div id="district-information-view" class="no-disp"></div>
             <div id="district-requisitions-view" class="no-disp">
                 <div class="district-filters">
                     <label>Mois de création <input id="requisitions-month" type="month" required></label>
@@ -254,6 +260,7 @@
             </div>
 
             <div id="district-reports-view" class="no-disp">
+                <button type="button" class="primary-action" onclick="showArvDispensation()">Saisir la dispensation ARV</button>
                 <label><b>ESPC :</b></label>
                 <select id="district-espc" onchange="loadDistrictReports()"></select>
                 <label><b>PERIODE :</b></label>
@@ -447,15 +454,16 @@
 </div>
 
 <script src="/dispensation_summary.js"></script>
-<script src="/clinical-fields.js?v=20260920"></script>
-<script src="/clinical-ui.js?v=20260920"></script>
+<script src="/clinical-fields.js?v=20261204-arv"></script>
+<script src="/clinical-ui.js?v=20261204-arv"></script>
 <script src="/delivery-archive-ui.js"></script>
 <script src="/requisitions-filters.js?v=1"></script>
 <script src="/requisitions-ui.js?v=filtres"></script>
+<script src="/stock-information-ui.js"></script>
 <link rel="stylesheet" href="/requisition-comparison.css">
 <script src="/requisition-comparison-export.js"></script>
 <script src="/requisition-comparison.js"></script>
-<script src="/dashboard.js?v=20260920"></script>
+<script src="/dashboard.js?v=20261206"></script>
 <script>
 const API_URL = "/api/query";
 
@@ -818,7 +826,16 @@ function fillDistrictPeriodSelect(selectId) {
     }
 }
 
+function showDistrictInformation() {
+    if (!isDistrict()) return;
+    setDistrictTab('information');
+    window.mountStockInformation(document.getElementById('district-information-view'), districtEspcs,
+        `${currentA}-${String(currentM).padStart(2, '0')}`);
+}
+
 function setDistrictTab(tab) {
+    document.getElementById('district-tab-information').classList.toggle('active', tab === 'information');
+    document.getElementById('district-information-view').classList.toggle('no-disp', tab !== 'information');
     document.getElementById('district-tab-dashboard').classList.toggle('active', tab === 'dashboard');
     document.getElementById('district-tab-rapports').classList.toggle('active', tab === 'rapports');
     document.getElementById('district-tab-bilan').classList.toggle('active', tab === 'bilan');
@@ -897,6 +914,13 @@ async function showDistrictDashboard() {
     await loadDistrictEspcs();
     fillDistrictPeriodSelect('dashboard-period');
     await loadDistrictDashboard();
+}
+
+function showArvDispensation() {
+    const facility = window.clinicalStructures?.find(entry => String(entry.id) === document.getElementById('district-espc')?.value);
+    const selection = document.getElementById('district-period')?.value;
+    const [month, year] = isDistrict() && selection ? selection.split('/').map(Number) : [currentM, currentA];
+    return clinicalHome(user, month || currentM, year || currentA, {feature:'arv',structure:facility?.code_dhis2});
 }
 
 async function showDistrictReportsView() {

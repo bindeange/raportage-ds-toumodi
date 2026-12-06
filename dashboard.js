@@ -261,6 +261,29 @@
             ${unlinked.length ? `<p class="muted">Sans code DHIS2, donc absentes de ce tableau : ${esc(names(unlinked))}.</p>` : ''}</section>`;
     }
 
+    function updatedClinicalReports() {
+        if (actor.role !== 'ADMIN') return '';
+        const t = state.tracking;
+        const heading = '<h3 id="h-updated">Structures ayant actualisé leur file active</h3>';
+        const section = '<section class="dash-section" id="dash-sec-updated" aria-labelledby="h-updated">' + heading;
+        if (!t) return section + '<p role="alert" class="portal-error">Liste indisponible. Actualisez le tableau de bord.</p></section>';
+        const reports = new Map(t.clinical.filter(r => r.fiche_count > 0 && ['VALIDE', 'BROUILLON'].includes(r.status))
+            .map(r => [r.code_dhis2, r]));
+        const structures = t.structures.filter(s => reports.has(s.code_dhis2));
+        const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeZone: 'UTC' });
+        const rows = structures.map(s => {
+            const report = reports.get(s.code_dhis2);
+            const time = Date.parse(report.updated_at);
+            return '<tr><th scope="row">' + esc(s.nom_entite) + '</th><td>' + clinicalPill(report.status)
+                + '</td><td>' + (Number.isFinite(time) ? esc(date.format(time)) : '—')
+                + '</td><td><button type="button" data-open-clinical="' + esc(s.code_dhis2) + '">Ouvrir la file active</button></td></tr>';
+        }).join('');
+        const content = rows
+            ? '<div class="table-scroll"><table><thead><tr><th scope="col">Structure</th><th scope="col">Statut</th><th scope="col">Dernière modification</th><th scope="col">Accès</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+            : '<p>Aucune structure n’a actualisé sa file active pour cette période.</p>';
+        return section + '<p>' + esc(MONTHS[t.mois - 1] + ' ' + t.annee) + ' · ' + structures.length + ' structure(s)</p>' + content + '</section>';
+    }
+
     function tracking() {
         const t = state.tracking;
         let body;
@@ -277,15 +300,15 @@
     function render() {
         const d = state.data, cur = current(), admin = actor.role === 'ADMIN';
         if (!d.structures.some((s) => s.rattachee)) {
-            $('dash-result').innerHTML = shortcuts() + `<p class="muted">${admin ? 'Aucune structure n’est rattachée à un code DHIS2 : la file active n’est pas encore disponible.' : 'Votre structure n’est pas encore rattachée à un code DHIS2. Contactez le district pour activer la file active.'}</p>` + tracking();
+            $('dash-result').innerHTML = shortcuts() + `<p class="muted">${admin ? 'Aucune structure n’est rattachée à un code DHIS2 : la file active n’est pas encore disponible.' : 'Votre structure n’est pas encore rattachée à un code DHIS2. Contactez le district pour activer la file active.'}</p>` + updatedClinicalReports() + tracking();
             bind();
             return;
         }
         const scopeLabel = state.code ? cur.item.nom : 'Tout le district (combiné)';
-        const nav = [['access', 'Accès aux rapports'], ['alerts', 'Points d’attention'], ['kpi', 'File active'], ['age', 'Âge et sexe'], ['treatment', 'Traitement'], ['trend', 'Évolution']].concat(admin ? [['places', 'Localités']] : []).concat([['track', 'Rapportage']]);
+        const nav = [['access', 'Accès aux rapports'], ...(admin ? [['updated', 'Files actives actualisées']] : []), ['alerts', 'Points d’attention'], ['kpi', 'File active'], ['age', 'Âge et sexe'], ['treatment', 'Traitement'], ['trend', 'Évolution']].concat(admin ? [['places', 'Localités']] : []).concat([['track', 'Rapportage']]);
         $('dash-result').innerHTML = `<div class="dash-context"><p class="eyebrow">PVVIH SOUS ARV</p><h2>${esc(scopeLabel)}</h2><p>${esc(periodLabel())}${state.code ? '' : ` · ${d.structures.filter((s) => s.rattachee).length} structure(s) combinées`}</p></div>
             <nav class="dash-anchors" aria-label="Sections du tableau de bord">${nav.map(([k, l]) => `<a href="#dash-sec-${k}">${esc(l)}</a>`).join('')}</nav>
-            ${shortcuts()}${alerts(cur)}${kpis(cur)}${pyramid(cur)}${treatment(cur)}${evolution(cur)}${admin ? localities() : ''}${tracking()}`;
+            ${shortcuts()}${updatedClinicalReports()}${alerts(cur)}${kpis(cur)}${pyramid(cur)}${treatment(cur)}${evolution(cur)}${admin ? localities() : ''}${tracking()}`;
         bind();
     }
 
@@ -295,6 +318,9 @@
         root.querySelectorAll('[data-scope]').forEach((b) => (b.onclick = () => { state.code = b.dataset.scope; $('dash-scope').value = state.code; render(); window.scrollTo({ top: 0, behavior: 'smooth' }); }));
         root.querySelectorAll('[data-sort]').forEach((b) => (b.onclick = () => { const k = b.dataset.sort; state.sort = state.sort.key === k ? { key: k, dir: -state.sort.dir } : { key: k, dir: k === 'nom' ? 1 : -1 }; refreshPlaces(`[data-sort="${k}"]`); }));
         root.querySelectorAll('[data-open]').forEach((b) => (b.onclick = () => (actor.role === 'ADMIN' ? window.showDistrictHome({ view: 'rapports', keepEspcId: b.dataset.open }) : window.showHome())));
+        root.querySelectorAll('[data-open-clinical]').forEach(b => {
+            b.onclick = () => window.clinicalHome(actor, state.tracking.mois, state.tracking.annee, { structure: b.dataset.openClinical });
+        });
         const detail = $('dash-detail');
         if (detail) detail.onchange = () => { state.detail = detail.checked; refreshPlaces('#dash-detail'); };
         const search = $('dash-search');

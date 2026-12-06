@@ -3,7 +3,7 @@
  const api=async(path,body,method='POST')=>{const r=await fetch('/api/clinical/'+path,{method,headers:{'Content-Type':'application/json',Authorization:'Bearer '+window.clinicalToken},body:method==='GET'?undefined:JSON.stringify(body)});const j=await r.json().catch(()=>({}));if(r.status===401&&window.sessionExpired)window.sessionExpired();if(!r.ok||!j.ok)throw Error(j.error||'Opération impossible.');return j;};
  window.clinicalStatuses=async(m,y)=>{if(typeof user==='undefined'||user?.role!=='ADMIN')return{};const j=await api(`statuses?mois=${m}&annee=${y}`,{},'GET');return Object.fromEntries(j.rows.map(x=>[x.code_dhis2,x]));};
  window.clinicalStatusCell=(s,map)=>'<td>'+(!s.code_dhis2?'—':!map[s.code_dhis2]?'Non saisie':map[s.code_dhis2].status==='VALIDE'?'Validée':'Brouillon')+'</td>';
- let state=null,sequence=0,page=0,pendingImport=null,actorRef=null;
+ let state=null,sequence=0,page=0,pendingImport=null,actorRef=null,arvMode=false;
  const refDateFor=(m,y)=>{const monthEnd=new Date(Date.UTC(y,m,0)).toISOString().slice(0,10),today=new Date().toISOString().slice(0,10);return today<monthEnd?today:monthEnd;};
  const fileToBase64=file=>new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=()=>reject(Error('Lecture du fichier impossible.'));r.readAsDataURL(file);});
  async function downloadFile(path,filename,body){const r=await fetch('/api/clinical/'+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+window.clinicalToken,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});if(r.status===401&&window.sessionExpired){window.sessionExpired();return;}if(!r.ok){const j=await r.json().catch(()=>({}));throw Error(j.error||'Téléchargement impossible.');}const blob=await r.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
@@ -32,7 +32,7 @@
   const seq=++sequence,c=context(),box=$('clinical-result');state=null;
   if(!c.code_dhis2){box.innerHTML='<p>Le district doit renseigner le code DHIS2 de cette structure.</p>';return;}
   box.innerHTML='<p>Chargement…</p>';
-  try{const data=await api('view',c);if(seq!==sequence)return;state={...data,context:c,refDate:refDateFor(c.mois,c.annee)};page=0;render(baseView);if(typeof preferredTab==='string')box.querySelector(`[data-tab="${preferredTab}"]`)?.click();}catch(e){if(seq===sequence)box.innerHTML=`<p role="alert" class="portal-error">${esc(e.message)}</p>`;}
+  try{const data=await api('view',c);if(seq!==sequence)return;state={...data,context:c,refDate:refDateFor(c.mois,c.annee)};page=0;render(baseView);const tab=typeof preferredTab==='string'?preferredTab:arvMode?'arv':null;if(tab)box.querySelector(`[data-tab="${tab}"]`)?.click();}catch(e){if(seq===sequence)box.innerHTML=`<p role="alert" class="portal-error">${esc(e.message)}</p>`;}
  }
 
  function render(baseView){
@@ -41,18 +41,19 @@
    ?[[state.patients.length,'Patients connus (district)'],[state.perdus_de_vue.length,'Perdus de vue'],[state.codes_erreur.length,'Codes en erreur']]
    :[[state.patients.filter(r=>F.active(r,state.refDate)).length,'Patients actifs'],[state.agenda.filter(r=>r.statut==='Attendu').length,'Rendez-vous attendus'],[state.rows.length,'Fiches du mois'],[state.issues.length,'Fiches à compléter'],[state.perdus_de_vue.length,'Perdus de vue'],[state.codes_erreur.length,'Codes en erreur']];
   const tabs=d?[['patients','Patients'],['lost','Perdus de vue'],['errors','Codes en erreur'],['pivot','Tableau croisé']]
-              :[['appointments','Rendez-vous'],['patients','Patients'],['lost','Perdus de vue'],['errors','Codes en erreur'],['pivot','Tableau croisé'],['summary','Synthèse et validation']];
+              :[['arv','Dispensations ARV'],['appointments','Rendez-vous'],['patients','Patients'],['lost','Perdus de vue'],['errors','Codes en erreur'],['pivot','Tableau croisé'],['summary','Synthèse et validation']];
   if(actorRef?.role==='ADMIN')tabs.push(['base','Base']);
-  const actions=d?'':`<button id="clinical-new" class="primary-action">+ Nouvelle inclusion</button><button type="button" id="clinical-aes">+ AES</button><button type="button" id="clinical-mobile">+ Mobile</button><button type="button" id="clinical-import-open">Importer un tableau</button>`;
+  const actions=d?'':`<button id="clinical-new" class="primary-action">+ Nouvelle inclusion</button><button type="button" id="clinical-aes">+ AES</button><button type="button" id="clinical-mobile">+ Mobile</button><button type="button" id="clinical-prep">+ PrEP</button><button type="button" id="clinical-import-open">Importer un tableau</button>`;
   $('clinical-result').innerHTML=`<div class="section-heading"><div><h3>${esc(state.structure.nom_entite)}</h3><p>${esc(state.status)} · ${state.context.mois}/${state.context.annee}${d?' · Vue combinée : un même code vu dans plusieurs structures n’apparaît qu’une fois, à sa structure la plus récente.':''}</p></div>${actions}</div><p id="clinical-notice" role="status"></p><div class="portal-kpis">${kpis.map(([n,l])=>`<article><strong>${n}</strong><span>${l}</span></article>`).join('')}</div>
-  <div class="clinical-tabs" role="tablist" aria-label="File active">${tabs.map(([k,l],i)=>`<button role="tab" aria-selected="${i===0}" data-tab="${k}">${l}</button>`).join('')}</div>
+  <div class="clinical-tabs" role="tablist" aria-label="File active">${tabs.map(([k,l],i)=>`<button role="tab" aria-selected="${i===(d?0:1)}" data-tab="${k}">${l}</button>`).join('')}</div>
+  ${d?'':arvSection()}
   ${d?'':`<section id="clinical-tab-appointments" role="tabpanel"><div class="section-heading"><h3>Rendez-vous du mois</h3><label>Afficher<select id="appointment-filter"><option value="">Tous</option><option>Attendu</option><option>Servi</option></select></label></div><div id="appointment-table"></div></section>`}
-  <section id="clinical-tab-patients" role="tabpanel" ${d?'':'hidden'}><div class="section-heading"><h3>${d?'Patients du district':'Fiches patients'}</h3><label>Rechercher un code<input id="clinical-search" type="search" placeholder="Code patient"></label></div><div id="patient-table"></div><div class="pagination"><button id="patients-prev">Précédent</button><span id="patients-page"></span><button id="patients-next">Suivant</button></div>${d?'':`<h4>AES / Mobile du mois</h4><div id="specials-table"></div>`}</section>
-  <section id="clinical-tab-lost" role="tabpanel" hidden><div class="section-heading"><h3>Perdus de vue</h3><p>Patients sans traitement en cours (rendez-vous dépassé, aucune nouvelle dispensation depuis). Les décès et les codes AES/MOBILE sont exclus de cette liste.</p></div><div id="lost-table"></div></section>
-  <section id="clinical-tab-errors" role="tabpanel" hidden><div class="section-heading"><h3>Codes en erreur</h3><p>Code attendu : 5 chiffres / 2 caractères / 2 chiffres / 5 chiffres (ex. 22325/56/78/90123), un « e » final pour l’enfant d’une patiente (ex. …/90123e), ou les codes AES / MOBILE. Ces fiches sont conservées ; seul le format du code est signalé.</p></div><div id="errors-table"></div></section>
+  <section id="clinical-tab-patients" role="tabpanel" ${d?'':'hidden'}><div class="section-heading"><h3>${d?'Patients du district':'Fiches patients'}</h3><label>Rechercher un code<input id="clinical-search" type="search" placeholder="Code patient"></label></div><div id="patient-table"></div><div class="pagination"><button id="patients-prev">Précédent</button><span id="patients-page"></span><button id="patients-next">Suivant</button></div>${d?'':`<h4>AES / Mobile / PrEP du mois</h4><div id="specials-table"></div>`}</section>
+  <section id="clinical-tab-lost" role="tabpanel" hidden><div class="section-heading"><h3>Perdus de vue</h3><p>Patients sans traitement en cours (rendez-vous dépassé, aucune nouvelle dispensation depuis). Les décès et les codes AES/Mobile/PrEP sont exclus de cette liste.</p></div><div id="lost-table"></div></section>
+  <section id="clinical-tab-errors" role="tabpanel" hidden><div class="section-heading"><h3>Codes en erreur</h3><p>Code attendu : 5 chiffres / 2 caractères / 2 chiffres / 5 chiffres (ex. 22325/56/78/90123), un « e » final pour l’enfant d’une patiente (ex. …/90123e), ou les codes AES / MOBILE / PREP. Ces fiches sont conservées ; seul le format du code est signalé.</p></div><div id="errors-table"></div></section>
   <section id="clinical-tab-pivot" role="tabpanel" hidden><h3>Composer le tableau de file active</h3><p>Combinez les critères en lignes et en colonnes. Seules les combinaisons présentes apparaissent.</p><div class="pivot-controls"><fieldset><legend>Critères en lignes</legend>${Object.entries(F.dimensions).map(([k,l])=>`<label><input type="checkbox" name="pivot-row" value="${k}" ${k==='regime'?'checked':''}>${l}</label>`).join('')}</fieldset><label>Colonnes<select id="pivot-column">${Object.entries(F.dimensions).map(([k,l])=>`<option value="${k}" ${k==='sexe'?'selected':''}>${l}</option>`).join('')}</select></label><label>Population<select id="pivot-population"><option value="active">File active</option><option value="all">Tous les patients connus</option>${d?'':'<option value="monthly">Fiches du mois</option>'}</select></label><label>Tranche d’âge<select id="pivot-age"><option value="">Toutes</option><optgroup label="Grandes classes">${F.ageClassLabels.map(l=>`<option>${esc(l)}</option>`).join('')}</optgroup><optgroup label="Tranches de 5 ans">${[...F.ageBandLabels,F.ageMissing].map(l=>`<option>${esc(l)}</option>`).join('')}</optgroup></select></label><label>Sexe<select id="pivot-sex"><option value="">Tous</option><option>Masculin</option><option>Féminin</option><option>Non renseigné</option></select></label></div><div class="table-scroll" id="pivot-table" aria-live="polite"></div></section>
   ${d?'':`<section id="clinical-tab-summary" role="tabpanel" hidden><h3>Synthèse mensuelle</h3><div class="table-scroll">${window.renderClinicalSummary?renderClinicalSummary(state.summary):''}</div><h3>Fiches à compléter</h3>${table(['Code patient','Points à compléter','Action'],state.issues.map(x=>`<tr><td>${esc(x.row.patient_code)}</td><td>${esc(x.reasons.join(' ; '))}</td><td>${editButton(x.row.patient_code)}</td></tr>`).join('')||'<tr><td colspan="3">Aucune fiche signalée.</td></tr>')}<button id="clinical-validate" class="primary-action" ${!state.rows.length||state.issues.length?'disabled':''}>Valider la file active du mois</button><p class="muted">Toute modification remet le rapport en brouillon.</p></section>`}
-  <dialog id="import-dialog"><div class="section-heading"><h2>Importer un tableau de dispensation</h2><button type="button" id="import-close">Fermer</button></div><p>Pour les structures à file active élevée : téléchargez un tableau, complétez-le hors ligne, puis importez-le. Chaque ligne met à jour un patient déjà connu (même code) ou crée une nouvelle inclusion (code inconnu). Une cellule laissée vide ne modifie pas l'information déjà enregistrée pour ce patient. La colonne « Periode » du fichier n'est pas utilisée : l'import se fait dans la période actuellement sélectionnée. Les codes AES et MOBILE peuvent se répéter.</p><div class="import-downloads"><button type="button" id="import-template">Télécharger le modèle vierge</button><button type="button" id="import-export">Télécharger la liste actuelle (modifiable)</button></div><label>Fichier à importer (.xlsx)<input type="file" id="import-file" accept=".xlsx"></label><div class="form-actions"><button type="button" id="import-analyze" class="primary-action">Analyser le fichier</button></div><div id="import-summary" aria-live="polite"></div><p id="import-error" class="portal-error" role="alert"></p></dialog>
+  <dialog id="import-dialog"><div class="section-heading"><h2>Importer un tableau de dispensation</h2><button type="button" id="import-close">Fermer</button></div><p>Pour les structures à file active élevée : téléchargez un tableau, complétez-le hors ligne, puis importez-le. Chaque ligne met à jour un patient déjà connu (même code) ou crée une nouvelle inclusion (code inconnu). Une cellule laissée vide ne modifie pas l'information déjà enregistrée pour ce patient. La colonne « Periode » du fichier n'est pas utilisée : l'import se fait dans la période actuellement sélectionnée. Les codes AES, MOBILE et PREP peuvent se répéter.</p><div class="import-downloads"><button type="button" id="import-template">Télécharger le modèle vierge</button><button type="button" id="import-export">Télécharger la liste actuelle (modifiable)</button></div><label>Fichier à importer (.xlsx)<input type="file" id="import-file" accept=".xlsx"></label><div class="form-actions"><button type="button" id="import-analyze" class="primary-action">Analyser le fichier</button></div><div id="import-summary" aria-live="polite"></div><p id="import-error" class="portal-error" role="alert"></p></dialog>
   <dialog id="patient-dialog"><form id="patient-form"><div class="section-heading"><h2 id="patient-title"></h2><button type="button" id="patient-close">Fermer</button></div><p id="patient-context"></p><div id="patient-fields" class="patient-fields"></div><p id="patient-error" class="portal-error" role="alert"></p><div class="form-actions"><button type="button" id="patient-cancel">Annuler</button><button type="submit" id="patient-save" class="primary-action">Enregistrer</button></div></form></dialog>
   <dialog id="recode-dialog"><form id="recode-form"><div class="section-heading"><h2>Corriger le code patient</h2><button type="button" id="recode-close">Fermer</button></div><p id="recode-context"></p><label>Nouveau code<input id="recode-new" type="text" maxlength="150" required placeholder="22325/56/78/90123"></label><p class="muted">Le code est corrigé sur tout l’historique de la structure (tous les mois), pas seulement le mois en cours.</p><p id="recode-error" class="portal-error" role="alert"></p><div class="form-actions"><button type="button" id="recode-cancel">Annuler</button><button type="submit" class="primary-action">Enregistrer</button></div></form></dialog>`;
   const result=$('clinical-result');
@@ -64,11 +65,87 @@
    <div class="pagination"><button id="base-prev" type="button">Précédent</button><span id="base-page"></span><button id="base-next" type="button">Suivant</button></div></section>`);
   let baseOpened=false;
   result.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{result.querySelectorAll('[data-tab]').forEach(x=>x.setAttribute('aria-selected',String(x===b)));tabs.forEach(([k])=>{const el=$('clinical-tab-'+k);if(el)el.hidden=k!==b.dataset.tab;});if(b.dataset.tab==='base'&&!baseOpened){baseOpened=true;openBase(baseView);}});
-  if(!d){$('clinical-new').onclick=()=>edit(null);$('clinical-aes').onclick=()=>edit(null,'AES');$('clinical-mobile').onclick=()=>edit(null,'MOBILE');$('clinical-import-open').onclick=openImport;$('appointment-filter').onchange=appointments;appointments();}
+  if(!d){mountArv();$('clinical-new').onclick=()=>edit(null);$('clinical-aes').onclick=()=>edit(null,'AES');$('clinical-mobile').onclick=()=>edit(null,'MOBILE');$('clinical-prep').onclick=()=>edit(null,'PREP');$('clinical-import-open').onclick=openImport;$('appointment-filter').onchange=appointments;appointments();}
   $('clinical-search').oninput=()=>{page=0;patientList();};$('patients-prev').onclick=()=>{page--;patientList();};$('patients-next').onclick=()=>{page++;patientList();};
   document.querySelectorAll('.pivot-controls input,.pivot-controls select').forEach(el=>el.onchange=pivot);
   if(!d){$('clinical-validate').onclick=validate;bindEdits($('clinical-tab-summary'));specialsList();}
   patientList();lostList();errorsList();pivot();
+ }
+ function arvSection(){
+  return `<section id="clinical-tab-arv" role="tabpanel" hidden>
+   <h3>Saisir la dispensation ARV</h3>
+   <form id="arv-search" class="portal-filters"><label>Code patient<input id="arv-code" type="search" maxlength="150" required></label><button type="submit">Rechercher</button></form>
+   <p id="arv-search-status" role="status"></p><div id="arv-card"></div>
+   <h4>Patients reçus pendant le mois</h4><div id="arv-received"></div>
+   <h4>Actualisation des fiches</h4><div id="arv-updates"></div>
+   <button type="button" id="arv-validate" class="primary-action">Valider le rapport de dispensation du mois</button>
+   <p id="arv-validation-status" role="status"></p>
+  </section>`;
+ }
+ function mountArv(){
+  const current=state, ctx=current.context;
+  const prefix=ctx.annee+'-'+String(ctx.mois).padStart(2,'0')+'-';
+  const received=current.rows.filter(r=>String(r.derniere_dispensation||'').startsWith(prefix));
+  const category=r=>F.isSpecialCode(r.patient_code)?F.status(r):'Suivi individuel';
+  $('arv-received').innerHTML=table(['Code patient','Catégorie','Date de dispensation','Jours'],received.map(r=>
+   `<tr><td>${esc(r.patient_code)}</td><td>${esc(category(r))}</td><td>${esc(r.derniere_dispensation)}</td><td>${esc(r.jours_dispenses)}</td></tr>`).join('')||'<tr><td colspan="4">Aucune dispensation enregistrée pour le mois.</td></tr>');
+  const validated=current.status==='VALIDE';
+  $('arv-updates').innerHTML=validated
+   ?table(['Code patient','Catégorie','Dernière dispensation'],current.rows.map(r=>`<tr><td>${esc(r.patient_code)}</td><td>${esc(category(r))}</td><td>${esc(r.derniere_dispensation)}</td></tr>`).join('')||'<tr><td colspan="3">Aucune fiche.</td></tr>')
+   :`<p>${current.rows.length} fiche(s) en attente de validation du rapport.${current.issues.length?' '+current.issues.length+' fiche(s) à compléter dans « Synthèse et validation ».':''}</p>`;
+  const validateButton=$('arv-validate'), feedback=$('arv-validation-status');
+  validateButton.disabled=validated||!current.rows.length||!!current.issues.length;
+  validateButton.onclick=async()=>{
+   validateButton.disabled=true;
+   try{await api('validate',{...ctx,revision:current.revision});await refresh('arv');$('arv-validation-status').textContent='Rapport de dispensation validé.';}
+   catch(error){feedback.textContent=error.message;validateButton.disabled=false;}
+  };
+  const form=$('arv-search'), input=$('arv-code'), card=$('arv-card'), notice=$('arv-search-status');
+  let lookup=0;
+  input.oninput=()=>{lookup++;card.replaceChildren();notice.textContent='';};
+  async function saved(code){await refresh('arv');const field=$('arv-code');if(!field)return;field.value=code;$('arv-search').requestSubmit();}
+  form.onsubmit=async event=>{
+   event.preventDefault();
+   const code=input.value.trim(), request=++lookup;
+   card.replaceChildren();notice.textContent='';
+   if(!code)return;
+   if(F.isSpecialCode(code)){notice.textContent='Utilisez les boutons + AES, + Mobile ou + PrEP pour ajouter une dispensation.';return;}
+   const local=current.patients.find(r=>r.patient_code===code);
+   if(local){
+    const fields=Object.entries(F.fields).map(([key,[label,type]])=>{
+     const value=local[key]==null?'—':type==='bool'?(F.truth(local[key])?'Oui':'Non'):local[key];
+     const text=`<strong>${esc(label)}</strong><br>${esc(value)}`;
+     return key==='patient_code'?`<p>${text}</p>`:`<button type="button" data-arv-field="${esc(key)}">${text}</button>`;
+    }).join('');
+    card.innerHTML=`<h4>Fiche patient</h4><div class="patient-fields">${fields}</div>`;
+    card.querySelectorAll('[data-arv-field]').forEach(button=>button.onclick=()=>
+     edit(code,null,current,()=>saved(code),button.dataset.arvField));
+    if(current.rows.some(r=>r.patient_code===code))notice.textContent='Patient déjà enregistré pour le mois. Cliquez sur une information pour la corriger.';
+   }else{
+    notice.textContent='Patient introuvable dans la structure sélectionnée.';
+    const create=document.createElement('button');
+    create.type='button';create.textContent='Créer la fiche patient';
+    create.onclick=()=>edit(null,null,current,()=>saved(code),null,code);
+    card.append(create);
+   }
+   if(actorRef?.role!=='ADMIN')return;
+   try{
+    const {last}=await api('arv/last-dispensation',{...ctx,patient_code:code});
+    if(request!==lookup||!card.isConnected||!last||last.code_dhis2===ctx.code_dhis2)return;
+    const warning=document.createElement('p');
+    warning.className='portal-error';
+    warning.textContent='Dernière dispensation dans une autre structure · '+last.structure+' · '+last.date;
+    card.prepend(warning);
+    const open=document.createElement('button');
+    open.type='button';open.textContent='Ouvrir la fiche dans '+last.structure;
+    open.onclick=async()=>{
+     $('clinical-structure').value=last.code_dhis2;renderDistrictPicker();
+     await refresh('arv');
+     if($('arv-code')){$('arv-code').value=code;$('arv-search').requestSubmit();}
+    };
+    card.insertBefore(open,warning.nextSibling);
+   }catch(error){if(request===lookup&&card.isConnected)notice.textContent=error.message;}
+  };
  }
  function appointments(){const filter=$('appointment-filter').value,rows=state.agenda.filter(r=>!filter||r.statut===filter),host=$('appointment-table');host.innerHTML=table(['Code patient','Rendez-vous','Statut','Action'],rows.map(r=>`<tr><td>${codeCell(r)}</td><td>${esc(r.date_rendez_vous)}</td><td><span class="pill ${r.statut==='Servi'?'pill-ok':'pill-wait'}">${esc(r.statut)}</span></td><td>${editButton(r.patient_code)}</td></tr>`).join('')||'<tr><td colspan="4">Aucun rendez-vous pour ce filtre.</td></tr>');bindEdits(host);}
  function patientList(){
@@ -85,7 +162,7 @@
   }).join('')||`<tr><td colspan="${headers.length}">Aucun patient.</td></tr>`);
   $('patients-page').textContent=`${rows.length} patients · page ${page+1}/${Math.max(1,Math.ceil(rows.length/50))}`;$('patients-prev').disabled=page===0;$('patients-next').disabled=(page+1)*50>=rows.length;bindEdits(host);
  }
- function specialsList(){const host=$('specials-table');if(!host)return;const rows=state.specials||[];host.innerHTML=table(['Code','Date','Sexe','Âge'],rows.map(r=>`<tr><td>${esc(r.patient_code)}</td><td>${esc(r.derniere_dispensation||'—')}</td><td>${esc(r.sexe||'—')}</td><td>${esc(r.age??'—')}</td></tr>`).join('')||'<tr><td colspan="4">Aucun cas AES ou patient mobile ce mois-ci.</td></tr>');}
+ function specialsList(){const host=$('specials-table');if(!host)return;const rows=state.specials||[];host.innerHTML=table(['Code','Date','Sexe','Âge'],rows.map(r=>`<tr><td>${esc(r.patient_code)}</td><td>${esc(r.derniere_dispensation||'—')}</td><td>${esc(r.sexe||'—')}</td><td>${esc(r.age??'—')}</td></tr>`).join('')||'<tr><td colspan="4">Aucune dispensation AES, Mobile ou PrEP ce mois-ci.</td></tr>');}
  function lostList(){const host=$('lost-table');const rows=[...state.perdus_de_vue].sort((a,b)=>(b.jours_retard??0)-(a.jours_retard??0));const cols=state.district?['Code patient','Structure','Dernière dispensation','Jours de retard','Action']:['Code patient','Dernière dispensation','Jours de retard','Action'];
   host.innerHTML=table(cols,rows.map(r=>`<tr><td>${codeCell(r)}</td>${state.district?`<td>${esc(r._structure?.nom_entite||'—')}</td>`:''}<td>${esc(r.derniere_dispensation||'—')}</td><td>${r.jours_retard??'—'}</td><td>${state.district?recodeButton(r.patient_code,r._structure?.code_dhis2):editButton(r.patient_code)}</td></tr>`).join('')||`<tr><td colspan="${cols.length}">Aucun patient perdu de vue.</td></tr>`);bindEdits(host);}
  function errorsList(){const host=$('errors-table');const rows=state.codes_erreur;const cols=state.district?['Code patient','Structure','Action']:['Code patient','Action'];
@@ -141,14 +218,14 @@
   exportButton.onclick=async()=>{try{await downloadFile('base',`file-active-${annee}-${String(mois).padStart(2,'0')}.xlsx`,{...ctx,filters:filters(),export:true});}catch(e){notice.textContent=e.message;}};
   load();
  }
- function edit(code,special,editState=state,onSaved=null){
+ function edit(code,special,editState=state,onSaved=null,focusField=null,prefillCode=''){
   const state=editState;
   const isNew=code===null,old=isNew?null:state.patients.find(r=>r.patient_code===code);if(!isNew&&!old)return;
   const baseline={...old};if(old&&!state.rows.some(r=>r.patient_code===code))for(const k of ['nouvelle_inclusion','transfert_in','retour_soins'])baseline[k]='0';
-  if(special)baseline.patient_code=special;
+  if(special)baseline.patient_code=special;else if(isNew)baseline.patient_code=prefillCode;
   const forced=['nouvelle_inclusion','file_active','transfert_in','retour_soins','transfert_out','deces','arret_tarv','perdu_vue','code_ok'],
-   required=special?['patient_code']:['patient_code','sexe','age','poids','type_vih','ligne_therapeutique','regime','derniere_dispensation','jours_dispenses'];
-  $('patient-title').textContent=special?(special==='AES'?'Nouveau cas AES':'Nouvelle dispensation mobile'):isNew?'Nouvelle inclusion':'Modifier la fiche patient';
+   required=special?['patient_code','derniere_dispensation','jours_dispenses']:['patient_code','sexe','age','poids','type_vih','ligne_therapeutique','regime','derniere_dispensation','jours_dispenses'];
+  $('patient-title').textContent=special?({AES:'Nouveau cas AES',MOBILE:'Nouvelle dispensation mobile',PREP:'Nouvelle dispensation PrEP'}[special]):isNew?'Nouvelle inclusion':'Modifier la fiche patient';
   $('patient-context').textContent=`${state.structure.nom_entite} · ${state.context.mois}/${state.context.annee}${isNew?' · Ajout à la file active':''}`;
   $('patient-fields').innerHTML=Object.entries(F.fields).filter(([key])=>(!isNew||!forced.includes(key))&&!(special&&isNew&&!['patient_code','sexe','age','poids','type_vih','ligne_therapeutique','regime','derniere_dispensation','jours_dispenses','stable'].includes(key))).map(([key,[label,type]])=>{
    const val=baseline[key]??'',need=isNew&&required.includes(key)?'required':'',v=type==='bool'?(val===''?'':F.truth(val)?'1':'0'):String(val);let input;
@@ -160,7 +237,20 @@
    return `<label>${label}${need?' *':''}${input}</label>`;
   }).join('');
   $('patient-error').textContent='';const dialog=$('patient-dialog');$('patient-close').onclick=$('patient-cancel').onclick=()=>dialog.close();const c={...state.context,revision:state.revision};
+  if(isNew&&!special){
+   const input=$('patient-form').elements.patient_code;
+   const monthlyCodes=new Set(state.rows.map(row=>row.patient_code));
+   const check=()=>{
+    const exists=monthlyCodes.has(input.value.trim());
+    const message=exists?'Ce patient est déjà à jour pour la période sélectionnée.':'';
+    input.setCustomValidity(message);
+    $('patient-error').textContent=message;
+   };
+   input.oninput=check;
+   input.onblur=check;
+  }
   $('patient-form').onsubmit=async e=>{e.preventDefault();const save=$('patient-save');save.disabled=true;$('patient-error').textContent='';try{const row=Object.fromEntries(new FormData(e.currentTarget));if(special)row.patient_code=special;await api(isNew?'create':'edit',{...c,original_code:code,row});dialog.close();if(onSaved){await onSaved();return;}await refresh();const notice=$('clinical-notice');if(notice)notice.textContent=isNew?'Enregistré. Le rapport est en brouillon.':'Fiche enregistrée. Le rapport est en brouillon.';}catch(error){$('patient-error').textContent=error.message;}finally{save.disabled=false;}};dialog.showModal();
+  if(focusField)$('patient-form').elements.namedItem(focusField)?.focus();
  }
  function recode(oldCode,structureCode){
   const dialog=$('recode-dialog');$('recode-error').textContent='';$('recode-new').value='';
@@ -199,13 +289,129 @@
   }catch(e){err.textContent=e.message;}finally{button.disabled=false;}
  }
  async function validate(){const button=$('clinical-validate');button.disabled=true;try{await api('validate',{...state.context,revision:state.revision});await refresh();if(state)$('clinical-notice').textContent='File active du mois validée.';}catch(e){$('clinical-notice').textContent=e.message;button.disabled=false;}}
- window.clinicalHome=async(actor,m,y)=>{
-  actorRef=actor;
+ function mountMissingFileActive(){
+  const host=$('pnls-online');
+  host.innerHTML=`<details><summary>Validation en ligne et import de la file active</summary>
+   <div class="import-downloads">
+    <a class="portal-link" href="https://fileactive-pnlsci.bluesquare.org/active_list/validation/" target="_blank" rel="noopener noreferrer">Validation District sur PNLS-CI</a>
+    <a class="portal-link" href="https://fileactive-pnlsci.bluesquare.org/active_list/patient_list/" target="_blank" rel="noopener noreferrer">Ouvrir les exports Excel PNLS-CI</a>
+   </div>
+   <p class="muted">Sur PNLS-CI, choisissez « Dernier import pour le mois », le mois en cours, Toumodi puis l’établissement. Téléchargez le fichier Excel et sélectionnez la même structure ci-dessous.</p>
+   <button type="button" id="pnls-missing">Afficher les structures sans file active du mois</button>
+   <form id="pnls-import" class="portal-filters" hidden>
+    <label>Structure<select id="pnls-structure" required></select></label>
+    <label>Classeur de la structure<input id="pnls-file" type="file" accept=".xlsx" required></label>
+    <button type="submit">Analyser le classeur</button>
+   </form>
+   <div id="pnls-notice" role="status"></div></details>
+   <details id="pnls-transfer">
+    <summary>Transférer les dispensations vers PNLS-CI</summary>
+    <button type="button" id="pnls-ready">Afficher les files actives validées du mois</button>
+    <form id="pnls-transfer-form" hidden>
+     <div class="portal-filters">
+      <label>Structure à transférer<select id="pnls-send-site" required></select></label>
+      <label>Code ETS sur PNLS-CI<input id="pnls-send-code" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" required></label>
+     </div>
+     <p>Vérifiez la structure et le mois dans l’historique PNLS-CI avant de déposer un fichier.</p>
+     <div class="import-downloads">
+      <a href="https://fileactive-pnlsci.bluesquare.org/active_list/imports_list/" target="_blank" rel="noopener noreferrer">Vérifier l’historique des imports PNLS-CI</a>
+      <a href="https://fileactive-pnlsci.bluesquare.org/active_list/upload/" target="_blank" rel="noopener noreferrer">Déposer le fichier sur PNLS-CI</a>
+     </div>
+     <label><input type="checkbox" id="pnls-send-checked" required> J’ai vérifié que le rapport de cette structure n’a pas déjà été déposé pour ce mois.</label>
+     <div><button type="submit" class="primary-action">Préparer le fichier à transférer</button></div>
+    </form>
+    <p id="pnls-send-status" role="status"></p>
+   </details>`;
+  $('pnls-transfer').addEventListener('toggle',()=>{
+   if($('pnls-transfer').open&&!transferData)loadTransfers();
+  });
+  const transferForm=$('pnls-transfer-form'), transferSite=$('pnls-send-site'), transferCode=$('pnls-send-code');
+  const verified=$('pnls-send-checked'), transferStatus=$('pnls-send-status'), listReady=$('pnls-ready');
+  let transferData;
+  function setTransferSite(){
+   const site=transferData?.rows[Number(transferSite.value)];
+   transferCode.value=/^[0-9]{5}$/.test(site?.code_structure||'')?site.code_structure:'';
+   verified.checked=false;
+  }
+  async function loadTransfers(){
+   listReady.disabled=true;transferForm.hidden=true;transferStatus.textContent='Chargement…';
+   try{
+    transferData=await api('pnls/ready',{},'GET');
+    transferSite.replaceChildren(...transferData.rows.map((r,i)=>new Option(r.nom_entite+' · '+r.fiches+' fiche(s)',i)));
+    transferForm.hidden=!transferData.rows.length;
+    setTransferSite();
+    transferStatus.textContent=transferData.mois+'/'+transferData.annee+' · '+(transferData.rows.length
+     ?transferData.rows.length+' structure(s) avec un rapport validé.':'Aucun rapport validé à transférer.');
+   }catch(error){transferStatus.textContent=error.message;}finally{listReady.disabled=false;}
+  }
+  listReady.onclick=loadTransfers;
+  transferSite.onchange=setTransferSite;
+  transferCode.oninput=()=>{verified.checked=false;};
+  transferForm.onsubmit=async event=>{
+   event.preventDefault();
+   const {mois,annee,rows}=transferData, site=rows[Number(transferSite.value)];
+   const button=event.submitter;
+   button.disabled=true;
+   try{
+    const month=String(mois).padStart(2,'0');
+    await downloadFile('pnls/workbook','PNLS-'+transferCode.value+'-'+annee+'-'+month+'.xlsx',{
+     code_dhis2:site.code_dhis2,code_ets:transferCode.value,revision:site.revision,mois,annee
+    });
+    transferStatus.textContent='Fichier préparé pour '+site.nom_entite+' · '+month+'/'+annee+'. Déposez-le sur PNLS-CI en sélectionnant la même structure et le même mois.';
+    verified.checked=false;
+   }catch(error){transferStatus.textContent=error.message;}finally{button.disabled=false;}
+  };
+  const form=$('pnls-import'),select=$('pnls-structure'),file=$('pnls-file'),notice=$('pnls-notice');
+  const list=$('pnls-missing');
+  let period,sequence=0;
+  const reload=async(message='')=>{
+   sequence++;list.disabled=true;form.hidden=true;file.value='';notice.textContent='Chargement…';
+   try{
+    const data=await api('missing-current',{},'GET');
+    period={mois:data.mois,annee:data.annee};
+    select.replaceChildren(...data.rows.map(r=>new Option(r.nom_entite,r.code_dhis2)));
+    form.hidden=!data.rows.length;
+    notice.textContent=message+data.mois+'/'+data.annee+' · '+(data.rows.length?
+     data.rows.length+' structure(s) sans file active.':'Aucune structure sans file active.');
+   }catch(e){notice.textContent=e.message;}finally{list.disabled=false;}
+  };
+  list.onclick=()=>reload();
+  select.onchange=file.onchange=()=>{sequence++;notice.replaceChildren();};
+  form.onsubmit=async e=>{
+   e.preventDefault();
+   const request=++sequence;
+   notice.textContent='Analyse du classeur…';
+   try{
+    const payload={...period,code_dhis2:select.value,revision:0,missing_only:true,
+     file_base64:await fileToBase64(file.files[0])};
+    const result=await api('import',payload);
+    if(request!==sequence||!host.isConnected)return;
+    notice.innerHTML=`<p>${result.valid} fiche(s) prête(s) sur ${result.total} pour ${esc(select.selectedOptions[0]?.text)} · ${period.mois}/${period.annee}.</p>${errorTable(result.errors)}`;
+    if(!result.valid||result.errors.length)return;
+    const commit=document.createElement('button');
+    commit.type='button';commit.className='primary-action';commit.textContent='Importer la file active';
+    notice.append(commit);
+    commit.onclick=async()=>{
+     commit.disabled=true;
+     try{
+      const saved=await api('import',{...payload,commit:true});
+      await reload(saved.imported+' fiche(s) importée(s) en brouillon. ');
+      await refresh();
+     }catch(error){notice.textContent=error.message;}
+    };
+   }catch(error){if(request===sequence)notice.textContent=error.message;}
+  };
+ }
+ window.clinicalHome=async(actor,m,y,mode)=>{
+  actorRef=actor;arvMode=mode?.feature==='arv';
   const host=$('clinical-home');for(const id of ['dashboard-zone','agent-home','district-zone','saisie-zone'])$(id).classList.add('no-disp');host.classList.remove('no-disp');if(window.setNav)window.setNav('clinical');
   const choices=(window.clinicalStructures||[]).filter(x=>actor.role==='ADMIN'?x.role==='USER'&&x.code_dhis2:x.id===actor.id);
   districtChoices=choices;
   const districtOption=actor.role==='ADMIN'?`<option value="DISTRICT">— District Sanitaire de Toumodi (toutes structures) —</option>`:'';
-  host.innerHTML=`<section class="clinical-card"><h2>File active</h2><p>Suivi des rendez-vous, fiches patients et nouvelles inclusions.</p><div class="portal-filters"><label>Structure<select id="clinical-structure" ${actor.role==='ADMIN'?'':'disabled'}>${districtOption}${choices.map(x=>`<option value="${esc(x.code_dhis2||'')}">${esc(x.nom_entite)}</option>`).join('')}</select></label><label>Mois<input id="clinical-month" type="number" min="1" max="12" value="${esc(m)}"></label><label>Année<input id="clinical-year" type="number" min="2020" max="2100" value="${esc(y)}"></label><button id="clinical-load">Actualiser</button></div><div id="clinical-district-box"></div><div id="clinical-result"></div></section>`;
+  host.innerHTML=`<section class="clinical-card"><h2>${arvMode?'Saisir la dispensation ARV':'File active'}</h2><p>Suivi des rendez-vous, fiches patients et nouvelles inclusions.</p><div class="portal-filters"><label>Structure<select id="clinical-structure" ${actor.role==='ADMIN'?'':'disabled'}>${districtOption}${choices.map(x=>`<option value="${esc(x.code_dhis2||'')}">${esc(x.nom_entite)}</option>`).join('')}</select></label><label>Mois<input id="clinical-month" type="number" min="1" max="12" value="${esc(m)}"></label><label>Année<input id="clinical-year" type="number" min="2020" max="2100" value="${esc(y)}"></label><button id="clinical-load">Actualiser</button></div>${actor.role==='ADMIN'?'<div id="pnls-online"></div>':''}<div id="clinical-district-box"></div><div id="clinical-result"></div></section>`;
+  const selected=mode?.structure??(arvMode?choices[0]?.code_dhis2:null);
+  if(selected&&choices.some(x=>x.code_dhis2===selected))$('clinical-structure').value=selected;
+  if(actor.role==='ADMIN')mountMissingFileActive();
   $('clinical-load').onclick=refresh;$('clinical-structure').onchange=()=>{renderDistrictPicker();refresh();};for(const id of ['clinical-month','clinical-year'])$(id).onchange=refresh;renderDistrictPicker();await refresh();
  };
 })();

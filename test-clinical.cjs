@@ -104,3 +104,18 @@ test('model.js : enfant sous prophylaxie exclu des rendez-vous, mais conservé d
  const snap=M.snapshot(reports,9,2026);
  assert.ok(snap.some(r=>r.patient_code==='22325/56/78/90123e2')); // suivi comme un patient normal, contrairement à AES/MOBILE
 });
+
+test('la PrEP est enregistrée dans le mois et exclue du suivi de la file active',()=>{
+ const row=F.normalize({patient_code:'PrÉP',derniere_dispensation:'2026-09-15',jours_dispenses:'30',file_active:'1'},null,{},9,2026,true);
+ assert.equal(row.patient_code,'PREP');
+ assert.equal(row.file_active,'0');
+ assert.equal(row.cas_aes,'0');
+ assert.equal(row.patient_mobile,'0');
+ assert.equal(F.status(row),'PrEP');
+ assert.equal(F.active(row,'2026-09-30'),false);
+ assert.equal(F.overdue(row,'2026-10-30'),false);
+ const reports=[{mois:9,annee:2026,rows_json:[row,row]}];
+ assert.equal(reports[0].rows_json.length,2);
+ assert.deepEqual(M.snapshot(reports,9,2026),[]);
+ assert.deepEqual(M.agenda(reports,10,2026),[]);
+});

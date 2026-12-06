@@ -2,13 +2,14 @@
  const fields={patient_code:['Code patient','text'],sexe:['Sexe','choice'],age:['Âge (années)','number'],poids:['Poids (kg)','number'],region:['Région','choice'],district:['District','choice'],nouvelle_inclusion:['Nouvelle inclusion','bool'],transfert_in:['Transfert entrant','bool'],retour_soins:['Retour dans les soins','bool'],tb_vih:['TB / VIH','bool'],type_vih:['Type de VIH','choice'],ligne_therapeutique:['Ligne thérapeutique','choice'],derniere_dispensation:['Dernière dispensation','date'],jours_dispenses:['Jours de traitement','integer'],regime:['Régime','choice'],stable:['Patient stable','choice'],transfert_out:['Transfert sortant','bool'],deces:['Décès','bool'],arret_tarv:['Arrêt TARV','bool'],servi_ailleurs:['Servi ailleurs','bool'],file_active:['Dans la file active','bool'],perdu_vue:['Perdu de vue','bool'],cas_aes:['Cas AES / particulier','bool'],patient_mobile:['Patient mobile','bool']};
  const truth=v=>[true,1,'1','t','true','Oui','oui'].includes(v);
  // Code patient : 5 chiffres / 2 chiffres-ou-2 lettres / 2 chiffres / 5 chiffres (ex. 22325/56/78/90123),
- // ou l'un des deux codes spéciaux AES / MOBILE (dispensation sans identité de patient, hors file active).
+ // ou l'un des codes spéciaux AES / MOBILE / PREP (dispensation sans identité de patient, hors file active).
  // Le 2e groupe tolère 2 chiffres, 2 lettres ou un mélange (ex. « d4 », observé dans les données réelles).
  // Suffixe « e » final = enfant de la patiente qui porte ce même code sans le suffixe :
  //  - « e » seul (sans chiffre) : enfant sous trithérapie, compté normalement dans la file active ;
  //  - « e1 » à « e10 » : enfant sous prophylaxie (NVP/AZT/CTX), hors file active comme AES/MOBILE.
- const SPECIAL_CODES=['AES','MOBILE'],CODE_RE=/^\d{5}\/[A-Za-z0-9]{2}\/\d{2}\/\d{5}(?:[eE](?:10|[1-9])?)?$/;
- const isSpecialCode=c=>SPECIAL_CODES.includes(String(c||'').trim().toUpperCase());
+ const SPECIAL_CODES=['AES','MOBILE','PREP'],CODE_RE=/^\d{5}\/[A-Za-z0-9]{2}\/\d{2}\/\d{5}(?:[eE](?:10|[1-9])?)?$/;
+ const specialCode=c=>String(c||'').trim().toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+ const isSpecialCode=c=>SPECIAL_CODES.includes(specialCode(c));
  const childSuffix=c=>{const v=String(c||'').trim(),m=CODE_RE.test(v)&&v.match(/^(.*\d)([eE])(10|[1-9])?$/);return m?{mother:m[1],prophylaxis:!!m[3],n:m[3]?Number(m[3]):null}:null;};
  const isProphylaxisChild=c=>{const m=childSuffix(c);return !!(m&&m.prophylaxis);};
  const codeFormatOk=c=>isSpecialCode(c)||CODE_RE.test(String(c||'').trim());
@@ -26,7 +27,7 @@
  // « Perdu de vue » au sens opérationnel : le patient n'a plus de traitement en cours (rendez-vous dépassé,
  // aucune dispensation depuis), qu'il soit ou non explicitement signalé comme tel. Exclut les codes spéciaux.
  const overdue=(r,refDate=new Date().toISOString().slice(0,10))=>{if(isSpecialCode(r.patient_code)||isProphylaxisChild(r.patient_code)||truth(r.deces))return false;const end=dueDate(r);return !end||end<refDate;};
- const status=(r,refDate)=>truth(r.deces)?'Décès':isSpecialCode(r.patient_code)?(String(r.patient_code).toUpperCase()==='AES'?'AES':'Mobile'):isProphylaxisChild(r.patient_code)?'Prophylaxie (enfant, hors file active)':truth(r.arret_tarv)?'Arrêt TARV':active(r,refDate)?'Actif':truth(r.transfert_out)?'Transfert sortant (traitement terminé)':truth(r.perdu_vue)||overdue(r,refDate)?'Perdu de vue':'Hors file active';
+ const status=(r,refDate)=>truth(r.deces)?'Décès':isSpecialCode(r.patient_code)?({AES:'AES',MOBILE:'Mobile',PREP:'PrEP'}[specialCode(r.patient_code)]):isProphylaxisChild(r.patient_code)?'Prophylaxie (enfant, hors file active)':truth(r.arret_tarv)?'Arrêt TARV':active(r,refDate)?'Actif':truth(r.transfert_out)?'Transfert sortant (traitement terminé)':truth(r.perdu_vue)||overdue(r,refDate)?'Perdu de vue':'Hors file active';
  const dimensions={regime:'Régime',sexe:'Sexe',age_group:'Tranche d’âge (5 ans)',age_class:'Enfants / adultes',ligne_therapeutique:'Ligne thérapeutique',statut:'Statut',mouvement:'Mouvement du mois'};
  // Tranches d'âge couvrant toute la population (aucun seuil unique) : <1, 1-4, puis 5 ans jusqu'à 65 et +.
  const ageBands=[['<1 an',0,1],['1–4 ans',1,5],['5–9 ans',5,10],['10–14 ans',10,15],['15–19 ans',15,20],['20–24 ans',20,25],['25–29 ans',25,30],['30–34 ans',30,35],['35–39 ans',35,40],['40–44 ans',40,45],['45–49 ans',45,50],['50–54 ans',50,55],['55–59 ans',55,60],['60–64 ans',60,65],['65 ans et +',65,Infinity]];
@@ -56,13 +57,14 @@
    row[key]=v;
   }
   if(!row.patient_code||row.patient_code.length>150)throw Error('Code patient obligatoire (150 caractères maximum).');
-  if(isSpecialCode(row.patient_code))row.patient_code=row.patient_code.toUpperCase();
+  if(isSpecialCode(row.patient_code))row.patient_code=specialCode(row.patient_code);
   if(old&&row.patient_code!==old.patient_code)throw Error('Le code patient ne peut pas être changé ici. Utilisez la correction de code (district).');
   const special=isSpecialCode(row.patient_code);
   row.code_ok=codeFormatOk(row.patient_code)?'1':'0';
   if(special){
    // AES / MOBILE : simple journal de dispensation, jamais dans la file active ni les rendez-vous.
    row.file_active='0';row.nouvelle_inclusion='0';
+   if(row.patient_code==='PREP'){row.cas_aes='0';row.patient_mobile='0';}
    if(row.patient_code==='AES')row.cas_aes='1';if(row.patient_code==='MOBILE')row.patient_mobile='1';
   }else if(isNew){
    row.nouvelle_inclusion='1';row.file_active='1';for(const k of ['transfert_in','retour_soins','transfert_out','deces','arret_tarv','perdu_vue'])row[k]='0';

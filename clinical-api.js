@@ -65,7 +65,7 @@ module.exports=function installClinical(app,pool,databaseUrl,legacyTables){
    listStructures(a),
    pool.query('SELECT id,nom_famille FROM familles ORDER BY nom_famille'),
    pool.query(`SELECT DISTINCT r.entite_id,COALESCE(r.famille_id,m.famille_id) AS famille_id,r.statut FROM rapports r LEFT JOIN rapport_stock_details d ON d.rapport_id=r.id LEFT JOIN medicaments m ON m.id=d.medicament_id WHERE r.mois=$1 AND r.annee=$2 AND ($3::int IS NULL OR r.entite_id=$3)`,[m,y,mine?a.id:null]),
-   pool.query('SELECT code_dhis2,status FROM clinical_reports WHERE mois=$1 AND annee=$2 AND ($3::text IS NULL OR code_dhis2=$3)',[m,y,mine?String(a.code_dhis2||''):null])
+   pool.query('SELECT code_dhis2,status,updated_at,jsonb_array_length(rows_json) AS fiche_count FROM clinical_reports WHERE mois=$1 AND annee=$2 AND ($3::text IS NULL OR code_dhis2=$3)',[m,y,mine?String(a.code_dhis2||''):null])
   ]);
   res.json({ok:true,mois:m,annee:y,structures:structures.map(s=>({id:s.id,nom_entite:s.nom_entite,code_dhis2:s.code_dhis2})),families:families.rows,reports:regular.rows,clinical:clinical.rows});
  }));
@@ -157,6 +157,24 @@ module.exports=function installClinical(app,pool,databaseUrl,legacyTables){
    specials:monthlyRows.filter(r=>fields.isSpecialCode(r.patient_code))});
  }));
  app.post('/api/clinical/lookup',route(async(req,res)=>{const s=await scope(req),[m,y]=period(req.body),rs=await reports(pool,s,m,y),row=model.snapshot(rs,m,y).find(r=>r.patient_code===String(req.body.patient_code||'').trim());if(!row)throw fail('Patient introuvable dans votre structure.',404);res.json({ok:true,row,revision:rs.find(r=>r.mois===m&&r.annee===y)?.revision||0});}));
+ // This lookup is separate from ordinary patient reads and never runs for a structure account.
+ app.post('/api/clinical/arv/last-dispensation',route(async(req,res)=>{
+  if(req.clinicalActor.role!=='ADMIN')throw fail('Accès district requis.',403);
+  const [month,year]=period(req.body);
+  const code=String(req.body.patient_code||'').trim();
+  if(!code||code.length>150||fields.isSpecialCode(code))throw fail('Code patient individuel invalide.');
+  const until=new Date(Date.UTC(year,month,0)).toISOString().slice(0,10);
+  const {rows}=await pool.query(`SELECT e.nom_entite AS structure, e.code_dhis2, p->>'derniere_dispensation' AS date
+   FROM clinical_reports r JOIN entites e ON e.code_dhis2=r.code_dhis2 AND e.role='USER'
+   CROSS JOIN LATERAL jsonb_array_elements(r.rows_json) p
+   WHERE r.rows_json @> jsonb_build_array(jsonb_build_object('patient_code',$1::text))
+     AND p->>'patient_code'=$1 AND p->>'derniere_dispensation'<=$2
+     AND left(p->>'derniere_dispensation',7)=(r.annee::text||'-'||lpad(r.mois::text,2,'0'))
+     AND concat(e.nom_entite,' ',e.code_structure) NOT ILIKE '%ICCM%' AND e.nom_entite NOT ILIKE 'ASC:%'
+   ORDER BY p->>'derniere_dispensation' DESC, r.updated_at DESC, e.id
+   LIMIT 1`,[code,until]);
+  res.json({ok:true,last:rows[0]||null});
+ }));
  async function mutate(req,fn){const s=await scope(req),[m,y]=period(req.body),c=await pool.connect();try{await c.query('BEGIN');await c.query('SELECT pg_advisory_xact_lock(hashtext($1))',[s.code_dhis2]);await c.query('SELECT pg_advisory_xact_lock(hashtext($1),$2)',[s.code_dhis2,y*100+m]);let rs=await reports(c,s,m,y);let target=rs.find(r=>r.mois===m&&r.annee===y);if(Number(req.body.revision)!==Number(target?.revision||0))throw fail('Les données ont changé. Rechargez la page.',409);if(!target){target={code_dhis2:s.code_dhis2,mois:m,annee:y,rows_json:[],revision:0,status:'BROUILLON'};rs.push(target);}await fn(target,rs,s,m,y);const sum=model.summary(rs,m,y,s,target.status);const saved=await c.query('INSERT INTO clinical_reports(code_dhis2,mois,annee,rows_json,summary_json,status,revision) VALUES($1,$2,$3,$4,$5,$6,1) ON CONFLICT(code_dhis2,mois,annee) DO UPDATE SET rows_json=EXCLUDED.rows_json,summary_json=EXCLUDED.summary_json,status=EXCLUDED.status,revision=clinical_reports.revision+1,updated_at=now() RETURNING revision',[s.code_dhis2,m,y,JSON.stringify(target.rows_json),JSON.stringify(sum),target.status]);await c.query('COMMIT');return saved.rows[0];}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}}
  app.post('/api/clinical/visit',route(async(req,res)=>{const out=await mutate(req,async(t,rs,s,m,y)=>{const code=String(req.body.patient_code||'').trim(),old=model.snapshot(rs,m,y).find(r=>r.patient_code===code);if(!old)throw fail('Patient introuvable.',404);const date=String(req.body.derniere_dispensation||''),days=Number(req.body.jours_dispenses);if(!date.startsWith(`${y}-${String(m).padStart(2,'0')}-`)||!model.due({derniere_dispensation:date,jours_dispenses:days}))throw fail('Date ou durée invalide pour le mois choisi.');if(['deces','transfert_out','arret_tarv','perdu_vue'].some(k=>model.truth(old[k])))throw fail('Corrigez le statut de sortie avant la prise.');const i=t.rows_json.findIndex(r=>r.patient_code===code),row={...old,derniere_dispensation:date,jours_dispenses:days,updated_at:new Date().toISOString(),mois:m,annee:y};if(i<0){for(const k of ['nouvelle_inclusion','transfert_in','retour_soins'])row[k]=false;t.rows_json.push(row);}else t.rows_json[i]=row;t.status='BROUILLON';});res.json({ok:true,...out});}));
  app.post('/api/clinical/edit',route(async(req,res)=>{
@@ -177,6 +195,9 @@ module.exports=function installClinical(app,pool,databaseUrl,legacyTables){
   const out=await mutate(req,async(t,rs,s,m,y)=>{
    let row;try{row=fields.normalize(req.body.row,null,opts,m,y,true);}catch(e){throw fail(e.message);}
    if(!fields.isSpecialCode(row.patient_code)){
+    if(t.rows_json.some(patient=>patient.patient_code===row.patient_code)){
+     throw fail('Ce patient est déjà à jour pour la période sélectionnée. Ouvrez sa fiche pour la corriger.',409);
+    }
     const exists=await pool.query("SELECT 1 FROM clinical_reports WHERE code_dhis2=$1 AND EXISTS (SELECT 1 FROM jsonb_array_elements(rows_json) p WHERE p->>'patient_code'=$2) LIMIT 1",[s.code_dhis2,row.patient_code]);
     if(exists.rows.length)throw fail('Ce code patient existe déjà dans cette structure. Utilisez Modifier.',409);
    }
@@ -192,7 +213,7 @@ app.post('/api/clinical/recode',route(async(req,res)=>{
  if(!oldCode||!newCodeRaw)throw fail('Code manquant.');
  const newCode=fields.isSpecialCode(newCodeRaw)?newCodeRaw.toUpperCase():newCodeRaw;
  if(newCode===oldCode)throw fail('Le nouveau code est identique à l’ancien.');
- if(fields.isSpecialCode(oldCode)||fields.isSpecialCode(newCode))throw fail('Les codes AES et MOBILE ne peuvent pas être renommés ni utilisés comme nouveau code.');
+ if(fields.isSpecialCode(oldCode)||fields.isSpecialCode(newCode))throw fail('Les codes AES, MOBILE et PrEP ne peuvent pas être renommés ni utilisés comme nouveau code.');
  const c=await pool.connect();
  try{
   await c.query('BEGIN');await c.query('SELECT pg_advisory_xact_lock(hashtext($1))',[s.code_dhis2]);
@@ -232,21 +253,84 @@ function evaluateImport(rawRows,known,monthlyRows,opts,m,y){
  app.get('/api/clinical/import/template',route(async(req,res)=>{const s=await scope(req),[m,y]=period(req.query),buf=await importer.buildWorkbook({structure:s,mois:m,annee:y,mode:'template'});res.set('Content-Type','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');res.set('Content-Disposition',`attachment; filename="modele-dispensation-${s.code_structure||s.id}.xlsx"`);res.send(buf);}));
  app.get('/api/clinical/import/export',route(async(req,res)=>{const s=await scope(req),[m,y]=period(req.query),rs=await reports(pool,s,m,y),rows=model.snapshot(rs,m,y),buf=await importer.buildWorkbook({structure:s,mois:m,annee:y,mode:'export',rows});res.set('Content-Type','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');res.set('Content-Disposition',`attachment; filename="dispensation-${s.code_structure||s.id}-${y}-${String(m).padStart(2,'0')}.xlsx"`);res.send(buf);}));
  // Import en lot : mode aperçu (commit=false, aucune écriture) puis import réel (commit=true), par lots de 8 Mo maximum.
+ const { pnlsPeriod }=require('./pnls-transfer');
+ const currentPeriod=()=>new Date().toISOString().slice(0,7);
+ app.get('/api/clinical/pnls/ready',route(async(req,res)=>{
+  if(req.clinicalActor.role!=='ADMIN')throw fail('Accès district requis.',403);
+  const [y,m]=currentPeriod().split('-').map(Number);
+  const {rows}=await pool.query(`SELECT e.nom_entite,e.code_dhis2,e.code_structure,r.revision,
+    jsonb_array_length(r.rows_json) AS fiches
+   FROM clinical_reports r JOIN entites e ON e.code_dhis2=r.code_dhis2 AND e.role='USER'
+   WHERE r.mois=$1 AND r.annee=$2 AND r.status='VALIDE' AND jsonb_array_length(r.rows_json)>0
+     AND e.nom_entite NOT ILIKE 'ASC:%' AND concat(e.nom_entite,' ',e.code_structure) NOT ILIKE '%ICCM%'
+     AND (SELECT count(*) FROM entites other WHERE other.role='USER' AND other.code_dhis2=e.code_dhis2)=1
+   ORDER BY e.nom_entite`,[m,y]);
+  res.json({ok:true,mois:m,annee:y,rows});
+ }));
+ app.post('/api/clinical/pnls/workbook',route(async(req,res)=>{
+  if(req.clinicalActor.role!=='ADMIN')throw fail('Accès district requis.',403);
+  const [m,y]=period(req.body);
+  if(periodKey(m,y)!==currentPeriod())throw fail('Le transfert est réservé au mois en cours.');
+  const code=String(req.body.code_ets||'').trim();
+  if(!/^\d{5}$/.test(code))throw fail('Renseignez le code ETS à cinq chiffres de la structure sur PNLS-CI.');
+  const structure=await scope(req);
+  const {rows:[report]}=await pool.query(`SELECT status,revision,rows_json FROM clinical_reports
+    WHERE code_dhis2=$1 AND mois=$2 AND annee=$3`,[structure.code_dhis2,m,y]);
+  if(report?.status!=='VALIDE'||!report.rows_json.length||report.revision!==Number(req.body.revision)){
+   throw fail('Le rapport validé a changé. Actualisez la liste avant de préparer le fichier.',409);
+  }
+  const buf=await importer.buildWorkbook({structure,mois:m,annee:y,rows:report.rows_json,mode:'pnls',pnlsCode:code});
+  res.type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.attachment('PNLS-'+code+'-'+periodKey(m,y)+'.xlsx');
+  res.send(Buffer.from(buf));
+ }));
+ const periodKey=(m,y)=>y+'-'+String(m).padStart(2,'0');
+ app.get('/api/clinical/missing-current',route(async(req,res)=>{
+  if(req.clinicalActor.role!=='ADMIN')throw fail('Accès district requis.',403);
+  const [y,m]=currentPeriod().split('-').map(Number);
+  const {rows}=await pool.query(`SELECT e.code_dhis2,e.nom_entite FROM entites e
+   WHERE e.role='USER' AND NULLIF(btrim(e.code_dhis2),'') IS NOT NULL
+     AND e.nom_entite NOT ILIKE 'ASC:%'
+     AND concat(e.nom_entite,' ',e.code_structure) NOT ILIKE '%ICCM%'
+     AND NOT EXISTS (SELECT 1 FROM clinical_reports r WHERE r.code_dhis2=e.code_dhis2
+        AND r.mois=$1 AND r.annee=$2)
+   ORDER BY e.nom_entite`,[m,y]);
+  res.json({ok:true,mois:m,annee:y,rows});
+ }));
  app.post('/api/clinical/import',route(async(req,res)=>{
+  const missingOnly=req.body.missing_only===true;
+  if(missingOnly&&req.clinicalActor.role!=='ADMIN')throw fail('Accès district requis.',403);
   const opts=(await pool.query('SELECT payload FROM clinical_options WHERE id=1')).rows[0]?.payload||{};
   let buffer;try{buffer=Buffer.from(String(req.body.file_base64||''),'base64');}catch{buffer=Buffer.alloc(0);}
   if(!buffer.length||buffer.length>8*1024*1024)throw fail('Fichier manquant ou trop volumineux (8 Mo maximum).');
-  let parsed;try{parsed=await importer.parseWorkbook(buffer);}catch(e){throw fail(e.message);}
+  let parsed;try{parsed=await importer.parseWorkbook(buffer,{includeMetadata:missingOnly});}catch(e){throw fail(e.message);}
   if(!parsed.rows.length)throw fail('Aucune ligne de données trouvée dans le fichier.');
+  if(missingOnly){
+   const [m,y]=period(req.body);
+   if(periodKey(m,y)!==currentPeriod())throw fail('Cet import est réservé au mois en cours.');
+   const structure=await scope(req),dhis=structure.code_dhis2;
+   for(const {metadata} of parsed.rows){
+    const code=String(metadata?.code_ets??'').trim();
+    if(code&&code!==dhis&&code!==String(structure.code_structure||'').trim())throw fail('Le code DHIS2 du classeur diffère de celui de la structure sélectionnée.');
+    const cell=metadata?.periode;
+    const sourcePeriod=cell instanceof Date?cell.toISOString().slice(0,7):String(cell??'').trim();
+    if(sourcePeriod&&![periodKey(m,y),pnlsPeriod(m,y),String(m).padStart(2,'0')+'/'+y,m+'/'+y].includes(sourcePeriod)){
+     throw fail('La période du classeur diffère de celle du mois en cours.');
+    }
+   }
+  }
   if(!req.body.commit){
    const s=await scope(req),[m,y]=period(req.body),rs=await reports(pool,s,m,y),known=model.snapshot(rs,m,y),monthly=rs.find(r=>r.mois===m&&r.annee===y)?.rows_json||[];
+   if(missingOnly&&rs.some(r=>r.mois===m&&r.annee===y))throw fail('Une file active existe déjà pour cette structure ce mois-ci.',409);
    const {ready,errors}=evaluateImport(parsed.rows,known,monthly,opts,m,y);
    res.json({ok:true,commit:false,total:parsed.rows.length,valid:ready.length,errors:errors.slice(0,500),missingColumns:parsed.missingColumns});return;
   }
   let report;
   const out=await mutate(req,async(t,rs,s,m,y)=>{
+   if(missingOnly&&t.revision)throw fail('Une file active existe déjà pour cette structure ce mois-ci.',409);
    const known=model.snapshot(rs,m,y),monthly=t.rows_json;
    const {ready,errors}=evaluateImport(parsed.rows,known,monthly,opts,m,y);
+   if(missingOnly&&errors.length)throw fail('Corrigez les lignes signalées avant d’importer la file active entière.');
    if(!ready.length)throw fail('Aucune fiche valide dans le fichier. Corrigez les erreurs puis réessayez.');
    for(const {code,row} of ready){const finalRow={...row,code_dhis2:s.code_dhis2,mois:m,annee:y,updated_at:new Date().toISOString()};const i=fields.isSpecialCode(code)?-1:t.rows_json.findIndex(r=>r.patient_code===code);if(i<0)t.rows_json.push(finalRow);else t.rows_json[i]=finalRow;}
    t.status='BROUILLON';report={imported:ready.length,errors};

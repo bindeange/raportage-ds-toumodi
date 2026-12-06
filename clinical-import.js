@@ -8,6 +8,7 @@
  */
 const ExcelJS = require('exceljs');
 const F = require('./clinical-fields');
+const { pnlsPeriod, pnlsRow } = require('./pnls-transfer');
 
 // Colonnes du tableau. `field` relie la colonne à une clé de clinical-fields.js ;
 // les colonnes sans `field` (N°, CODE ETS, SITES, Periode) sont informatives et ignorées à l'import.
@@ -156,12 +157,13 @@ function findHeaderRow(ws, requiredLabels, maxScan = 10) {
 }
 
 /** Grille simple (notre modèle) : une feuille, en-têtes en ligne 1, correspondance par libellé de colonne. */
-function parseSimpleGrid(ws) {
-    const colMap = new Map();
+function parseSimpleGrid(ws, includeMetadata) {
+    const colMap = new Map(), metadataColumns = new Map();
     ws.getRow(1).eachCell({ includeEmpty: false }, (cell, colNumber) => {
         const norm = normalizeHeader(headerText(cell));
         const def = COLUMNS.find((c) => normalizeHeader(c.label) === norm);
-        if (def && def.field) colMap.set(colNumber, def);
+        if (def?.field) colMap.set(colNumber, def);
+        if (includeMetadata && def?.key) metadataColumns.set(def.key, colNumber);
     });
     if (![...colMap.values()].some((d) => d.field === 'patient_code')) throw new Error('Colonne « CODE IDENTIFIANT » introuvable. Utilisez l’un des modèles pris en charge, sans modifier les en-têtes.');
     const found = new Set([...colMap.values()].map((d) => d.field)), missingColumns = FIELD_COLUMNS.filter((c) => !found.has(c.field)).map((c) => c.label);
@@ -170,7 +172,12 @@ function parseSimpleGrid(ws) {
         if (rowNumber === 1) return;
         const raw = {}; let hasAny = false;
         colMap.forEach((def, colNumber) => { const v = cellValue(row, colNumber); if (v != null && v !== '') hasAny = true; raw[def.field] = v; });
-        if (hasAny) rows.push({ excelRow: rowNumber, raw });
+        if (!hasAny) return;
+        const entry = { excelRow: rowNumber, raw };
+        if (includeMetadata) {
+            entry.metadata = Object.fromEntries([...metadataColumns].map(([key, number]) => [key, cellValue(row, number)]));
+        }
+        rows.push(entry);
     });
     return { rows, missingColumns, format: 'grille standard' };
 }
@@ -249,26 +256,27 @@ function parseRegistry(wb) {
     return { rows: order, missingColumns: [], format: 'Registre de dispensation (OND-FACT)' };
 }
 
-async function parseWorkbook(buffer) {
+async function parseWorkbook(buffer, { includeMetadata = false } = {}) {
     const wb = new ExcelJS.Workbook();
     try { await wb.xlsx.load(buffer); } catch { throw new Error('Fichier illisible. Vérifiez qu’il s’agit bien d’un fichier Excel (.xlsx) non corrompu.'); }
     if (wb.worksheets.some((s) => normalizeHeader(s.name) === normalizeHeader('Registre de dispensation'))) return parseRegistry(wb);
     const ws = wb.worksheets[0];
     if (!ws) throw new Error('Le fichier ne contient aucune feuille de calcul.');
-    return parseSimpleGrid(ws);
+    return parseSimpleGrid(ws, includeMetadata);
 }
 
 const EXAMPLE = { patient_code: '12345/67/89/01234', sexe: 'F', age: 34, poids: 58, nouvelle_inclusion: 0, transfert_in: 0, retour_soins: 0, tb_vih: 'Non', type_vih: 'VIH1', ligne_therapeutique: '1', jours_dispenses: 90, regime: 'TDF/3TC/DTG', stable: 'Oui', transfert_out: 0, deces: 0, arret_tarv: 0, servi_ailleurs: 0 };
 
 /** Construit le classeur à télécharger : modèle vierge (un exemple) ou liste actuelle (mode « export »). */
-async function buildWorkbook({ structure, mois, annee, mode, rows = [] }) {
+async function buildWorkbook({ structure, mois, annee, mode, rows = [], pnlsCode }) {
     const wb = new ExcelJS.Workbook();
     wb.creator = 'SYGESS TOUMODI'; wb.created = new Date();
-    const periodLabel = `${String(mois).padStart(2, '0')}/${annee}`, ws = wb.addWorksheet('Patients');
+    const isPnls = mode === 'pnls';
+    const periodLabel = isPnls ? pnlsPeriod(mois, annee) : `${String(mois).padStart(2, '0')}/${annee}`, ws = wb.addWorksheet('Patients');
     ws.columns = COLUMNS.map((c) => ({ header: c.label, key: c.key, width: Math.max(12, c.label.length + 2) }));
     ws.getRow(1).font = { bold: true }; ws.getRow(1).alignment = { vertical: 'middle', wrapText: true };
     ws.views = [{ state: 'frozen', ySplit: 1 }];
-    const base = { code_ets: structure.code_dhis2 || '', sites: structure.nom_entite || '', periode: periodLabel };
+    const base = { code_ets: (isPnls ? pnlsCode : structure.code_dhis2) || '', sites: structure.nom_entite || '', periode: periodLabel };
     const dateCell = (v) => (v ? new Date(v + 'T00:00:00Z') : null);
 
     if (mode === 'template') {
@@ -289,8 +297,9 @@ async function buildWorkbook({ structure, mois, annee, mode, rows = [] }) {
         legend.getRow(1).font = { bold: true, size: 13 };
         for (let i = 2; i <= 9; i++) legend.getRow(i).alignment = { wrapText: true, vertical: 'top' };
     } else {
-        rows.forEach((r, i) => ws.addRow({
-            ...base, n: i + 1, patient_code: r.patient_code, sexe: r.sexe || '', age: r.age ?? '', poids: r.poids ?? '',
+        const exportRows = isPnls ? rows.map(pnlsRow) : rows;
+        exportRows.forEach((r, i) => ws.addRow({
+            ...base, ...(isPnls ? { region:r.region || '', district:r.district } : {}), n: i + 1, patient_code: r.patient_code, sexe: r.sexe || '', age: r.age ?? '', poids: r.poids ?? '',
             nouvelle_inclusion: F.truth(r.nouvelle_inclusion) ? 1 : 0, transfert_in: F.truth(r.transfert_in) ? 1 : 0, retour_soins: F.truth(r.retour_soins) ? 1 : 0,
             tb_vih: F.truth(r.tb_vih) ? 'Oui' : 'Non', type_vih: r.type_vih || '', ligne_therapeutique: r.ligne_therapeutique || '',
             derniere_dispensation: dateCell(r.derniere_dispensation), jours_dispenses: r.jours_dispenses ?? '', regime: r.regime || '', stable: r.stable || '',
