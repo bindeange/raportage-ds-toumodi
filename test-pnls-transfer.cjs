@@ -90,3 +90,42 @@ test('PNLS-CI: the validated monthly report exports only for a district administ
     assert.equal(workbook.rows[0].ligne_therapeutique,'Ligne 2');
     assert.match(workbook.rows[0].periode,/^[A-Z][a-z]{2}-[0-9]{2}$/);
 });
+
+test('synchronisation sur export : valide le transmis, conserve le local en brouillon et refuse les doublons',async()=>{
+ const routes=new Map();
+ const register=(path,handler)=>routes.set(path,handler);
+ const structure={code_dhis2:'ABC',code_structure:'12345',nom_entite:'Structure fictive'};
+ const reports=new Map();
+ const options=Object.fromEntries(Object.entries({sexe:'F',type_vih:'VIH1',ligne_therapeutique:'1',regime:'TDF/3TC/DTG'}).map(([key,value])=>[key,[{value,active:true}]]));
+ const importer=require('./clinical-import');
+ const parse=importer.parseWorkbook;
+ importer.parseWorkbook=async()=>({rows:[{excelRow:2,metadata:{code_ets:'12345',periode:'Nov-26'},
+   raw:{patient_code:'12345/01/26/12345',sexe:'F',age:39,poids:62,type_vih:'VIH1',ligne_therapeutique:'1',
+    regime:'TDF/3TC/DTG',derniere_dispensation:'2026-11-05',jours_dispenses:30}}],missingColumns:[]});
+ const pool={async query(sql,args){
+   if(sql.includes('SELECT id,nom_entite,role'))return {rows:[structure]};
+   if(sql.includes('SELECT payload'))return {rows:[{payload:options}]};
+   if(sql.includes('SELECT * FROM clinical_reports'))return {rows:reports.has(args[2])?[reports.get(args[2])]:[]};
+   if(sql.startsWith('INSERT INTO clinical_reports')){
+    const [code,mois,annee,data,_summary,status]=args;
+    reports.set(mois,{code_dhis2:code,mois,annee,status,revision:1,rows_json:JSON.parse(data)});
+    return {rows:[{revision:1}]};
+   }
+   return {rows:[]};
+ },async connect(){return {query:this.query,release(){}};}};
+ const payload={mois:11,annee:2026,file_base64:'ZmljdGlm',code_dhis2:'ABC',missing_only:true,revision:0,commit:true};
+ const invoke=async(origin,role='ADMIN',other={})=>{
+   const res={code:200,set(){},status(code){this.code=code;return this;},json(data){this.data=data;}};
+   await routes.get('/api/clinical/import')({clinicalActor:{role},body:{...payload,pnls_origin:origin,...other}},res);
+   return res;
+ };
+ try{
+   installClinical({get:register,post:register,use(){}},pool,'postgres://example:example@localhost/test',[]);
+   assert.equal((await invoke('submitted','USER')).code,403);
+   assert.equal((await invoke('submitted','ADMIN',{mois:10})).code,400);
+   assert.equal((await invoke('submitted')).data.status,'VALIDE');
+   assert.equal((await invoke('validated')).code,409);
+   reports.clear();
+   assert.equal((await invoke('local')).data.status,'BROUILLON');
+ }finally{importer.parseWorkbook=parse;}
+});

@@ -86,8 +86,8 @@ function resolveDate(raw) {
     if (!v) return '';
     let m = v.match(/^(\d{4})-(\d{2})-(\d{2})/);
     if (m) return `${m[1]}-${m[2]}-${m[3]}`;
-    m = v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-    if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+    m = v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/);
+    if (m) return `${m[3].length === 2 ? '20' + m[3] : m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
     return v;
 }
 
@@ -100,8 +100,8 @@ function resolveDate(raw) {
 // Type par champ, toutes grilles confondues (grille standard + Registre de dispensation), pour que coerceRow
 // sache convertir n'importe quel champ produit par n'importe quel format de fichier pris en charge.
 function typesByField() {
-    const map = {};
-    for (const c of [...FIELD_COLUMNS, ...REGISTRY_COLUMNS]) if (c.field && c.field !== 'patient_code' && !map[c.field]) map[c.field] = c.type;
+    const map = Object.fromEntries(Object.entries(F.fields).filter(([k])=>k!=='patient_code').map(([k,[,type]])=>[k,type]));
+    for (const c of [...FIELD_COLUMNS, ...REGISTRY_COLUMNS]) if (c.field && c.field !== 'patient_code') map[c.field] = c.type;
     return map;
 }
 function coerceRow(raw, options) {
@@ -171,7 +171,7 @@ function parseSimpleGrid(ws, includeMetadata) {
     ws.eachRow({ includeEmpty: false }, (row, rowNumber) => {
         if (rowNumber === 1) return;
         const raw = {}; let hasAny = false;
-        colMap.forEach((def, colNumber) => { const v = cellValue(row, colNumber); if (v != null && v !== '') hasAny = true; raw[def.field] = v; });
+        colMap.forEach((def, colNumber) => { const v = cellValue(row, colNumber); if (v != null && v !== '' && !['region','district'].includes(def.field)) hasAny = true; raw[def.field] = v; });
         if (!hasAny) return;
         const entry = { excelRow: rowNumber, raw };
         if (includeMetadata) {
@@ -256,6 +256,72 @@ function parseRegistry(wb) {
     return { rows: order, missingColumns: [], format: 'Registre de dispensation (OND-FACT)' };
 }
 
+const onvdHeader = value => normalizeHeader(value).replace(/[^a-z0-9]/g,'');
+const onvdAliases = new Map([...COLUMNS,...REGISTRY_COLUMNS].filter(c=>c.field)
+    .map(c=>[onvdHeader(c.label),c.field]));
+for (const [label,key] of Object.entries({
+    'Date de la dernière dispensation de medicaments (JJ/MM/AA)':'derniere_dispensation',
+    'Date de la dernière dispensation':'derniere_dispensation',
+    'Durée dispensation (En jours )':'jours_dispenses','Regime dispensé':'regime',
+    'Code identifiant patient (si déjà concaténé et respectant la structure)':'entered_code',
+    'Code Ets':'site_code','Code site':'subsite_code','Année':'code_year','Num ordre':'serial','E':'suffix',
+    'NI':'nouvelle_inclusion','TI':'transfert_in','ACTIF':'file_active','PDV':'perdu_vue'
+})) onvdAliases.set(onvdHeader(label),key);
+
+function onvdRows(sheet, aliases, required) {
+    if (!sheet) return [];
+    const header = findHeaderRow(sheet,['CODE IDENTIFIANT']) || findHeaderRow(sheet,['CODE_IDENTIFIANT']);
+    if (!header) return [];
+    const cols = new Map();
+    sheet.getRow(header).eachCell((cell,col)=>{
+        const field=aliases.get(onvdHeader(headerText(cell)));
+        if(field&&!cols.has(field)) cols.set(field,col);
+    });
+    if (!required.every(key=>cols.has(key))) return [];
+    const rows=[];
+    for(let i=header+1;i<=sheet.rowCount;i++){
+        const row=sheet.getRow(i);
+        const raw=Object.fromEntries([...cols].map(([key,col])=>[key,cellValue(row,col)]));
+        const part = key => String(raw[key]??'').trim();
+        const pieces=['site_code','subsite_code','code_year','serial'].map(part);
+        const assembled=pieces.every(Boolean) ? pieces.map((v,i)=>v.padStart([5,2,2,5][i],'0')).join('/')+part('suffix') : '';
+        const enteredCode=part('patient_code')||part('entered_code')||assembled;
+        if(!enteredCode){
+            if(raw.derniere_dispensation) throw new Error(sheet.name+' : code patient manquant à la ligne '+i+'.');
+            continue;
+        }
+        raw.patient_code=enteredCode;
+        rows.push({excelRow:i,raw});
+    }
+    return rows;
+}
+
+async function parseOnvd(buffer, kind, year, month) {
+    const wb=new ExcelJS.Workbook();
+    try { await wb.xlsx.load(buffer); } catch { throw new Error('Classeur Excel illisible.'); }
+    const find=(...names)=>wb.worksheets.find(s=>names.some(name=>onvdHeader(s.name)===onvdHeader(name)));
+    const sheet=kind==='pharmacy'
+        ? find('Registre de dispensation','Registre_Dispensation')
+        : find('Listing File Active','FA_Clinique');
+    const shared=wb.worksheets.find(s=>findHeaderRow(s,['CODE IDENTIFIANT','CODE ETS','Periode','Ligne thérapeutique']));
+    if(!sheet&&!shared) throw new Error(kind==='pharmacy'?'Feuille de dispensation pharmacie introuvable.':'Feuille de file active clinique introuvable.');
+    const rows=sheet?onvdRows(sheet,onvdAliases,['patient_code','derniere_dispensation','jours_dispenses']):parseSimpleGrid(shared,true).rows;
+    if(kind==='clinic'){
+        const stable=onvdRows(find('PATIENTS STABLES'),onvdAliases,['patient_code']);
+        for(const entry of stable) rows.push({...entry,raw:{patient_code:entry.raw.patient_code,stable:'Oui'}});
+    }
+    const statuses=new Map([['codeidentifiant','patient_code'],['date','date'],
+        ['statutdecedetransfereouarretdetarv','status']]);
+    const prefix=year+'-'+String(month).padStart(2,'0')+'-';
+    for(const entry of onvdRows(find('ATTRITION','Attrition_Stabilite'),statuses,['patient_code','date','status'])){
+        const {patient_code,date,status}=entry.raw;
+        const label=onvdHeader(status);
+        const field=label.includes('dece')?'deces':label.includes('transfer')?'transfert_out':label.includes('arret')?'arret_tarv':null;
+        if(field&&String(resolveDate(date)).startsWith(prefix)) rows.push({...entry,raw:{patient_code,[field]:1}});
+    }
+    return rows;
+}
+
 async function parseWorkbook(buffer, { includeMetadata = false } = {}) {
     const wb = new ExcelJS.Workbook();
     try { await wb.xlsx.load(buffer); } catch { throw new Error('Fichier illisible. Vérifiez qu’il s’agit bien d’un fichier Excel (.xlsx) non corrompu.'); }
@@ -271,7 +337,7 @@ const EXAMPLE = { patient_code: '12345/67/89/01234', sexe: 'F', age: 34, poids: 
 async function buildWorkbook({ structure, mois, annee, mode, rows = [], pnlsCode }) {
     const wb = new ExcelJS.Workbook();
     wb.creator = 'SYGESS TOUMODI'; wb.created = new Date();
-    const isPnls = mode === 'pnls';
+    const isPnls = mode === 'pnls' || mode === 'pnls-template';
     const periodLabel = isPnls ? pnlsPeriod(mois, annee) : `${String(mois).padStart(2, '0')}/${annee}`, ws = wb.addWorksheet('Patients');
     ws.columns = COLUMNS.map((c) => ({ header: c.label, key: c.key, width: Math.max(12, c.label.length + 2) }));
     ws.getRow(1).font = { bold: true }; ws.getRow(1).alignment = { vertical: 'middle', wrapText: true };
@@ -279,7 +345,10 @@ async function buildWorkbook({ structure, mois, annee, mode, rows = [], pnlsCode
     const base = { code_ets: (isPnls ? pnlsCode : structure.code_dhis2) || '', sites: structure.nom_entite || '', periode: periodLabel };
     const dateCell = (v) => (v ? new Date(v + 'T00:00:00Z') : null);
 
-    if (mode === 'template') {
+    if (mode === 'pnls-template') {
+        for(let i=1;i<=20;i++)ws.addRow({...base,n:i,district:'TOUMODI'});
+        ws.getColumn('code_ets').numFmt = '@';
+    } else if (mode === 'template') {
         ws.addRow({ ...base, n: 1, ...EXAMPLE, derniere_dispensation: dateCell(`${annee}-${String(mois).padStart(2, '0')}-05`) });
         ws.getRow(2).font = { italic: true, color: { argb: 'FF808080' } };
         const legend = wb.addWorksheet('Lisez-moi'); legend.columns = [{ width: 100 }];
@@ -310,4 +379,4 @@ async function buildWorkbook({ structure, mois, annee, mode, rows = [], pnlsCode
     return wb.xlsx.writeBuffer();
 }
 
-module.exports = { COLUMNS, parseWorkbook, coerceRow, buildWorkbook };
+module.exports = { COLUMNS, parseWorkbook, parseOnvd, coerceRow, buildWorkbook };
