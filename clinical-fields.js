@@ -1,5 +1,5 @@
 (function(root,factory){if(typeof module==='object'&&module.exports)module.exports=factory();else root.ClinicalFields=factory();})(typeof globalThis==='object'?globalThis:this,function(){
- const fields={patient_code:['Code patient','text'],sexe:['Sexe','choice'],age:['Âge (années)','number'],poids:['Poids (kg)','number'],region:['Région','choice'],district:['District','choice'],nouvelle_inclusion:['Nouvelle inclusion','bool'],transfert_in:['Transfert entrant','bool'],retour_soins:['Retour dans les soins','bool'],tb_vih:['TB / VIH','bool'],type_vih:['Type de VIH','choice'],ligne_therapeutique:['Ligne thérapeutique','choice'],derniere_dispensation:['Dernière dispensation','date'],jours_dispenses:['Jours de traitement','integer'],regime:['Régime','choice'],stable:['Patient stable','choice'],transfert_out:['Transfert sortant','bool'],deces:['Décès','bool'],arret_tarv:['Arrêt TARV','bool'],servi_ailleurs:['Servi ailleurs','bool'],file_active:['Dans la file active','bool'],perdu_vue:['Perdu de vue','bool'],cas_aes:['Cas AES / particulier','bool'],patient_mobile:['Patient mobile','bool']};
+ const fields={patient_code:['Code patient','text'],sexe:['Sexe','choice'],age:['Âge (années)','number'],poids:['Poids (kg)','number'],region:['Région','choice'],district:['District','choice'],nouvelle_inclusion:['Nouvelle inclusion','bool'],transfert_in:['Transfert entrant','bool'],retour_soins:['Retour dans les soins','bool'],tb_vih:['TB / VIH','bool'],type_vih:['Type de VIH','choice'],ligne_therapeutique:['Ligne thérapeutique','choice'],derniere_dispensation:['Dernière dispensation','date'],jours_dispenses:['Jours de traitement','integer'],comprimes_dispenses:['Nombre de comprimés','integer'],regime:['Régime','choice'],stable:['Patient stable','choice'],transfert_out:['Transfert sortant','bool'],deces:['Décès','bool'],arret_tarv:['Arrêt TARV','bool'],servi_ailleurs:['Servi ailleurs','bool'],file_active:['Dans la file active','bool'],perdu_vue:['Perdu de vue','bool'],cas_aes:['Cas AES / particulier','bool'],patient_mobile:['Patient mobile','bool']};
  const truth=v=>[true,1,'1','t','true','Oui','oui'].includes(v);
  // Code patient : 5 chiffres / 2 chiffres-ou-2 lettres / 2 chiffres / 5 chiffres (ex. 22325/56/78/90123),
  // ou l'un des codes spéciaux AES / MOBILE / PREP (dispensation sans identité de patient, hors file active).
@@ -12,6 +12,22 @@
  const isSpecialCode=c=>SPECIAL_CODES.includes(specialCode(c));
  const childSuffix=c=>{const v=String(c||'').trim(),m=CODE_RE.test(v)&&v.match(/^(.*\d)([eE])(10|[1-9])?$/);return m?{mother:m[1],prophylaxis:!!m[3],n:m[3]?Number(m[3]):null}:null;};
  const isProphylaxisChild=c=>{const m=childSuffix(c);return !!(m&&m.prophylaxis);};
+ function formatQuickCode(value){
+  const input=String(value||'');
+  const parts=input.split('/');
+  if(parts.length>1&&parts[0].length!==5&&parts.length>=3)return input;
+  const text=input.replace(/[^A-Za-z0-9]/g,'');
+  const lengths=[5,2,2,5], groups=[];
+  let cursor=0;
+  for(const length of lengths){
+   if(cursor>=text.length)break;
+   groups.push(text.slice(cursor,cursor+length));
+   cursor+=length;
+  }
+  if(cursor<text.length)groups[groups.length-1]+=text.slice(cursor);
+  const end=groups.length>0&&groups.length<4&&groups.at(-1).length===lengths[groups.length-1];
+  return groups.join('/')+(end?'/':'');
+ }
  const codeFormatOk=c=>isSpecialCode(c)||CODE_RE.test(String(c||'').trim());
  // Code de la mère pour un code « enfant de » (trithérapie ou prophylaxie) ; null si ce n'est pas un tel code.
  const motherCode=c=>childSuffix(c)?.mother??null;
@@ -74,5 +90,5 @@
   }
   return row;
  }
- return{fields,truth,active,overdue,status,dimensions,dimension,pivot,normalize,ageBands,ageBandLabels,ageClassLabels,ageMissing,ageBandIndex,compareLabels,SPECIAL_CODES,CODE_RE,isSpecialCode,isProphylaxisChild,childSuffix,codeFormatOk,motherCode,dueDate};
+ return{fields,formatQuickCode,truth,active,overdue,status,dimensions,dimension,pivot,normalize,ageBands,ageBandLabels,ageClassLabels,ageMissing,ageBandIndex,compareLabels,SPECIAL_CODES,CODE_RE,isSpecialCode,isProphylaxisChild,childSuffix,codeFormatOk,motherCode,dueDate};
 });

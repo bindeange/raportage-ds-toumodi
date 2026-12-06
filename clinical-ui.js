@@ -76,7 +76,7 @@
    <h3>Saisir la dispensation ARV</h3>
    <button type="button" id="onvd-template">Exemple de fichier Excel de dispensation</button>
    <button type="button" id="onvd-open" class="primary-action">Compiler les grilles clinique et pharmacie</button>
-   <button type="button" id="onvd-export">Exporter le registre validé pour le PNLS-CI</button>
+${actorRef?.role==='ADMIN'?'<button type="button" id="onvd-export">Préparer le registre pour transfert PNLS-CI</button>':''}
    <dialog id="onvd-dialog"><div class="section-heading"><h3>Registre commun ONVD-FACT</h3><button type="button" id="onvd-close">Fermer</button></div>
     <form id="onvd-files" class="portal-filters">
      <label>Grille pharmacie (.xlsx ou .xlsm)<input type="file" id="onvd-pharmacy" accept=".xlsx,.xlsm" required></label>
@@ -94,6 +94,18 @@
    </dialog>
    <form id="arv-search" class="portal-filters"><label>Code patient<input id="arv-code" type="search" maxlength="150" required></label><button type="submit">Rechercher</button></form>
    <p id="arv-search-status" role="status"></p><div id="arv-card"></div>
+   <h4>Saisie rapide des dispensations</h4>
+   <div id="arv-pnls-check" hidden>
+    <p><a href="https://fileactive-pnlsci.bluesquare.org/active_list/validation/" target="_blank" rel="noopener noreferrer">Vérifier les rapports transmis sur PNLS-CI</a>. Si un rapport existe, même en attente, importez-le via « Synchroniser la file active PNLS-CI ».</p>
+    <label><input id="arv-pnls-confirm" type="checkbox"> J’ai vérifié qu’aucun rapport n’a été transmis pour cette structure et ce mois.</label>
+   </div>
+   <form id="arv-quick-form" class="portal-filters">
+    <label>Code patient<input id="arv-quick-code" type="search" list="arv-code-suggestions" maxlength="150" autocomplete="off" required></label>
+    <datalist id="arv-code-suggestions"></datalist>
+    <button type="submit">Ajouter au tableau</button>
+   </form>
+   <p id="arv-quick-status" role="status"></p>
+   <div class="table-scroll"><table><thead><tr><th>Code patient</th><th>Traitement</th><th>Statuts</th><th>Jour</th><th>Jours dispensés</th><th>Comprimés</th><th>Action</th></tr></thead><tbody id="arv-quick-rows"></tbody></table></div>
    <h4>Patients reçus pendant le mois</h4><div id="arv-received"></div>
    <h4>Actualisation des fiches</h4><div id="arv-updates"></div>
    <button type="button" id="arv-validate" class="primary-action">Valider le rapport de dispensation du mois</button>
@@ -115,8 +127,8 @@
   };
   $('onvd-open').onclick=()=>dialog.showModal();
   $('onvd-close').onclick=()=>dialog.close();
-  $('onvd-export').disabled=current.status!=='VALIDE';
-  $('onvd-export').onclick=async()=>{
+  if($('onvd-export'))$('onvd-export').disabled=current.status!=='VALIDE';
+  if($('onvd-export'))$('onvd-export').onclick=async()=>{
    const code=window.prompt('Code ETS à cinq chiffres sur PNLS-CI',current.structure.code_structure||'');
    if(code==null)return;
    try{await downloadFile('onvd/export','REGISTRE-PNLS-'+current.context.annee+'-'+current.context.mois+'.xlsx',
@@ -210,14 +222,112 @@
    }catch(error){status.textContent=error.message;check.disabled=false;}
   };
  }
+ function mountQuickDispensation(current){
+  const form=$('arv-quick-form'), input=$('arv-quick-code'), suggestions=$('arv-code-suggestions');
+  const tbody=$('arv-quick-rows'), feedback=$('arv-quick-status'), confirm=$('arv-pnls-confirm');
+  const ctx=current.context;
+  const needsCheck=actorRef?.role==='ADMIN'&&current.status==='NON SAISI';
+  $('arv-pnls-check').hidden=!needsCheck;
+  form.querySelector('button').disabled=current.status==='VALIDE';
+  if(current.status==='VALIDE')feedback.textContent='Le rapport du mois est déjà validé.';
+  let revision=current.revision, saving=false, saved=false;
+  const pending=new Set();
+  const compact=code=>String(code).replaceAll('/','').toLowerCase();
+  const patients=new Map(current.patients.map(row=>[row.patient_code,row]));
+  const prefix=ctx.annee+'-'+String(ctx.mois).padStart(2,'0')+'-';
+  input.oninput=event=>{
+   if(!event.inputType?.startsWith('delete'))input.value=F.formatQuickCode(input.value);
+   const query=compact(input.value);
+   suggestions.replaceChildren(...(query?[...patients.keys()].filter(code=>compact(code).includes(query)).slice(0,25).map(code=>new Option(code)):[]));
+  };
+  function finish(){
+   if(!pending.size&&saved)refresh('arv');
+  }
+  form.onsubmit=event=>{
+   event.preventDefault();
+   if(needsCheck&&!confirm.checked){feedback.textContent='Vérifiez le portail PNLS-CI avant d’ajouter une ligne.';return;}
+   const code=input.value.trim();
+   const patient=patients.get(code)||[...patients.values()].find(r=>compact(r.patient_code)===compact(code));
+   if(!patient){feedback.textContent='Patient introuvable. Créez sa fiche avant la saisie rapide.';return;}
+   if(pending.has(patient.patient_code)){feedback.textContent='Ce patient est déjà dans le tableau de saisie.';return;}
+   if(current.rows.some(r=>r.patient_code===patient.patient_code)){
+    feedback.textContent='Ce patient figure déjà dans le rapport du mois. Vérifiez la date avant de valider une nouvelle dispensation.';
+   }else feedback.textContent='';
+   const key=patient.patient_code;
+   const tr=tbody.insertRow();
+   tr.dataset.pending="true";
+   pending.add(key);
+   tr.insertCell().textContent=key;
+   const regime=document.createElement('select');
+   const options=(current.options.regime||[]).filter(r=>r.active).map(r=>new Option(r.label||r.value,r.value));
+   if(patient.regime&&!options.some(o=>o.value===patient.regime))options.unshift(new Option(patient.regime,patient.regime));
+   regime.replaceChildren(new Option('Choisir',''),...options);
+   regime.value=patient.regime||'';
+   regime.setAttribute('aria-label','Traitement '+key);
+   tr.insertCell().append(regime);
+   const statuses=tr.insertCell();
+   const box=document.createElement('details'), summary=document.createElement('summary');
+   summary.textContent=F.status(patient,refDateFor(ctx.mois,ctx.annee));
+   box.append(summary);statuses.append(box);
+   const flags={};
+   for(const flag of ['nouvelle_inclusion','transfert_in','retour_soins','transfert_out','deces','arret_tarv','perdu_vue','servi_ailleurs','file_active']){
+    const label=document.createElement('label'), check=document.createElement('input');
+    check.type='checkbox';
+    const monthly=current.rows.some(r=>r.patient_code===key);
+    check.checked=(monthly||!['nouvelle_inclusion','transfert_in','retour_soins'].includes(flag))&&F.truth(patient[flag]);
+    label.append(check,' '+F.fields[flag][0]);
+    box.append(label,document.createElement('br'));flags[flag]=check;
+   }
+   function cellInput(type,label){
+    const field=document.createElement('input');field.type=type;field.required=true;
+    field.setAttribute('aria-label',label+' '+key);
+    tr.insertCell().append(field);
+    return field;
+   }
+   const day=cellInput('date','Jour');
+   day.min=prefix+'01';day.max=new Date(Date.UTC(ctx.annee,ctx.mois,0)).toISOString().slice(0,10);
+   const now=new Date().toISOString().slice(0,10);
+   day.value=now.startsWith(prefix)?now:'';
+   const days=cellInput('number','Jours dispensés');
+   days.min='1';days.step='1';
+   const tablets=cellInput('number','Comprimés');
+   tablets.min='1';tablets.step='1';
+   const actions=tr.insertCell(), save=document.createElement('button'), remove=document.createElement('button');
+   save.type=remove.type='button';save.textContent='Valider la ligne';save.className='primary-action';remove.textContent='Retirer';
+   actions.append(save,remove);
+   remove.onclick=()=>{if(!saving){pending.delete(key);tr.remove();finish();}};
+   save.onclick=async()=>{
+    if(saving)return;
+    if(needsCheck&&!confirm.checked){feedback.textContent='Vérifiez le portail PNLS-CI avant de valider.';return;}
+    if(!regime.value){feedback.textContent='Sélectionnez le traitement.';regime.focus();return;}
+    if(![day,days,tablets].every(field=>field.reportValidity()))return;
+    saving=true;save.disabled=true;remove.disabled=true;
+    try{
+     const values=Object.fromEntries(Object.entries(flags).map(([k,v])=>[k,v.checked?'1':'0']));
+     const result=await api('arv/quick',{...ctx,revision,row:{...values,patient_code:key,regime:regime.value,
+      derniere_dispensation:day.value,jours_dispenses:days.value,comprimes_dispenses:tablets.value}});
+     revision=result.revision;saved=true;
+     pending.delete(key);
+     for(const field of tr.querySelectorAll('input,select,button'))field.disabled=true;
+     delete tr.dataset.pending;
+     actions.textContent='Enregistrée';
+     feedback.textContent='Dispensation enregistrée en brouillon.';
+     finish();
+    }catch(error){feedback.textContent=error.message;save.disabled=false;remove.disabled=false;}
+    finally{saving=false;}
+   };
+   input.value='';suggestions.replaceChildren();input.focus();
+  };
+ }
  function mountArv(){
   const current=state, ctx=current.context;
   mountOnvd(current);
+  mountQuickDispensation(current);
   const prefix=ctx.annee+'-'+String(ctx.mois).padStart(2,'0')+'-';
   const received=current.rows.filter(r=>String(r.derniere_dispensation||'').startsWith(prefix));
   const category=r=>F.isSpecialCode(r.patient_code)?F.status(r):'Suivi individuel';
-  $('arv-received').innerHTML=table(['Code patient','Catégorie','Date de dispensation','Jours'],received.map(r=>
-   `<tr><td>${esc(r.patient_code)}</td><td>${esc(category(r))}</td><td>${esc(r.derniere_dispensation)}</td><td>${esc(r.jours_dispenses)}</td></tr>`).join('')||'<tr><td colspan="4">Aucune dispensation enregistrée pour le mois.</td></tr>');
+  $('arv-received').innerHTML=table(['Code patient','Catégorie','Date de dispensation','Jours','Comprimés'],received.map(r=>
+   `<tr><td>${esc(r.patient_code)}</td><td>${esc(category(r))}</td><td>${esc(r.derniere_dispensation)}</td><td>${esc(r.jours_dispenses)}</td><td>${esc(r.comprimes_dispenses??'—')}</td></tr>`).join('')||'<tr><td colspan="5">Aucune dispensation enregistrée pour le mois.</td></tr>');
   const validated=current.status==='VALIDE';
   $('arv-updates').innerHTML=validated
    ?table(['Code patient','Catégorie','Dernière dispensation'],current.rows.map(r=>`<tr><td>${esc(r.patient_code)}</td><td>${esc(category(r))}</td><td>${esc(r.derniere_dispensation)}</td></tr>`).join('')||'<tr><td colspan="3">Aucune fiche.</td></tr>')
@@ -225,6 +335,7 @@
   const validateButton=$('arv-validate'), feedback=$('arv-validation-status');
   validateButton.disabled=validated||!current.rows.length||!!current.issues.length;
   validateButton.onclick=async()=>{
+   if($('arv-quick-rows').querySelector('[data-pending]')){feedback.textContent='Validez ou retirez les lignes de saisie rapide encore ouvertes.';return;}
    validateButton.disabled=true;
    try{await api('validate',{...ctx,revision:current.revision});await refresh('arv');$('arv-validation-status').textContent='Rapport de dispensation validé.';}
    catch(error){feedback.textContent=error.message;validateButton.disabled=false;}

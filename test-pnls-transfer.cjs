@@ -127,5 +127,17 @@ test('synchronisation sur export : valide le transmis, conserve le local en brou
    assert.equal((await invoke('validated')).code,409);
    reports.clear();
    assert.equal((await invoke('local')).data.status,'BROUILLON');
+   const invokeQuick=async(role,revision,date,tablets)=>{
+     const row={patient_code:'12345/01/26/12345',regime:'TDF/3TC/DTG',
+      derniere_dispensation:date,jours_dispenses:'30',comprimes_dispenses:tablets};
+     const res={code:200,set(){},status(code){this.code=code;return this;},json(data){this.data=data;}};
+     await routes.get('/api/clinical/arv/quick')({clinicalActor:{role,code_dhis2:'ABC'},
+      body:{code_dhis2:'ABC',mois:11,annee:2026,revision,row}},res);
+     return res;
+   };
+   assert.equal((await invokeQuick('USER',1,'2026-11-06','0')).code,400);
+   assert.equal((await invokeQuick('USER',1,'2026-11-06','90')).code,200);
+   assert.equal(reports.get(11).rows_json[0].comprimes_dispenses,'90');
+   assert.equal((await invokeQuick('USER',1,'2026-11-06','90')).code,409);
  }finally{importer.parseWorkbook=parse;}
 });

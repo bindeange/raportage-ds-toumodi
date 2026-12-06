@@ -175,6 +175,33 @@ module.exports=function installClinical(app,pool,databaseUrl,legacyTables){
    LIMIT 1`,[code,until]);
   res.json({ok:true,last:rows[0]||null});
  }));
+ app.post('/api/clinical/arv/quick',route(async(req,res)=>{
+  const options=(await pool.query('SELECT payload FROM clinical_options WHERE id=1')).rows[0]?.payload||{};
+  const incoming=req.body.row||{};
+  const out=await mutate(req,(target,records,structure,month,year)=>{
+   if(target.status==='VALIDE')throw fail('Le rapport du mois est déjà validé. Ouvrez la fiche pour corriger une erreur.',409);
+   const code=String(incoming.patient_code||'').trim();
+   const old=model.snapshot(records,month,year).find(row=>row.patient_code===code);
+   if(!old)throw fail('Patient introuvable dans la structure sélectionnée.',404);
+   const date=String(incoming.derniere_dispensation||'');
+   if(!date.startsWith(year+'-'+String(month).padStart(2,'0')+'-'))throw fail('La date doit appartenir au mois choisi.');
+   let row;
+   const input=Object.fromEntries(['patient_code','regime','derniere_dispensation','jours_dispenses','comprimes_dispenses',
+    'nouvelle_inclusion','transfert_in','retour_soins','transfert_out','deces','arret_tarv','perdu_vue','servi_ailleurs','file_active']
+    .filter(key=>Object.hasOwn(incoming,key)).map(key=>[key,incoming[key]]));
+   try{row=fields.normalize(input,old,options,month,year);}catch(error){throw fail(error.message);}
+   if(!row.regime||!row.comprimes_dispenses||!model.due(row))throw fail('Renseignez le traitement, le jour, la durée et le nombre de comprimés.');
+   const index=target.rows_json.findIndex(r=>r.patient_code===code);
+   if(index>=0&&target.rows_json[index].derniere_dispensation===date&&target.rows_json[index].comprimes_dispenses){
+    throw fail('Cette dispensation est déjà enregistrée. Ouvrez la fiche pour la corriger.',409);
+   }
+   if(index>=0&&String(target.rows_json[index].derniere_dispensation||'')>date)throw fail('Une dispensation plus récente est déjà enregistrée.',409);
+   const record={...row,code_dhis2:structure.code_dhis2,mois:month,annee:year,updated_at:new Date().toISOString()};
+   if(index>=0)target.rows_json[index]=record;else target.rows_json.push(record);
+   target.status='BROUILLON';
+  });
+  res.json({ok:true,...out});
+ }));
  async function mutate(req,fn){const s=await scope(req),[m,y]=period(req.body),c=await pool.connect();try{await c.query('BEGIN');await c.query('SELECT pg_advisory_xact_lock(hashtext($1))',[s.code_dhis2]);await c.query('SELECT pg_advisory_xact_lock(hashtext($1),$2)',[s.code_dhis2,y*100+m]);let rs=await reports(c,s,m,y);let target=rs.find(r=>r.mois===m&&r.annee===y);if(Number(req.body.revision)!==Number(target?.revision||0))throw fail('Les données ont changé. Rechargez la page.',409);if(!target){target={code_dhis2:s.code_dhis2,mois:m,annee:y,rows_json:[],revision:0,status:'BROUILLON'};rs.push(target);}await fn(target,rs,s,m,y);const sum=model.summary(rs,m,y,s,target.status);const saved=await c.query('INSERT INTO clinical_reports(code_dhis2,mois,annee,rows_json,summary_json,status,revision) VALUES($1,$2,$3,$4,$5,$6,1) ON CONFLICT(code_dhis2,mois,annee) DO UPDATE SET rows_json=EXCLUDED.rows_json,summary_json=EXCLUDED.summary_json,status=EXCLUDED.status,revision=clinical_reports.revision+1,updated_at=now() RETURNING revision',[s.code_dhis2,m,y,JSON.stringify(target.rows_json),JSON.stringify(sum),target.status]);await c.query('COMMIT');return saved.rows[0];}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}}
  app.post('/api/clinical/visit',route(async(req,res)=>{const out=await mutate(req,async(t,rs,s,m,y)=>{const code=String(req.body.patient_code||'').trim(),old=model.snapshot(rs,m,y).find(r=>r.patient_code===code);if(!old)throw fail('Patient introuvable.',404);const date=String(req.body.derniere_dispensation||''),days=Number(req.body.jours_dispenses);if(!date.startsWith(`${y}-${String(m).padStart(2,'0')}-`)||!model.due({derniere_dispensation:date,jours_dispenses:days}))throw fail('Date ou durée invalide pour le mois choisi.');if(['deces','transfert_out','arret_tarv','perdu_vue'].some(k=>model.truth(old[k])))throw fail('Corrigez le statut de sortie avant la prise.');const i=t.rows_json.findIndex(r=>r.patient_code===code),row={...old,derniere_dispensation:date,jours_dispenses:days,updated_at:new Date().toISOString(),mois:m,annee:y};if(i<0){for(const k of ['nouvelle_inclusion','transfert_in','retour_soins'])row[k]=false;t.rows_json.push(row);}else t.rows_json[i]=row;t.status='BROUILLON';});res.json({ok:true,...out});}));
  app.post('/api/clinical/edit',route(async(req,res)=>{
@@ -414,6 +441,7 @@ function evaluateImport(rawRows,known,monthlyRows,opts,m,y,origin){
   res.json({ok:true,...result,saved});
  }));
  app.post('/api/clinical/onvd/export',route(async(req,res)=>{
+  if(req.clinicalActor.role!=='ADMIN')throw fail('Le transfert PNLS-CI est réservé à l’administration.',403);
   const [m,y]=period(req.body),structure=await scope(req);
   const code=String(req.body.code_ets||'').trim();
   if(!/^[0-9]{5}$/.test(code))throw fail('Renseignez le code ETS à cinq chiffres.');

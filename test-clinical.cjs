@@ -119,3 +119,13 @@ test('la PrEP est enregistrée dans le mois et exclue du suivi de la file active
  assert.deepEqual(M.snapshot(reports,9,2026),[]);
  assert.deepEqual(M.agenda(reports,10,2026),[]);
 });
+
+test('saisie rapide : insère les séparateurs et préserve le suffixe enfant',()=>{
+ assert.equal(F.formatQuickCode('12345'),'12345/');
+ assert.equal(F.formatQuickCode('12345ab'),'12345/ab/');
+ assert.equal(F.formatQuickCode('12345ab26'),'12345/ab/26/');
+ assert.equal(F.formatQuickCode('12345ab2600123e'),'12345/ab/26/00123e');
+ assert.equal(F.formatQuickCode('9876/01/19/00123'),'9876/01/19/00123');
+ assert.equal(F.normalize({...row,comprimes_dispenses:'90'},row,options,9,2026).comprimes_dispenses,'90');
+ assert.throws(()=>F.normalize({...row,comprimes_dispenses:'1.5'},row,options,9,2026),/Nombre de comprimés/);
+});
