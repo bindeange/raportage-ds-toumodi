@@ -141,3 +141,45 @@ test('synchronisation sur export : valide le transmis, conserve le local en brou
    assert.equal((await invokeQuick('USER',1,'2026-11-06','90')).code,409);
  }finally{importer.parseWorkbook=parse;}
 });
+
+test('le téléchargement PNLS-CI demande le dernier import de la bonne structure et du bon mois',()=>{
+ const {directory,match,url}=require('./pnls-download');
+ assert.equal(directory.length,54);
+ assert.equal(match('HG public de Toumodi'),'2116');
+ assert.equal(match('Clinique Medical Tabitha'),'9203');
+ assert.equal(match('Tabitha'),'');
+ assert.equal(url('9202',12,2026),'https://fileactive-pnlsci.bluesquare.org/active_list/patient_list_upload_format/9202/2026-12/?mode=last_import&format=xls');
+ assert.equal(url('2116',1,2027).includes('/2116/2027-01/'),true);
+ assert.equal(url('2116',13,2026),'');
+ assert.equal(url('999999',1,2027),'');
+});
+
+test('la lecture PNLS-CI réutilise une connexion serveur et demande le fichier du mois',async()=>{
+ const {reader}=require('./pnls-sync');
+ const requests=[];
+ const form='<input type="hidden" name="csrfmiddlewaretoken" value="TESTtoken">';
+ const mockFetch=async(address,options)=>{
+  requests.push({address,options});
+  if(requests.length===1)return new Response(form,{headers:{'Set-Cookie':'csrftoken=sample; Path=/; Secure'}});
+  if(requests.length===2){
+   assert.equal(options.headers.get('cookie'),'csrftoken=sample');
+   assert.equal(options.body.get('csrfmiddlewaretoken'),'TESTtoken');
+   assert.equal(options.body.get('password'),'mot-de-passe-fictif');
+   return new Response(null,{status:302,headers:{Location:'/active_list/homepage/','Set-Cookie':'sessionid=fictif; Path=/; Secure'}});
+  }
+  assert.match(options.headers.get('cookie'),/sessionid=fictif/);
+  assert.match(address,/\/2116\/2026-12\/\?mode=last_import&format=xls$/);
+  return new Response(Buffer.from('PKexemple'),{headers:{'Content-Disposition':'attachment; filename="registre.xlsx"'}});
+ };
+ const get=reader(mockFetch,{PNLS_USERNAME:'admin-test',PNLS_PASSWORD:'mot-de-passe-fictif'});
+ assert.equal(String(await get('2116',12,2026)),'PKexemple');
+ assert.equal(String(await get('2116',12,2026)),'PKexemple');
+ assert.equal(requests.length,4);
+});
+test('une réponse de connexion PNLS-CI ne passe jamais pour un registre vide',async()=>{
+ const {reader}=require('./pnls-sync');
+ const get=reader(async()=>new Response('<html>Connexion</html>'),{PNLS_SESSION_COOKIE:'sessionid=fictif'});
+ await assert.rejects(get('2116',12,2026),/n’a pas fourni de classeur/);
+ const missing=reader(async()=>assert.fail('aucun appel attendu'),{});
+ await assert.rejects(missing('2116',12,2026),/Configurez les accès/);
+});

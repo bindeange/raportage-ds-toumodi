@@ -4,6 +4,7 @@
  window.clinicalStatuses=async(m,y)=>{if(typeof user==='undefined'||user?.role!=='ADMIN')return{};const j=await api(`statuses?mois=${m}&annee=${y}`,{},'GET');return Object.fromEntries(j.rows.map(x=>[x.code_dhis2,x]));};
  window.clinicalStatusCell=(s,map)=>'<td>'+(!s.code_dhis2?'—':!map[s.code_dhis2]?'Non saisie':map[s.code_dhis2].status==='VALIDE'?'Validée':'Brouillon')+'</td>';
  let state=null,sequence=0,page=0,pendingImport=null,actorRef=null,arvMode=false;
+ const pnlsChecks=new Map();
  const refDateFor=(m,y)=>{const monthEnd=new Date(Date.UTC(y,m,0)).toISOString().slice(0,10),today=new Date().toISOString().slice(0,10);return today<monthEnd?today:monthEnd;};
  const fileToBase64=file=>new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=()=>reject(Error('Lecture du fichier impossible.'));r.readAsDataURL(file);});
  async function downloadFile(path,filename,body){const r=await fetch('/api/clinical/'+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+window.clinicalToken,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});if(r.status===401&&window.sessionExpired){window.sessionExpired();return;}if(!r.ok){const j=await r.json().catch(()=>({}));throw Error(j.error||'Téléchargement impossible.');}const blob=await r.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
@@ -32,7 +33,25 @@
   const seq=++sequence,c=context(),box=$('clinical-result');state=null;
   if(!c.code_dhis2){box.innerHTML='<p>Le district doit renseigner le code DHIS2 de cette structure.</p>';return;}
   box.innerHTML='<p>Chargement…</p>';
-  try{const data=await api('view',c);if(seq!==sequence)return;state={...data,context:c,refDate:refDateFor(c.mois,c.annee)};page=0;render(baseView);const tab=typeof preferredTab==='string'?preferredTab:arvMode?'arv':null;if(tab)box.querySelector(`[data-tab="${tab}"]`)?.click();}catch(e){if(seq===sequence)box.innerHTML=`<p role="alert" class="portal-error">${esc(e.message)}</p>`;}
+  try{
+   let data=await api('view',c);
+   if(seq!==sequence)return;
+   let pnlsCheck;
+   if(arvMode&&!data.district&&data.status==='NON SAISI'){
+    const key=c.code_dhis2+'/'+c.annee+'/'+c.mois;
+    pnlsCheck=pnlsChecks.get(key);
+    if(!pnlsCheck){
+     box.innerHTML='<p role="status">Vérification de la dispensation sur PNLS-CI…</p>';
+     try{
+      pnlsCheck=await api('pnls/sync-month',c);
+      if(['imported','existing','not_transmitted'].includes(pnlsCheck.status))pnlsChecks.set(key,pnlsCheck);
+     }catch(error){pnlsCheck={status:'error',message:error.message};}
+    }
+    if(seq!==sequence)return;
+    if(['imported','existing'].includes(pnlsCheck.status))data=await api('view',c);
+   }
+   if(seq!==sequence)return;
+   state={...data,context:c,pnlsCheck,refDate:refDateFor(c.mois,c.annee)};page=0;render(baseView);const tab=typeof preferredTab==='string'?preferredTab:arvMode?'arv':null;if(tab)box.querySelector(`[data-tab="${tab}"]`)?.click();}catch(e){if(seq===sequence)box.innerHTML=`<p role="alert" class="portal-error">${esc(e.message)}</p>`;}
  }
 
  function render(baseView){
@@ -74,6 +93,7 @@
  function arvSection(){
   return `<section id="clinical-tab-arv" role="tabpanel" hidden>
    <h3>Saisir la dispensation ARV</h3>
+   <p id="arv-pnls-result" role="status"></p>
    <button type="button" id="onvd-template">Exemple de fichier Excel de dispensation</button>
    <button type="button" id="onvd-open" class="primary-action">Compiler les grilles clinique et pharmacie</button>
 ${actorRef?.role==='ADMIN'?'<button type="button" id="onvd-export">Préparer le registre pour transfert PNLS-CI</button>':''}
@@ -95,8 +115,12 @@ ${actorRef?.role==='ADMIN'?'<button type="button" id="onvd-export">Préparer le 
    <form id="arv-search" class="portal-filters"><label>Code patient<input id="arv-code" type="search" maxlength="150" required></label><button type="submit">Rechercher</button></form>
    <p id="arv-search-status" role="status"></p><div id="arv-card"></div>
    <h4>Saisie rapide des dispensations</h4>
+   <div id="arv-pnls-download-panel" class="import-downloads" hidden>
+    <label>Établissement sur PNLS-CI<select id="arv-pnls-site"></select></label>
+    <a id="arv-pnls-download" class="portal-link" target="_blank" rel="noopener noreferrer" hidden>Télécharger la dispensation PNLS-CI · <span id="arv-pnls-period"></span></a>
+   </div>
    <div id="arv-pnls-check" hidden>
-    <p><a href="https://fileactive-pnlsci.bluesquare.org/active_list/validation/" target="_blank" rel="noopener noreferrer">Vérifier les rapports transmis sur PNLS-CI</a>. Si un rapport existe, même en attente, importez-le via « Synchroniser la file active PNLS-CI ».</p>
+    <p>Si le téléchargement contient un rapport, même en attente, importez le classeur dans « Synchroniser la file active PNLS-CI ».</p>
     <label><input id="arv-pnls-confirm" type="checkbox"> J’ai vérifié qu’aucun rapport n’a été transmis pour cette structure et ce mois.</label>
    </div>
    <form id="arv-quick-form" class="portal-filters">
@@ -222,12 +246,48 @@ ${actorRef?.role==='ADMIN'?'<button type="button" id="onvd-export">Préparer le 
    }catch(error){status.textContent=error.message;check.disabled=false;}
   };
  }
+ function mountPnlsDownload(prefix, report){
+  const site=$(prefix+'-site'), link=$(prefix+'-download'), label=$(prefix+'-period');
+  const pnls=window.PnlsDownloads;
+  site.replaceChildren(new Option('Choisir la structure sur PNLS-CI',''),...pnls.directory.map(([id,name])=>new Option(name,id)));
+  let selectedStructure='';
+  const update=()=>{
+   const selection=report();
+   const key=selection?.code||'';
+   if(key!==selectedStructure){
+    selectedStructure=key;
+    site.value=key?pnls.match(selection.name):'';
+   }
+   const url=key?pnls.url(site.value,Number(selection.mois),Number(selection.annee)):'';
+   label.textContent=selection?String(selection.mois).padStart(2,'0')+'/'+selection.annee:'';
+   link.hidden=!url;
+   if(url)link.href=url;else link.removeAttribute('href');
+  };
+  site.onchange=update;
+  update();
+  return update;
+ }
  function mountQuickDispensation(current){
   const form=$('arv-quick-form'), input=$('arv-quick-code'), suggestions=$('arv-code-suggestions');
   const tbody=$('arv-quick-rows'), feedback=$('arv-quick-status'), confirm=$('arv-pnls-confirm');
   const ctx=current.context;
-  const needsCheck=actorRef?.role==='ADMIN'&&current.status==='NON SAISI';
+  const verified=current.pnlsCheck?.status==='not_transmitted';
+  const needsCheck=actorRef?.role==='ADMIN'&&current.status==='NON SAISI'&&!verified;
+  const result=$('arv-pnls-result');
+  if(verified){
+   result.className='portal-error';
+   result.textContent='Dispensation non encore transmise sur le site PNLS';
+  }else if(current.pnlsCheck?.status==='imported'){
+   result.textContent=current.pnlsCheck.count+' fiche(s) récupérée(s) sur PNLS-CI. Le rapport est validé dans le logiciel.';
+  }else if(current.pnlsCheck?.message){
+   result.className='portal-error';
+   result.textContent='Vérification PNLS-CI impossible · '+current.pnlsCheck.message;
+  }
   $('arv-pnls-check').hidden=!needsCheck;
+  if(actorRef?.role==='ADMIN'){
+   $('arv-pnls-download-panel').hidden=false;
+   mountPnlsDownload('arv-pnls',()=>({code:ctx.code_dhis2,name:current.structure.nom_entite,mois:ctx.mois,annee:ctx.annee}));
+  }
   form.querySelector('button').disabled=current.status==='VALIDE';
   if(current.status==='VALIDE')feedback.textContent='Le rapport du mois est déjà validé.';
   let revision=current.revision, saving=false, saved=false;
@@ -534,12 +594,13 @@ ${actorRef?.role==='ADMIN'?'<button type="button" id="onvd-export">Préparer le 
   host.innerHTML=`<details><summary>Synchroniser la file active PNLS-CI</summary>
    <div class="import-downloads">
     <a class="portal-link" href="https://fileactive-pnlsci.bluesquare.org/active_list/validation/" target="_blank" rel="noopener noreferrer">Validation District sur PNLS-CI</a>
-    <a class="portal-link" href="https://fileactive-pnlsci.bluesquare.org/active_list/patient_list/" target="_blank" rel="noopener noreferrer">Ouvrir les exports Excel PNLS-CI</a>
    </div>
-   <p class="muted">Sur PNLS-CI, choisissez « Dernier import pour le mois », le mois de rapportage sélectionné, Toumodi puis l’établissement. Téléchargez le fichier Excel et sélectionnez la même structure ci-dessous.</p>
-   <button type="button" id="pnls-missing">Préparer la synchronisation du mois</button>
+   <p class="muted">Sélectionnez la structure et téléchargez directement son dernier import PNLS-CI pour le mois choisi. Une session PNLS-CI active dans le navigateur est nécessaire.</p>
+   <label>Mois à télécharger<input type="month" id="pnls-download-month" required></label><button type="button" id="pnls-auto-sync" class="primary-action">Synchroniser toutes les structures</button><button type="button" id="pnls-missing">Afficher les structures pour un import manuel</button><div id="pnls-auto-results" role="status"></div>
    <form id="pnls-import" class="portal-filters" hidden>
     <label>Structure<select id="pnls-structure" required></select></label>
+    <label>Établissement sur PNLS-CI<select id="sync-pnls-site"></select></label>
+    <a id="sync-pnls-download" class="portal-link" target="_blank" rel="noopener noreferrer" hidden>Télécharger la dispensation · <span id="sync-pnls-period"></span></a>
     <label>Situation du rapport<select id="pnls-source" required>
      <option value="">Sélectionnez le statut constaté</option>
      <option value="validated">Validé sur PNLS-CI</option>
@@ -608,24 +669,49 @@ ${actorRef?.role==='ADMIN'?'<button type="button" id="onvd-export">Préparer le 
    }catch(error){transferStatus.textContent=error.message;}finally{button.disabled=false;}
   };
   const form=$('pnls-import'),select=$('pnls-structure'),file=$('pnls-file'),notice=$('pnls-notice');
-  const list=$('pnls-missing'), source=$('pnls-source');
+  const list=$('pnls-missing'), source=$('pnls-source'), monthPicker=$('pnls-download-month');
+  monthPicker.value=new Date().toISOString().slice(0,7);
   let period,sequence=0;
+  const updateDownload=mountPnlsDownload("sync-pnls",()=>period&&select.value?{...period,code:select.value,name:select.selectedOptions[0]?.text}:null);
   const reload=async(message='')=>{
    sequence++;list.disabled=true;form.hidden=true;file.value='';notice.textContent='Chargement…';
    try{
-    const {mois,annee}=context();
+    if(!monthPicker.reportValidity()){notice.textContent='Choisissez un mois.';return;}
+    const [annee,mois]=monthPicker.value.split('-').map(Number);
     const data=await api('missing-current?'+new URLSearchParams({mois,annee}),{},'GET');
     period={mois:data.mois,annee:data.annee};
     select.replaceChildren(...data.rows.map(r=>new Option(r.nom_entite,r.code_dhis2)));
     form.hidden=!data.rows.length;
+    updateDownload();
     notice.textContent=message+data.mois+'/'+data.annee+' · '+(data.rows.length?
      data.rows.length+' structure(s) sans file active.':'Aucune structure sans file active.');
    }catch(e){notice.textContent=e.message;}finally{list.disabled=false;}
   };
   list.onclick=()=>reload();
+  const auto=$('pnls-auto-sync'), summary=$('pnls-auto-results');
+  auto.onclick=async()=>{
+   if(!monthPicker.reportValidity())return;
+   const [annee,mois]=monthPicker.value.split('-').map(Number);
+   auto.disabled=true;monthPicker.disabled=true;list.disabled=true;
+   summary.textContent='Synchronisation des structures en cours…';
+   try{
+    const {results}=await api('pnls/sync-month',{mois,annee});
+    const labels={imported:'Importée et validée',existing:'Rapport local déjà présent',
+     not_transmitted:'Dispensation non encore transmise sur le site PNLS',error:'Erreur',unmapped:'Correspondance à renseigner'};
+    const imported=results.filter(row=>row.status==='imported').length;
+    summary.innerHTML='<p>'+imported+' structure(s) actualisée(s) sur '+results.length+'.</p>'+
+     table(['Structure','Résultat'],results.map(row=>'<tr><td>'+esc(row.structure)+'</td><td class="'+
+      (row.status==='not_transmitted'||row.status==='error'?'portal-error':'')+'">'+esc(labels[row.status]||row.status)+
+      (row.message?' · '+esc(row.message):'')+'</td></tr>').join(''));
+    pnlsChecks.clear();
+    await refresh();
+   }catch(error){summary.textContent=error.message;}
+   finally{auto.disabled=false;monthPicker.disabled=false;list.disabled=false;}
+  };
   const reset=()=>{sequence++;notice.replaceChildren();};
-  select.onchange=file.onchange=source.onchange=reset;
-  for(const id of ['clinical-month','clinical-year'])$(id).addEventListener('change',()=>{reset();form.hidden=true;});
+  file.onchange=source.onchange=reset;
+  select.onchange=()=>{reset();updateDownload();};
+  monthPicker.onchange=()=>{reset();form.hidden=true;};
   form.onsubmit=async e=>{
    e.preventDefault();
    const request=++sequence;
@@ -652,7 +738,7 @@ ${actorRef?.role==='ADMIN'?'<button type="button" id="onvd-export">Préparer le 
   };
  }
  window.clinicalHome=async(actor,m,y,mode)=>{
-  actorRef=actor;arvMode=mode?.feature==='arv';
+  actorRef=actor;arvMode=mode?.feature==='arv';pnlsChecks.clear();
   const host=$('clinical-home');for(const id of ['dashboard-zone','agent-home','district-zone','saisie-zone'])$(id).classList.add('no-disp');host.classList.remove('no-disp');if(window.setNav)window.setNav('clinical');
   const choices=(window.clinicalStructures||[]).filter(x=>actor.role==='ADMIN'?x.role==='USER'&&x.code_dhis2:x.id===actor.id);
   districtChoices=choices;

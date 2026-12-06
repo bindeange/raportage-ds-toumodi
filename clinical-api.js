@@ -316,6 +316,63 @@ function evaluateImport(rawRows,known,monthlyRows,opts,m,y,origin){
   res.send(Buffer.from(buf));
  }));
  const periodKey=(m,y)=>y+'-'+String(m).padStart(2,'0');
+ const {reader:pnlsReader}=require('./pnls-sync');
+ const pnlsDirectory=require('./pnls-download');
+ async function syncPnlsStructure(req,structure,m,y,download,opts){
+  const stored=await reports(pool,structure,m,y);
+  if(stored.some(r=>r.mois===m&&r.annee===y))return {status:'existing'};
+  let mapping;
+  try{mapping=JSON.parse(process.env.PNLS_STRUCTURE_IDS||'{}');}
+  catch{throw fail('Le paramètre PNLS_STRUCTURE_IDS est invalide.',503);}
+  const key=structure.code_dhis2;
+  const id=String(Object.hasOwn(mapping||{},key)?mapping[key]:pnlsDirectory.match(structure.nom_entite));
+  if(!pnlsDirectory.url(id,m,y))return {status:'unmapped',message:'Structure sans correspondance PNLS-CI.'};
+  const data=await download(id,m,y);
+  let parsed;
+  try{parsed=await importer.parseWorkbook(data,{includeMetadata:true});}
+  catch{throw fail('Le fichier reçu de PNLS-CI ne correspond pas au modèle de dispensation.',502);}
+  if(parsed.format!=='grille standard'||parsed.missingColumns.includes('Date de la dernière dispensation')){
+   throw fail('Le fichier PNLS-CI ne contient pas le registre de dispensation attendu.',502);
+  }
+  if(!parsed.rows.length)return {status:'not_transmitted'};
+  const codes=[String(structure.code_structure||''),structure.code_dhis2];
+  const periods=[periodKey(m,y),pnlsPeriod(m,y),String(m).padStart(2,'0')+'/'+y,m+'/'+y];
+  for(const {metadata} of parsed.rows){
+   const code=String(metadata?.code_ets??'').trim(), p=metadata?.periode;
+   const month=p instanceof Date?p.toISOString().slice(0,7):String(p??'').trim();
+   if(!code||!codes.includes(code)||!periods.includes(month)){
+    throw fail('Le fichier PNLS-CI ne correspond pas au code établissement et au mois attendus.',409);
+   }
+  }
+  let count=0;
+  await mutate({...req,body:{code_dhis2:key,mois:m,annee:y,revision:0}},(target,records)=>{
+   const {ready,errors}=evaluateImport(parsed.rows,model.snapshot(records,m,y),[],opts,m,y,'submitted');
+   if(errors.length||!ready.length)throw fail(errors.length+' fiche(s) PNLS-CI à corriger avant import.',409);
+   target.rows_json=ready.map(({row})=>({...row,code_dhis2:key,mois:m,annee:y,updated_at:new Date().toISOString()}));
+   target.status='VALIDE';count=ready.length;
+  });
+  return {status:'imported',count};
+ }
+ // Triggered only by the explicit ARV entry point and by the district synchronization button.
+ app.post('/api/clinical/pnls/sync-month',route(async(req,res)=>{
+  const [m,y]=period(req.body),download=pnlsReader();
+  const opts=(await pool.query('SELECT payload FROM clinical_options WHERE id=1')).rows[0]?.payload||{};
+  if(req.body.code_dhis2){
+   const structure=await scope(req);
+   return res.json({ok:true,...await syncPnlsStructure(req,structure,m,y,download,opts)});
+  }
+  if(req.clinicalActor.role!=='ADMIN')throw fail('Accès district requis.',403);
+  const structures=(await listStructures(req.clinicalActor)).filter(s=>s.code_dhis2);
+  const results=[];
+  for(let i=0;i<structures.length;i+=6){
+   const batch=await Promise.all(structures.slice(i,i+6).map(async structure=>{
+    try{return {structure:structure.nom_entite,...await syncPnlsStructure(req,structure,m,y,download,opts)};}
+    catch(error){return {structure:structure.nom_entite,status:'error',message:error.status?error.message:'Connexion ou lecture PNLS-CI impossible.'};}
+   }));
+   results.push(...batch);
+  }
+  res.json({ok:true,results});
+ }));
  app.get('/api/clinical/missing-current',route(async(req,res)=>{
   if(req.clinicalActor.role!=='ADMIN')throw fail('Accès district requis.',403);
   const [m,y]=req.query?.mois==null ? currentPeriod().split('-').map(Number).reverse() : period(req.query);
