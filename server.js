@@ -50,8 +50,9 @@ app.use(['/api/sync', '/api/clinical/sync', '/api/clinical/import', '/api/clinic
 app.use(express.json({ limit: '1mb' }));
 app.get('/', (_req,res)=>res.sendFile(path.join(__dirname,'index.html')));
 app.get('/index.html', (_req,res)=>res.sendFile(path.join(__dirname,'index.html')));
+app.use('/inventaire', express.static(path.join(__dirname, 'inventaire'), { index: 'index.html' }));
 for(const asset of ['delivery-archive-ui.js','clinical-ui.js','clinical-fields.js','dashboard.js','portal.css','dispensation_summary.js','requisitions-ui.js','requisitions-filters.js',
-    'stock-information-ui.js','pnls-download.js','requisition-comparison.js','requisition-comparison-export.js','requisition-comparison.css'])app.get('/'+asset,(_req,res)=>res.sendFile(path.join(__dirname,asset)));
+    'stock-information-ui.js','inventory-admin.js','pnls-download.js','requisition-comparison.js','requisition-comparison-export.js','requisition-comparison.css'])app.get('/'+asset,(_req,res)=>res.sendFile(path.join(__dirname,asset)));
 const exportAssets = {
     'requisition-pdf.js': ['jspdf', 'jspdf.umd.min.js'],
     'requisition-pdf-table.js': ['jspdf-autotable', 'jspdf.plugin.autotable.min.js'],
@@ -117,6 +118,7 @@ const NEON_COLUMNS = {
 };
 
 const clinical=require('./clinical-api')(app,pool,DATABASE_URL,Object.keys(NEON_COLUMNS));
+require('./inventory-api').installInventoryApi(app, pool);
 const deliveryImport = require('./delivery-import');
 require('./requisitions-api').installRequisitions(app, pool);
 
