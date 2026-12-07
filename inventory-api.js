@@ -54,6 +54,12 @@ function installInventoryApi(app, pool) {
         INSERT INTO inventory_products (id,name,unit,family_id,source_medicament_id)
         SELECT gen_random_uuid(),m.dci,COALESCE(m.unite_comptage,''),m.famille_id,m.id FROM medicaments m
         ON CONFLICT (source_medicament_id) DO UPDATE SET name=EXCLUDED.name,unit=EXCLUDED.unit,family_id=EXCLUDED.family_id;
+        INSERT INTO inventory_barcodes (barcode,product_id)
+        SELECT DISTINCT BTRIM(code.value),p.id
+        FROM inventory_products p JOIN medicaments m ON m.id=p.source_medicament_id
+        CROSS JOIN LATERAL unnest(ARRAY[m.code1,m.code2,m.code3,m.code4,m.code5]) AS code(value)
+        WHERE BTRIM(COALESCE(code.value,''))<>''
+        ON CONFLICT (barcode) DO NOTHING;
         CREATE TABLE IF NOT EXISTS inventory_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
         INSERT INTO inventory_settings(key,value) VALUES ('expiry_alert_months','3'),('require_lot_expiry','false') ON CONFLICT (key) DO NOTHING;
     `);
