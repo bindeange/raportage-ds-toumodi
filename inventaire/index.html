@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#164b3c">
+<link rel="manifest" href="/inventaire/manifest.webmanifest">
+<link rel="icon" href="/inventaire/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/inventaire/style.css">
+<title>Inventaire mobile — District sanitaire de Toumodi</title>
+</head>
+<body>
+<header class="topbar">
+  <div><p class="eyebrow">DISTRICT SANITAIRE DE TOUMODI</p><h1>Inventaire mobile</h1></div>
+  <div class="head-actions"><span id="network-state" role="status">Hors ligne</span><button id="install-button" class="secondary" hidden>Installer</button><button id="sync-button" class="secondary" hidden>Synchroniser</button><button id="logout-button" class="secondary" hidden>Quitter</button></div>
+</header>
+<main>
+  <section id="login-view" class="card">
+    <h2>Connexion District admin</h2>
+    <p>Connectez-vous une première fois avec Internet. Les inventaires enregistrés sur cet appareil restent consultables hors ligne.</p>
+    <form id="login-form">
+      <label>Compte administrateur<select id="admin-account" required><option value="">Chargement…</option></select></label>
+      <label>Mot de passe<input id="admin-password" type="password" autocomplete="current-password" required></label>
+      <button class="primary">Se connecter</button><p id="login-status" class="status" role="status"></p>
+    </form>
+  </section>
+  <section id="app-view" hidden>
+    <div class="welcome"><span id="welcome-user"></span><span id="sync-status" role="status">Données locales</span></div>
+    <nav class="tabs" aria-label="Pages de l’inventaire">
+      <button data-tab="count" aria-selected="true">Inventaire</button><button data-tab="catalog" aria-selected="false">Catalogue et codes</button><button data-tab="history" aria-selected="false">Historique</button>
+    </nav>
+    <section id="tab-count" class="tab-panel">
+      <form id="start-form" class="card">
+        <h2>Nouvel inventaire</h2>
+        <div class="form-grid"><label>Structure<input id="inventory-structure" required maxlength="200" placeholder="Nom du centre de santé"></label><label>Date<input id="inventory-date" type="date" required></label></div>
+        <button class="primary">Commencer l’inventaire</button>
+      </form>
+      <section id="active-inventory" class="card" hidden>
+        <div class="section-title"><div><p class="eyebrow">INVENTAIRE EN COURS</p><h2 id="active-title"></h2></div><button id="export-current" class="secondary">Télécharger Excel (CSV)</button></div>
+        <form id="line-form">
+          <div class="form-grid">
+            <label>Code-barres<input id="line-barcode" autocomplete="off" inputmode="numeric" placeholder="Scanner ou saisir le code"></label>
+            <label>Produit / DCI<input id="line-product" list="product-options" required autocomplete="off"><datalist id="product-options"></datalist></label>
+            <label>Lot<input id="line-lot" maxlength="120"></label>
+            <label>Date de péremption<input id="line-expiry" type="date"></label>
+            <label>Quantité<input id="line-quantity" type="number" min="0" step="0.001" required></label>
+            <label>Unité<input id="line-unit" maxlength="80"></label>
+          </div>
+          <div class="form-actions"><button type="button" id="scan-button" class="secondary">Scanner avec la caméra</button><button class="primary">Ajouter la ligne</button></div>
+          <p id="scan-status" role="status" class="status"></p>
+        </form>
+        <div class="table-wrap"><table><thead><tr><th>Produit</th><th>Code-barres</th><th>Lot</th><th>DLC</th><th>Quantité</th><th></th></tr></thead><tbody id="line-list"></tbody></table></div>
+      </section>
+    </section>
+    <section id="tab-catalog" class="tab-panel" hidden>
+      <form id="product-form" class="card">
+        <h2>Ajouter un produit et ses codes-barres</h2>
+        <p>Un produit peut avoir plusieurs codes. Séparez-les par une virgule ou un retour à la ligne.</p>
+        <div class="form-grid"><label>Produit / DCI<input id="product-name" required maxlength="300"></label><label>Unité<input id="product-unit" maxlength="80" placeholder="boîte, flacon…"></label></div>
+        <label>Codes-barres<input id="product-barcodes" required placeholder="Ex. 3400930000000, 1234567890123"></label>
+        <button class="primary">Enregistrer sur cet appareil</button><p id="product-status" class="status" role="status"></p>
+      </form>
+      <div class="card"><div class="section-title"><h2>Catalogue de cet appareil</h2><input id="catalog-search" type="search" placeholder="Rechercher un produit ou un code"></div><div id="catalog-list"></div></div>
+    </section>
+    <section id="tab-history" class="tab-panel" hidden><div class="card"><div class="section-title"><div><h2>Inventaires enregistrés</h2><p>Les inventaires locaux restent disponibles sans connexion. Les éléments synchronisés sont partagés avec le District.</p></div><button id="refresh-history" class="secondary">Actualiser</button></div><div id="history-list"></div></div></section>
+  </section>
+</main>
+<footer><a href="/">Retour au rapportage</a><span>Inventaire hors ligne · Synchronisation sécurisée</span></footer>
+<script src="/inventaire/app.js" defer></script>
+</body></html>
