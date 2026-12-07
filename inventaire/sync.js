@@ -64,13 +64,14 @@ async function sync(){
    for(const d of details.filter(x=>x.code!==local.code)){if(d.type==='LOT')local.lots.push({code:d.code,lot:d.lot_number||d.label||'',dlc:d.expiry_date||''});else if(d.type==='PACK')local.pack.push({code:d.code,label:d.label||'',f:Number(d.factor||1)});else local.pack.push({code:d.code,label:d.label||'',f:1});}
    S.items.push(local);
   }else if(local){
+   const wasSynced=Boolean(local._synced);
    local.serverId=remote.id;
    const familyName=remote.program_name||'';
    let mappedProgram=S.progs.find(x=>x.name.toLocaleLowerCase('fr')===familyName.toLocaleLowerCase('fr'));
    if(!mappedProgram){mappedProgram={id:'remote-'+(remote.family_id||Date.now()),name:familyName};S.progs.push(mappedProgram)}
-   local.prog=mappedProgram.id;local.name=remote.name;local.unit=remote.unit||local.unit;local.price=Number(remote.unit_price_fcfa||0);local._synced=true;
-   for(const d of details){if(d.code===local.code)continue;if(d.type==='LOT'){const lot=(local.lots||[]).find(x=>x.code===d.code);if(!lot)(local.lots||=[]).push({code:d.code,lot:d.lot_number||d.label||'',dlc:d.expiry_date||''});else if(local._synced){lot.lot=d.lot_number||d.label||'';lot.dlc=d.expiry_date||''}}else{const pack=(local.pack||[]).find(x=>x.code===d.code);if(!pack)(local.pack||=[]).push({code:d.code,label:d.label||'',f:Number(d.factor||1)});else if(local._synced){pack.f=Number(d.factor||1);pack.label=d.label||''}}}
-   if(local._synced){local.name=remote.name;local.unit=remote.unit||local.unit;local.price=Number(remote.unit_price_fcfa||0)}
+   local.prog=mappedProgram.id;local.name=remote.name;local.unit=remote.unit||local.unit;local.price=Number(remote.unit_price_fcfa||0);
+   for(const d of details){if(d.code===local.code)continue;if(d.type==='LOT'){const lot=(local.lots||[]).find(x=>x.code===d.code);if(!lot)(local.lots||=[]).push({code:d.code,lot:d.lot_number||d.label||'',dlc:d.expiry_date||''});else if(wasSynced){lot.lot=d.lot_number||d.label||'';lot.dlc=d.expiry_date||''}}else{const pack=(local.pack||[]).find(x=>x.code===d.code);if(!pack)(local.pack||=[]).push({code:d.code,label:d.label||'',f:Number(d.factor||1)});else if(wasSynced){pack.f=Number(d.factor||1);pack.label=d.label||''}}}
+   local._synced=true;
   }
  }
  const items=[];
