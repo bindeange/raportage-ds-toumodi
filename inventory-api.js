@@ -37,7 +37,8 @@ function installInventoryApi(app, pool) {
             quantity NUMERIC(14,3) NOT NULL DEFAULT 0,
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
-        CREATE INDEX IF NOT EXISTS inventory_lines_inventory_idx ON inventory_lines(inventory_id);\n        CREATE TABLE IF NOT EXISTS inventory_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
+        CREATE INDEX IF NOT EXISTS inventory_lines_inventory_idx ON inventory_lines(inventory_id);
+        CREATE TABLE IF NOT EXISTS inventory_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
     `);
 
     function admin(req, res) {
@@ -47,7 +48,14 @@ function installInventoryApi(app, pool) {
         }
         return true;
     }
-    function authenticated(req, res) {\n        if (!['ADMIN', 'USER'].includes(req.clinicalActor?.role)) {\n            res.status(403).json({ ok: false, error: 'Connexion requise.' });\n            return false;\n        }\n        return true;\n    }\n    function fail(res, error, status = 400) {
+    function authenticated(req, res) {
+        if (!['ADMIN', 'USER'].includes(req.clinicalActor?.role)) {
+            res.status(403).json({ ok: false, error: 'Connexion requise.' });
+            return false;
+        }
+        return true;
+    }
+    function fail(res, error, status = 400) {
         return res.status(status).json({ ok: false, error });
     }
     function validId(id) { return UUID.test(String(id || '')); }
@@ -56,11 +64,11 @@ function installInventoryApi(app, pool) {
     }
     function validDate(value) {
         const v = String(value || '');
-        return /^\\d{4}-\\d{2}-\\d{2}$/.test(v) ? v : null;
+        return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null;
     }
 
     app.get('/api/inventory/catalog', async (req, res) => {
-        if (!admin(req, res)) return;
+        if (!authenticated(req, res)) return;
         try {
             await ready;
             const result = await pool.query(`
@@ -80,7 +88,7 @@ function installInventoryApi(app, pool) {
     });
 
     app.post('/api/inventory/barcodes/sync', async (req, res) => {
-        if (!admin(req, res)) return;
+        if (!authenticated(req, res)) return;
         const items = req.body?.items;
         if (!Array.isArray(items) || items.length > 500) return fail(res, 'Liste de produits invalide.');
         const client = await pool.connect();
@@ -200,7 +208,7 @@ function installInventoryApi(app, pool) {
     });
 
     app.post('/api/inventory/inventories/sync', async (req, res) => {
-        if (!admin(req, res)) return;
+        if (!authenticated(req, res)) return;
         const item = req.body?.inventory;
         if (!item || !validId(item.id) || !cleanText(item.structure) || !validDate(item.date) ||
             !Array.isArray(item.lines) || item.lines.length > 10000) return fail(res, 'Inventaire invalide.');
