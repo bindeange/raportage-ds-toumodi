@@ -33,15 +33,16 @@ async function importXlsx(input){
   const sheet=name=>{const n=wb.SheetNames.find(x=>x.toLocaleLowerCase('fr')===name.toLocaleLowerCase('fr'));return n?XLSX.utils.sheet_to_json(wb.Sheets[n],{defval:''}):[]};
   const norm=r=>Object.fromEntries(Object.entries(r).map(([k,v])=>[String(k).normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').trim().toLowerCase().replace(/\\s+/g,'_'),v]));
   const rows=sheet('Articles').map(norm),packs=sheet('Colis').map(norm),lots=sheet('Lots').map(norm);
+  const dateValue=v=>{if(typeof v==='number')return new Date(Math.round((v-25569)*864e5)).toISOString().slice(0,10);const t=String(v||'').trim();const m=t.match(/^(\\d{1,2})\\/(\\d{1,2})\\/(\\d{4})$/);return m?m[3]+'-'+m[2].padStart(2,'0')+'-'+m[1].padStart(2,'0'):t};
   const names=new Map(programs.map(p=>[p.name.toLocaleLowerCase('fr'),Number(p.id)]));
   const incoming=[];
   for(const row of rows){
-   const code=String(row.code||'').trim(),name=String(row.designation||'').trim();if(!name)continue;
+   const code=String(row.code||'').trim(),name=String(row.designation||'').trim();if(!code||!name)continue;
    const familyName=String(row.programme||'').trim(),family_id=familyName?(names.get(familyName.toLocaleLowerCase('fr'))||null):null;
    const old=products.find(p=>(p.barcodes||[]).includes(code)||p.name.toLocaleLowerCase('fr')===name.toLocaleLowerCase('fr'));
    const barcode_details=code?[{code,type:'PRODUCT',factor:1,label:''}]:[];
    for(const x of packs.filter(x=>String(x.code_article||'').trim()===code)){const c=String(x.code_colis||'').trim();if(c)barcode_details.push({code:c,type:'PACK',factor:Number(x.facteur)||1,label:String(x.libelle||'')})}
-   for(const x of lots.filter(x=>String(x.code_article||'').trim()===code)){const c=String(x.code_lot||'').trim();if(c)barcode_details.push({code:c,type:'LOT',factor:1,label:String(x.lot||''),lot_number:String(x.lot||''),expiry_date:String(x.peremption||'')||null})}
+   for(const x of lots.filter(x=>String(x.code_article||'').trim()===code)){const c=String(x.code_lot||'').trim();if(c)barcode_details.push({code:c,type:'LOT',factor:1,label:String(x.lot||''),lot_number:String(x.lot||''),expiry_date:dateValue(x.peremption)||null})}
    incoming.push({id:old?.id||crypto.randomUUID(),name,unit:String(row.unite||''),family_id,unit_price_fcfa:Number(row.prix||0),barcodes:barcode_details.map(x=>x.code),barcode_details});
   }
   if(!incoming.length)throw Error('Aucun article valide dans la feuille Articles.');
