@@ -47,20 +47,21 @@ function programFamily(product,programs){
  const p=programs.find(x=>x.name.toLocaleLowerCase('fr')===(n||'').toLocaleLowerCase('fr'));
  return p?Number(p.id):null;
 }
-function itemCodes(it){return [...new Set([it.code,...(it.pack||[]).map(x=>x.code)].map(x=>String(x||'').trim()).filter(Boolean))]}
+function itemCodes(it){return [...new Set([it.code,...(it.pack||[]).map(x=>x.code),...(it.lots||[]).map(x=>x.code)].map(x=>String(x||'').trim()).filter(Boolean))]}
 async function sync(){
  if(!auth?.token)throw Error('Connectez-vous avant de synchroniser.');
  const catalog=await request('/catalog'),programsData=await request('/programs'),programs=programsData.programs||[];
  for(const remote of catalog.products||[]){
   const details=Array.isArray(remote.barcode_details)?remote.barcode_details:(remote.barcodes||[]).map(code=>({code,factor:1,label:''}));
   const codes=remote.barcodes||details.map(x=>x.code);
-  let local=S.items.find(x=>codes.includes(x.code)||(x.pack||[]).some(k=>codes.includes(k.code)));
+  let local=S.items.find(x=>codes.includes(x.code)||(x.pack||[]).some(k=>codes.includes(k.code))||(x.lots||[]).some(k=>codes.includes(k.code)));
   if(!local&&codes.length){
    const familyName=remote.program_name||'';
    let p=S.progs.find(x=>x.name.toLocaleLowerCase('fr')===familyName.toLocaleLowerCase('fr'));
    if(!p){p={id:'remote-'+(remote.family_id||Date.now()),name:familyName};S.progs.push(p)}
-   local={code:codes[0],name:remote.name,prog:p.id,unit:remote.unit||'u',exp:0,min:0,price:Number(remote.unit_price_fcfa||0),pack:[],serverId:remote.id,_synced:true};
-   for(const d of details.filter(x=>x.code!==local.code))local.pack.push({code:d.code,label:d.label||'',f:Number(d.factor||1)});
+   const primary=details.find(x=>x.type==='PRODUCT')?.code||codes[0];
+   local={code:primary,name:remote.name,prog:p.id,unit:remote.unit||'u',exp:0,min:0,price:Number(remote.unit_price_fcfa||0),pack:[],lots:[],serverId:remote.id,_synced:true};
+   for(const d of details.filter(x=>x.code!==local.code)){if(d.type==='LOT')local.lots.push({code:d.code,lot:d.lot_number||d.label||'',dlc:d.expiry_date||''});else if(d.type==='PACK')local.pack.push({code:d.code,label:d.label||'',f:Number(d.factor||1)});else local.pack.push({code:d.code,label:d.label||'',f:1});}
    S.items.push(local);
   }else if(local){
    local.serverId=remote.id;
@@ -68,14 +69,14 @@ async function sync(){
    let mappedProgram=S.progs.find(x=>x.name.toLocaleLowerCase('fr')===familyName.toLocaleLowerCase('fr'));
    if(!mappedProgram){mappedProgram={id:'remote-'+(remote.family_id||Date.now()),name:familyName};S.progs.push(mappedProgram)}
    local.prog=mappedProgram.id;local.name=remote.name;local.unit=remote.unit||local.unit;local.price=Number(remote.unit_price_fcfa||0);local._synced=true;
-   for(const d of details){if(d.code===local.code)continue;const existing=(local.pack||[]).find(x=>x.code===d.code);if(!existing)(local.pack||=[]).push({code:d.code,label:d.label||'',f:Number(d.factor||1)});else if(local._synced){existing.f=Number(d.factor||1);existing.label=d.label||''}}
+   for(const d of details){if(d.code===local.code)continue;if(d.type==='LOT'){const lot=(local.lots||[]).find(x=>x.code===d.code);if(!lot)(local.lots||=[]).push({code:d.code,lot:d.lot_number||d.label||'',dlc:d.expiry_date||''});else if(local._synced){lot.lot=d.lot_number||d.label||'';lot.dlc=d.expiry_date||''}}else{const pack=(local.pack||[]).find(x=>x.code===d.code);if(!pack)(local.pack||=[]).push({code:d.code,label:d.label||'',f:Number(d.factor||1)});else if(local._synced){pack.f=Number(d.factor||1);pack.label=d.label||''}}}
    if(local._synced){local.name=remote.name;local.unit=remote.unit||local.unit;local.price=Number(remote.unit_price_fcfa||0)}
   }
  }
  const items=[];
  for(const it of S.items){
   const barcodes=itemCodes(it);if(!barcodes.length)continue;
-  items.push({id:it.serverId||(it.serverId=crypto.randomUUID()),name:it.name||it.code,unit:it.unit||'',family_id:programFamily(it,programs),unit_price_fcfa:Number(it.price||0),barcodes,barcode_details:[{code:it.code,factor:1,label:''},...(it.pack||[]).map(x=>({code:x.code,factor:Number(x.f||1),label:x.label||''}))]});
+  items.push({id:it.serverId||(it.serverId=crypto.randomUUID()),name:it.name||it.code,unit:it.unit||'',family_id:programFamily(it,programs),unit_price_fcfa:Number(it.price||0),barcodes,barcode_details:[{code:it.code,factor:1,label:'',type:'PRODUCT'},...(it.pack||[]).map(x=>({code:x.code,factor:Number(x.f||1),label:x.label||'',type:'PACK'})),...(it.lots||[]).map(x=>({code:x.code,factor:1,label:x.lot||'',type:'LOT',lot_number:x.lot||'',expiry_date:x.dlc||null}))]});
  }
  for(let i=0;i<items.length;i+=250)await request('/barcodes/sync',{items:items.slice(i,i+250)});
  S.items.forEach(it=>{if(items.some(x=>x.id===it.serverId))it._synced=true});
