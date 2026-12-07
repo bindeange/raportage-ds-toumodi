@@ -39,6 +39,7 @@ function installInventoryApi(app, pool) {
         );
         CREATE INDEX IF NOT EXISTS inventory_lines_inventory_idx ON inventory_lines(inventory_id);
         CREATE TABLE IF NOT EXISTS inventory_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
+        INSERT INTO inventory_settings(key,value) VALUES ('expiry_alert_months','3'),('require_lot_expiry','false') ON CONFLICT (key) DO NOTHING;
     `);
 
     function admin(req, res) {
@@ -143,7 +144,7 @@ function installInventoryApi(app, pool) {
     });
 
     app.get('/api/inventory/settings', async (req, res) => {
-        if (!admin(req, res)) return;
+        if (!authenticated(req, res)) return;
         try {
             await ready;
             const rows = await pool.query('SELECT key, value FROM inventory_settings ORDER BY key');
@@ -158,6 +159,7 @@ function installInventoryApi(app, pool) {
         if (!admin(req, res)) return;
         const values = req.body?.settings || {};
         const expiryMonths = Number(values.expiry_alert_months);
+        const requireLotExpiry = values.require_lot_expiry === true || values.require_lot_expiry === 'true';
         if (!Number.isInteger(expiryMonths) || expiryMonths < 0 || expiryMonths > 36) return fail(res, 'Le seuil de péremption doit être compris entre 0 et 36 mois.');
         try {
             await ready;
@@ -166,7 +168,8 @@ function installInventoryApi(app, pool) {
                 VALUES ('expiry_alert_months', $1, NOW())
                 ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=NOW()
             `, [String(expiryMonths)]);
-            res.json({ ok: true, settings: { expiry_alert_months: String(expiryMonths) } });
+            await pool.query(`INSERT INTO inventory_settings (key,value,updated_at) VALUES ('require_lot_expiry',$1,NOW()) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW()`, [String(requireLotExpiry)]);
+            res.json({ ok: true, settings: { expiry_alert_months: String(expiryMonths), require_lot_expiry: String(requireLotExpiry) } });
         } catch (error) {
             console.error('Inventory settings save:', error.message);
             fail(res, 'Enregistrement des paramètres impossible.', 500);
