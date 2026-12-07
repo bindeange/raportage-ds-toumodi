@@ -19,8 +19,9 @@ async function bootstrap(){
  const r=await fetch('/api/clinical/bootstrap');const d=await r.json();
  structures=(d.structures||[]).filter(x=>['ADMIN','USER'].includes(x.role));
 }
-function panel(){
+function panel(force=false){
  const main=$('#main');
+ if(force)$('#inventory-sync-panel')?.remove();
  if(!main||S.tab!=='inv'||$('#inventory-sync-panel'))return;
  const card=document.createElement('section');card.className='card';card.id='inventory-sync-panel';
  const structOptions=structures.map(x=>'<option value="'+esc(x.nom_entite)+'">'+esc(x.nom_entite)+'</option>').join('');
@@ -37,7 +38,7 @@ async function login(){
  const r=await fetch('/api/clinical/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:Number(id),password})});
  const d=await r.json();if(!r.ok||!d.ok)throw Error(d.error||'Connexion refusée.');
  if(!['ADMIN','USER'].includes(d.user.role))throw Error('Compte non autorisé.');
- auth={token:d.token,user:d.user};localStorage.setItem(AUTH_KEY,JSON.stringify(auth));panel();
+ auth={token:d.token,user:d.user};localStorage.setItem(AUTH_KEY,JSON.stringify(auth));panel(true);
 }
 function logout(){auth=null;localStorage.removeItem(AUTH_KEY);panel()}
 function status(v){const e=$('#inventory-sync-status');if(e)e.textContent=v}
@@ -94,5 +95,5 @@ window.inventorySyncLogout=logout;
 const observer=new MutationObserver(()=>panel());
 observer.observe($('#main'),{childList:true});
 document.querySelectorAll('nav button[data-t="inv"]').forEach(b=>b.addEventListener('click',()=>setTimeout(panel,0)));
-bootstrap().then(panel).catch(()=>{});
+bootstrap().then(()=>panel(true)).catch(()=>{});
 })();
