@@ -23,7 +23,7 @@ async function api(path,body) {
 }
 function setOnline(){const online=navigator.onLine;$('network-state').textContent=online?'En ligne':'Hors ligne';$('network-state').className=online?'online':'offline';$('sync-button').hidden=!user;}
 async function loadLocal(){products=await all('products');renderProducts();fillOptions();}
-function showApp(){ $('login-view').hidden=true;$('app-view').hidden=false;$('logout-button').hidden=false;$('sync-button').hidden=false;$('welcome-user').textContent=user?.nom_entite||'Session enregistrée'; }
+function showApp(){ $('login-view').hidden=true;$('app-view').hidden=false;$('logout-button').hidden=false;$('sync-button').hidden=false;$('welcome-user').textContent=user?.nom_entite||'Session enregistrée';$('inventory-structure').disabled=user?.role==='USER';if(user?.role==='USER')$('inventory-structure').value=user.nom_entite||''; }
 function showLogin(){ $('login-view').hidden=false;$('app-view').hidden=true;$('logout-button').hidden=true;$('sync-button').hidden=true; }
 async function bootstrap(){
   try{const res=await fetch('/api/clinical/bootstrap');const data=await res.json();const admins=(data.structures||[]).filter(x=>x.role==='ADMIN'||x.role==='USER');$('admin-account').innerHTML='<option value="">Choisir un compte</option>'+admins.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.nom_entite)+(x.role==='ADMIN'?' · District admin':' · Structure')+'</option>').join('');}
