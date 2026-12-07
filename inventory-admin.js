@@ -62,7 +62,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  $('inventory-product-cancel')?.addEventListener('click',()=>{$('inventory-product-form').reset();$('inventory-product-id').value='';$('inventory-product-cancel').hidden=true;});
  $('inventory-settings-form')?.addEventListener('submit',saveSettings);
  $('inventory-product-search')?.addEventListener('input',renderProducts);
- $('inventory-filter')?.addEventListener('change',renderInventories);
+ $('inventory-filter')?.addEventListener('change',async()=>{try{const selected=$('inventory-filter').value;const data=await request('/inventories'+(selected?'?structure='+encodeURIComponent(selected):''));inventories=data.inventories||[];renderInventories();}catch(e){msg('inventory-admin-status',e.message,true);}});
  $('inventory-refresh')?.addEventListener('click',load);
  $('inventory-close-detail')?.addEventListener('click',()=>$('inventory-detail').hidden=true);
  $('inventory-qr-print')?.addEventListener('click',()=>window.print());
