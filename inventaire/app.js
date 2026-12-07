@@ -3,7 +3,7 @@
 const $ = id => document.getElementById(id);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const dbName = 'toumodi-inventaire-v1';
-let db, user, token, active, products = [], installPrompt, scanStream, requireLotExpiry = false;
+let db, user, token, active, products = [], installPrompt, scanStream, requireLotExpiry = false, expiryAlertMonths = 3;
 
 function openDb() {
   return new Promise((resolve,reject) => {
@@ -32,7 +32,8 @@ async function bootstrap(){
 async function login(e){e.preventDefault();$('login-status').textContent='Connexion…';try{const res=await fetch('/api/clinical/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:Number($('admin-account').value),password:$('admin-password').value})});const data=await res.json();if(!res.ok||!data.ok)throw Error(data.error||'Connexion refusée.');if(!['ADMIN','USER'].includes(data.user.role))throw Error('Compte non autorisé pour l’inventaire.');token=data.token;user=data.user;localStorage.setItem('toumodi_inventory_auth',JSON.stringify({token,user}));$('admin-password').value='';showApp();await loadLocal();const activeId=localStorage.getItem('toumodi_inventory_active');active=activeId?(await all('inventories')).find(x=>x.id===activeId)||null:null;renderActive();if(navigator.onLine)await syncAll();}catch(err){$('login-status').textContent=err.message;}}
 function activeTab(name){document.querySelectorAll('.tabs button').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.tab===name)));document.querySelectorAll('.tab-panel').forEach(p=>p.hidden=p.id!=='tab-'+name);if(name==='history')refreshHistory();}
 function fillOptions(){const opts=products.map(p=>'<option value="'+esc(p.name)+'">').join('');$('product-options').innerHTML=opts;}
-function applyInventorySettings(settings){requireLotExpiry=settings?.require_lot_expiry==='true'||settings?.require_lot_expiry===true;localStorage.setItem('toumodi_inventory_settings',JSON.stringify(settings||{}));$('line-lot').required=requireLotExpiry;$('line-expiry').required=requireLotExpiry;}
+function applyInventorySettings(settings){requireLotExpiry=settings?.require_lot_expiry==='true'||settings?.require_lot_expiry===true;expiryAlertMonths=Math.max(0,Number(settings?.expiry_alert_months??3)||0);localStorage.setItem('toumodi_inventory_settings',JSON.stringify(settings||{}));$('line-lot').required=requireLotExpiry;$('line-expiry').required=requireLotExpiry;}
+function expiryWarning(date){if(!date)return false;const d=new Date(date+'T00:00:00'),today=new Date();today.setHours(0,0,0,0);const limit=new Date(today);limit.setMonth(limit.getMonth()+expiryAlertMonths);return d<=limit;}
 function renderProducts(){
  const q=($('catalog-search')?.value||'').toLocaleLowerCase('fr');
  const list=products.filter(p=>!q||(p.name+' '+(p.barcodes||[]).join(' ')).toLocaleLowerCase('fr').includes(q));
