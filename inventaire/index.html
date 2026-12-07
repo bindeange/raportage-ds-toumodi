@@ -5,6 +5,7 @@
 <meta name="theme-color" content="#1e9e5a">
 <title>Inventaire mobile</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
 <style>
 :root{--bg:#f4f7f5;--card:#fff;--tx:#14231c;--mu:#5d6d65;--pr:#1e9e5a;--on:#fff;--bd:#dfe6e2;--rd:#c0392b;--wn:#fff4d6;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px)}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1713;--card:#18231d;--tx:#e8f0ec;--mu:#9bb0a5;--pr:#2fc577;--on:#06140c;--bd:#2a3a32;--rd:#ff7a6b;--wn:#3a3115;color-scheme:dark}}
@@ -72,6 +73,15 @@ function path(c){const a=[];let l=loc(c),n=0;while(l&&n++<9){a.unshift(l.name);l
 const locOpts=()=>S.locs.map(l=>({c:l.code,p:path(l.code)})).sort((a,b)=>a.p.localeCompare(b.p)).map(o=>`<option value="${esc(o.c)}">${esc(o.p)}</option>`).join('');
 const progOpts=()=>S.progs.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
 function find(c){let it=item(c);if(it)return{it,f:1};for(const i of S.items){const k=(i.pack||[]).find(p=>p.code===c);if(k)return{it:i,f:k.f}}return null}
+const FIX={'00':18,'01':14,'02':14,'11':6,'12':6,'13':6,'15':6,'16':6,'17':6,'20':2},VAR=['10','21','30','37','91','92','93','94','95','96','97','98','99'];
+const nz=c=>String(c).replace(/^0+/,'');
+function gdate(v){if(!/^\d{6}$/.test(v))return'';const y=2000+ +v.slice(0,2),m=+v.slice(2,4);let d=+v.slice(4,6);if(m<1||m>12)return'';if(!d)d=new Date(y,m,0).getDate();return`${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`}
+function gs1(s){s=s.replace(/^\][A-Za-z]\d/,'');const o={};
+if(/^\(\d{2}\)/.test(s)){s.replace(/\((\d{2,4})\)([^(]*)/g,(m,a,v)=>{o[a]=v;return m})}
+else{let i=0;while(i<s.length){if(s[i]==='\x1d'){i++;continue}const a=s.slice(i,i+2),n=FIX[a];if(n){o[a]=s.slice(i+2,i+2+n);i+=2+n}else if(VAR.includes(a)){let j=s.indexOf('\x1d',i+2);if(j<0)j=s.length;o[a]=s.slice(i+2,j);i=j}else return null}}
+return o['01']&&o['01'].length===14?{gtin:o['01'],lot:o['10']||'',dlc:gdate(o['17']||''),serial:o['21']||''}:null}
+function findG(g){const n=nz(g);for(const i of S.items){if(nz(i.code)===n)return{it:i,f:1};const k=(i.pack||[]).find(p=>nz(p.code)===n);if(k)return{it:i,f:k.f}}return null}
+function findLot(c){for(const i of S.items){const l=(i.lots||[]).find(x=>x.code===c);if(l)return{it:i,l}}return null}
 function qrSvg(c){try{const q=qrcode(0,'M');q.addData(c);q.make();return`<div class="qr">${q.createSvgTag(4)}<div class="mu" style="text-align:center">${esc(c)}</div></div>`}catch(e){return`<div class="mu">QR indisponible : ${esc(c)}</div>`}}
 let tt;function toast(m){const e=$('#t');e.textContent=m;e.className='s';clearTimeout(tt);tt=setTimeout(()=>e.className='',1700)}
 function net(){$('#net').textContent=navigator.onLine?'':'· hors ligne'}addEventListener('online',net);addEventListener('offline',net);net();
@@ -82,7 +92,7 @@ function draw(){document.querySelectorAll('nav button').forEach(b=>b.classList.t
 /* ===== Inventaires ===== */
 function vInv(){$('#main').innerHTML=`<div class="card"><h2>Nouvel inventaire</h2><input id="sn" placeholder="Nom (ex. Inventaire décembre)"><input id="sl" placeholder="Compteur (nom de l’agent)"><button class="p" onclick="newS()">Créer</button></div>`+
 (S.sessions.map(s=>`<div class="card row" data-i="${s.id}"><div><b>${esc(s.name)}</b>${s.id===S.cur?' ✓':''}<div class="mu">${esc(s.who)} · ${s.date} · ${s.lines.length} lignes</div><span class="tag ${s.closed?'':'ok'}">${s.closed?'Clôturé':'En cours'}</span></div><div class="btns"><button class="p" onclick="openS(this)">Ouvrir</button><button onclick="togS(this)">${s.closed?'Rouvrir':'Clore'}</button><button class="d" onclick="delS(this)">${S.pend===s.id?'Confirmer ?':'Suppr.'}</button></div></div>`).join('')||'<p class="mu">Aucun inventaire.</p>')+
-`<div class="card"><h2>Sauvegarde</h2><textarea id="bk" rows="3" placeholder="Données JSON"></textarea><div class="btns"><button onclick="bkE()">Exporter</button><button onclick="bkI()">Restaurer</button></div></div>`}
+`<div class="card"><h2>Synchronisation avec le District</h2><p class="mu">Connectez-vous pour partager les articles, codes-barres, lots et conditionnements avec Neon.</p></div><div class="card"><h2>Sauvegarde</h2><textarea id="bk" rows="3" placeholder="Données JSON"></textarea><div class="btns"><button onclick="bkE()">Exporter</button><button onclick="bkI()">Restaurer</button></div></div>`}
 function newS(){const n=$('#sn').value.trim();if(!n){toast('Donnez un nom');return}const s={id:'s'+Date.now(),name:n,who:$('#sl').value.trim(),date:new Date().toLocaleDateString('fr-FR'),closed:false,lines:[],hist:[]};S.sessions.unshift(s);S.cur=s.id;save();go('count')}
 function openS(b){S.cur=sid(b);save();go('count')}
 function togS(b){const s=S.sessions.find(x=>x.id===sid(b));s.closed=!s.closed;save();vInv()}
@@ -92,55 +102,64 @@ function bkI(){try{const o=JSON.parse($('#bk').value);KEYS.forEach(k=>{if(o[k]!=
 
 /* ===== Comptage ===== */
 function vCount(){const s=cur();if(!s){$('#main').innerHTML='<div class="card">Ouvrez ou créez d’abord un inventaire.</div>';return}
-$('#main').innerHTML=`<div class="card"><b>${esc(s.name)}</b> <span class="mu">${esc(s.who)}</span>`+(s.closed?'<p class="mu">Inventaire clôturé : lecture seule.</p>':`<video id="vid" playsinline muted hidden></video><select id="cl" onchange="S.ctx.loc=this.value" style="margin-top:8px"><option value="">Emplacement (ou scanner son code)</option>${locOpts()}</select><div class="r2"><input placeholder="N° de lot" value="${esc(S.ctx.lot)}" oninput="S.ctx.lot=this.value.trim()"><input type="date" value="${S.ctx.dlc}" oninput="S.ctx.dlc=this.value"></div><div class="r2"><input id="sc" placeholder="Scanner / saisir un code" autocomplete="off"><input id="q" type="number" value="1" min="0" step="any" style="max-width:80px"></div><div class="btns"><button class="p" onclick="addBtn()">Ajouter</button><button onclick="cam()">📷 Caméra</button><button onclick="undo()">↩︎ Annuler</button></div><div id="unk"></div>`)+`</div><div id="lines"></div>`;
+$('#main').innerHTML=`<div class="card"><b>${esc(s.name)}</b> <span class="mu">${esc(s.who)}</span>`+(s.closed?'<p class="mu">Inventaire clôturé : lecture seule.</p>':`<video id="vid" playsinline muted hidden></video><select id="cl" onchange="S.ctx.loc=this.value" style="margin-top:8px"><option value="">Emplacement (ou scanner son code)</option>${locOpts()}</select><div class="r2"><input placeholder="N° de lot" value="${esc(S.ctx.lot)}" oninput="S.ctx.lot=this.value.trim()"><input type="date" value="${S.ctx.dlc}" oninput="S.ctx.dlc=this.value"></div><div class="r2"><input id="sc" placeholder="Scanner : code-barres, QR, Data Matrix" autocomplete="off"><input id="q" type="number" value="1" min="0" step="any" style="max-width:80px"></div><div class="btns"><button class="p" onclick="addBtn()">Ajouter</button><button onclick="cam()">📷 Caméra</button><button onclick="undo()">↩︎ Annuler</button></div><div id="unk"></div>`)+`</div><div id="lines"></div>`;
 if($('#cl'))$('#cl').value=S.ctx.loc;const i=$('#sc');if(i){i.onkeydown=e=>{if(e.key==='Enter')addBtn()};i.focus()}lines()}
 function addBtn(){const i=$('#sc'),c=i.value.trim();if(!c)return;scan(c,parseFloat($('#q').value)||1);i.value='';i.focus()}
 function scan(c,q){const s=cur();if(!s||s.closed)return;
 if(loc(c)){S.ctx.loc=c;if($('#cl'))$('#cl').value=c;toast('📍 '+path(c));return}
-const r=find(c);if(!r){S.unk=c;unk();return}S.unk=null;unk();put(s,r.it.code,q*r.f)}
-function put(s,code,q){const x=S.ctx,l=s.lines.find(y=>y.code===code&&(y.loc||'')===x.loc&&(y.lot||'')===x.lot);
+const lr=findLot(c);if(lr){S.unk=null;unk();put(s,lr.it.code,q,lr.l.lot,lr.l.dlc);return}
+const g=(c.length>=16||c.includes('('))?gs1(c):null;
+if(g){const r=findG(g.gtin);if(!r){S.unk=g.gtin;S.unkRaw=c;unk();return}S.unk=null;unk();put(s,r.it.code,q*r.f,g.lot,g.dlc);return}
+const r=find(c);if(!r){S.unk=c;S.unkRaw=c;unk();return}S.unk=null;unk();put(s,r.it.code,q*r.f)}
+function put(s,code,q,lot,dlc){const x={loc:S.ctx.loc,lot:lot!=null?lot:S.ctx.lot,dlc:lot!=null?dlc:S.ctx.dlc},l=s.lines.find(y=>y.code===code&&(y.loc||'')===x.loc&&(y.lot||'')===x.lot);
 if(l){l.qty+=q;s.lines=[l].concat(s.lines.filter(y=>y!==l))}else s.lines.unshift({code,loc:x.loc,lot:x.lot,dlc:x.dlc,qty:q});
 (s.hist=s.hist||[]).push({code,loc:x.loc,lot:x.lot,q});save();lines();toast(item(code).name+' +'+q)}
 function undo(){const s=cur(),h=s&&s.hist&&s.hist.pop();if(!h){toast('Rien à annuler');return}const l=s.lines.find(y=>y.code===h.code&&(y.loc||'')===h.loc&&(y.lot||'')===h.lot);if(l){l.qty-=h.q;if(l.qty<=0)s.lines=s.lines.filter(y=>y!==l)}save();lines();toast('Dernier ajout annulé')}
 function unk(){const e=$('#unk');if(!e)return;e.innerHTML=S.unk?`<div class="warn">Code inconnu : <b>${esc(S.unk)}</b><input id="un" placeholder="Nom de l’article" style="margin-top:8px"><select id="up"><option value="">Programme…</option>${progOpts()}</select><div class="btns"><button class="p" onclick="saveUnk()">Créer et compter</button><button onclick="S.unk=null;unk()">Annuler</button></div></div>`:''}
-function saveUnk(){const c=S.unk;upsert({code:c,name:$('#un').value.trim()||c,prog:$('#up').value});S.unk=null;save();scan(c,parseFloat($('#q').value)||1)}
+function saveUnk(){const c=S.unk;upsert({code:c,name:$('#un').value.trim()||c,prog:$('#up').value});S.unk=null;save();scan(S.unkRaw||c,parseFloat($('#q').value)||1)}
 function lines(){const s=cur(),e=$('#lines');if(!s||!e)return;const g={};s.lines.forEach((l,n)=>{const p=(item(l.code)||{}).prog||'';(g[p]=g[p]||[]).push([l,n])});
 e.innerHTML=Object.keys(g).map(p=>`<h3>${esc(pn(p))}</h3>`+g[p].map(([l,n])=>{const it=item(l.code)||{name:l.code},st=ds(l.dlc);return`<div class="card row" data-n="${n}"><div><b>${esc(it.name)}</b><div class="mu">${esc(l.code)}${l.loc?' · '+esc(path(l.loc)):''}${l.lot?' · lot '+esc(l.lot):''}${l.dlc?' · '+l.dlc:''}</div>${st?`<span class="tag bad">${st}</span>`:''}</div><div class="qty"><button onclick="adj(this,-1)">−</button><input type="number" step="any" value="${l.qty}" onchange="setQ(this)"><button onclick="adj(this,1)">+</button></div></div>`}).join('')).join('')||'<p class="mu">Aucun article compté.</p>'}
 function setLine(n,q){const s=cur();if(!s||s.closed)return;if(q<=0)s.lines.splice(n,1);else s.lines[n].qty=q;save();lines()}
 function adj(b,d){const n=+b.closest('[data-n]').dataset.n;setLine(n,cur().lines[n].qty+d)}
 function setQ(i){setLine(+i.closest('[data-n]').dataset.n,parseFloat(i.value)||0)}
 let stream=null,camOn=false;
-function stopCam(){camOn=false;if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}const v=$('#vid');if(v)v.hidden=true}
+let zx=null;
+function stopCam(){camOn=false;if(zx){try{zx.reset()}catch(e){}zx=null}if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}const v=$('#vid');if(v)v.hidden=true}
 async function cam(){if(camOn){stopCam();return}
-if(!('BarcodeDetector' in window)){toast('Scan caméra non supporté : saisie ou lecteur');return}
-try{const v=$('#vid');stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});v.srcObject=stream;v.hidden=false;await v.play();camOn=true;const d=new BarcodeDetector();let last=0;
-(function loop(){if(!camOn)return;d.detect(v).then(r=>{if(r.length&&Date.now()-last>1500){last=Date.now();try{navigator.vibrate(60)}catch(e){}scan(r[0].rawValue,parseFloat($('#q').value)||1)}}).catch(()=>{}).then(()=>requestAnimationFrame(loop))})()}
+let fm=[];try{fm=await BarcodeDetector.getSupportedFormats()}catch(e){}
+const hit=r=>{try{navigator.vibrate(60)}catch(e){}scan(r,parseFloat($('#q').value)||1)};
+if(!fm.includes('data_matrix')&&window.ZXing){try{const v=$('#vid');v.hidden=false;camOn=true;zx=new ZXing.BrowserMultiFormatReader();let last=0;await zx.decodeFromVideoDevice(null,'vid',r=>{if(r&&Date.now()-last>1500){last=Date.now();hit(r.getText())}});return}catch(e){stopCam();toast('Caméra indisponible');return}}
+if(!fm.length){toast('Scan caméra non supporté : saisie ou lecteur');return}
+try{const v=$('#vid');stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});v.srcObject=stream;v.hidden=false;await v.play();camOn=true;const d=new BarcodeDetector({formats:fm});let last=0;
+(function loop(){if(!camOn)return;d.detect(v).then(r=>{if(r.length&&Date.now()-last>1500){last=Date.now();hit(r[0].rawValue)}}).catch(()=>{}).then(()=>requestAnimationFrame(loop))})()}
 catch(e){stopCam();toast('Caméra indisponible')}}
 
 /* ===== Articles & programmes ===== */
 function vItems(){$('#main').innerHTML=`<div class="card"><h2>Programmes</h2><div class="btns">${S.progs.map(p=>`<span class="tag" data-c="${p.id}">${esc(p.name)} <a onclick="delP(this)" style="cursor:pointer">✕</a></span>`).join('')}</div><div class="r2" style="margin-top:8px"><input id="np" placeholder="Nouveau programme" style="margin:0"><button onclick="addP()">Ajouter</button></div></div>
-<div class="card"><h2>Article</h2><input id="ic" placeholder="Code-barres / QR"><input id="in" placeholder="Désignation"><select id="ip"><option value="">Programme…</option>${progOpts()}</select><div class="r2"><input id="iu" placeholder="Unité"><input id="ie" type="number" step="any" placeholder="Stock théorique"></div><div class="r2"><input id="im" type="number" step="any" placeholder="Seuil min."><input id="ir" type="number" step="any" placeholder="Prix unitaire"></div><p class="mu">Conditionnement (carton, boîte…) : son code scanné compte × unités</p><div class="r2"><input id="kc" placeholder="Code colis"><input id="kl" placeholder="Libellé"><input id="kf" type="number" placeholder="×"></div><button class="p" onclick="addItem()">Enregistrer</button></div>
+<div class="card"><h2>Article</h2><input id="ic" placeholder="Code-barres / QR"><input id="in" placeholder="Désignation"><select id="ip"><option value="">Programme…</option>${progOpts()}</select><div class="r2"><input id="iu" placeholder="Unité"><input id="ie" type="number" step="any" placeholder="Stock théorique"></div><div class="r2"><input id="im" type="number" step="any" placeholder="Seuil min."><input id="ir" type="number" step="any" placeholder="Prix unitaire"></div><p class="mu">Conditionnement (carton, boîte…) : son code scanné compte × unités</p><div class="r2"><input id="kc" placeholder="Code colis"><input id="kl" placeholder="Libellé"><input id="kf" type="number" placeholder="×"></div><p class="mu">Lot (optionnel) : scanner son code renseigne lot et péremption</p><div class="r2"><input id="lc2" placeholder="Code du lot (QR/barres)"><input id="ln2" placeholder="N° de lot"></div><input id="ld2" type="date"><button class="p" onclick="addItem()">Enregistrer</button></div>
 <div class="card"><h2>Importer (CSV)</h2><p class="mu">code;désignation;programme;unité;théorique;seuil;prix</p><textarea id="imp" rows="3"></textarea><button onclick="imp()">Importer</button></div>
 <select onchange="S.fp=this.value;listItems()" id="fp2"><option value="">Tous les programmes</option>${progOpts()}</select><input id="fq" placeholder="Rechercher…" oninput="listItems()"><div id="il"></div>`;$('#fp2').value=S.fp;listItems()}
-function progByName(n){n=(n||'').trim();if(!n)return'';let p=S.progs.find(x=>x.name.toLowerCase()===n.toLowerCase());if(!p){p={id:'p'+Date.now()+Math.floor(Math.random()*999),name:n};S.progs.push(p)}return p.id}
+function progByName(n){n=(n||'').trim();if(!n)return'';let p=S.progs.find(x=>x.name.toLowerCase()===n.toLowerCase());if(!p){p={id:'p'+Date.now()+Math.floor(Math.random()*999),name:n,u:Date.now()};S.progs.push(p)}return p.id}
 function addP(){const n=$('#np').value;if(n.trim()){progByName(n);save();vItems()}}
 function delP(a){const id=cc(a);S.items.forEach(i=>{if(i.prog===id)i.prog=''});S.progs=S.progs.filter(p=>p.id!==id);if(S.fp===id)S.fp='';save();vItems()}
 function upsert(o){let it=item(o.code);if(!it){it={code:o.code,name:o.name||o.code,prog:'',unit:'u',exp:0,min:0,price:0,pack:[]};S.items.push(it)}
-if(o.name)it.name=o.name;if(o.prog)it.prog=o.prog;if(o.unit)it.unit=o.unit;if(o.exp!=null)it.exp=o.exp;if(o.min!=null)it.min=o.min;if(o.price!=null)it.price=o.price;
+it.u=Date.now();if(o.name)it.name=o.name;if(o.prog)it.prog=o.prog;if(o.unit)it.unit=o.unit;if(o.exp!=null)it.exp=o.exp;if(o.min!=null)it.min=o.min;if(o.price!=null)it.price=o.price;
+if(o.lot&&o.lot.lot){const lc=o.lot.code||'LOT-'+Date.now().toString(36).toUpperCase();it.lots=(it.lots||[]).filter(x=>x.code!==lc);it.lots.push({code:lc,lot:o.lot.lot,dlc:o.lot.dlc||''})}
 if(o.pack&&o.pack.code&&o.pack.f>0){it.pack=(it.pack||[]).filter(k=>k.code!==o.pack.code);it.pack.push(o.pack)}}
 function addItem(){const c=$('#ic').value.trim();if(!c){toast('Code requis');return}const n=x=>$(x).value===''?null:parseFloat($(x).value);
-upsert({code:c,name:$('#in').value.trim(),prog:$('#ip').value,unit:$('#iu').value.trim(),exp:n('#ie'),min:n('#im'),price:n('#ir'),pack:{code:$('#kc').value.trim(),label:$('#kl').value.trim(),f:parseFloat($('#kf').value)||0}});save();vItems();toast('Article enregistré')}
+upsert({code:c,name:$('#in').value.trim(),prog:$('#ip').value,unit:$('#iu').value.trim(),exp:n('#ie'),min:n('#im'),price:n('#ir'),pack:{code:$('#kc').value.trim(),label:$('#kl').value.trim(),f:parseFloat($('#kf').value)||0},lot:{code:$('#lc2').value.trim(),lot:$('#ln2').value.trim(),dlc:$('#ld2').value}});save();vItems();toast('Article enregistré')}
 function imp(){let k=0;$('#imp').value.split('\n').forEach(l=>{const p=l.split(/[;\t]/).map(x=>x.trim());if(!p[0])return;upsert({code:p[0],name:p[1],prog:progByName(p[2]),unit:p[3],exp:parseFloat(p[4])||0,min:parseFloat(p[5])||0,price:parseFloat(p[6])||0});k++});save();vItems();toast(k+' article(s) importé(s)')}
 function listItems(){const q=($('#fq').value||'').toLowerCase(),l=S.items.filter(i=>(!S.fp||i.prog===S.fp)&&(i.code+i.name).toLowerCase().includes(q)).slice(0,150),g={};
 l.forEach(i=>(g[i.prog||'']=g[i.prog||'']||[]).push(i));
-$('#il').innerHTML=Object.keys(g).map(p=>`<h3>${esc(pn(p))}</h3>`+g[p].map(i=>`<div class="card" data-c="${esc(i.code)}"><div class="row"><div><b>${esc(i.name)}</b><div class="mu">${esc(i.code)} · ${esc(i.unit)} · théo. ${i.exp||0}${i.min?' · seuil '+i.min:''}${i.price?' · '+i.price+'/u':''}</div>${(i.pack||[]).map(k=>`<div class="mu">📦 ${esc(k.label||'colis')} ${esc(k.code)} = ${k.f} u</div>`).join('')}</div><div class="btns"><button onclick="showQ(this)">QR</button><button class="d" onclick="delItem(this)">Suppr.</button></div></div>${S.qr===i.code?qrSvg(i.code):''}</div>`).join('')).join('')||'<p class="mu">Aucun article.</p>'}
+$('#il').innerHTML=Object.keys(g).map(p=>`<h3>${esc(pn(p))}</h3>`+g[p].map(i=>`<div class="card" data-c="${esc(i.code)}"><div class="row"><div><b>${esc(i.name)}</b><div class="mu">${esc(i.code)} · ${esc(i.unit)} · théo. ${i.exp||0}${i.min?' · seuil '+i.min:''}${i.price?' · '+i.price+'/u':''}</div>${(i.pack||[]).map(k=>`<div class="mu">📦 ${esc(k.label||'colis')} ${esc(k.code)} = ${k.f} u</div>`).join('')}${(i.lots||[]).map(l=>`<div class="row" data-c="${esc(l.code)}" style="margin-top:4px"><span class="mu">🏷 lot ${esc(l.lot)}${l.dlc?' · '+l.dlc:''} · ${esc(l.code)}</span><span class="btns"><button onclick="showQ(this)">QR</button><button class="d" onclick="delLot(this)">✕</button></span>${S.qr===l.code?qrSvg(l.code):''}</div>`).join('')}</div><div class="btns"><button onclick="showQ(this)">QR</button><button class="d" onclick="delItem(this)">Suppr.</button></div></div>${S.qr===i.code?qrSvg(i.code):''}</div>`).join('')).join('')||'<p class="mu">Aucun article.</p>'}
+function delLot(b){const c=cc(b);S.items.forEach(i=>{i.lots=(i.lots||[]).filter(l=>l.code!==c)});save();listItems()}
 function delItem(b){const c=cc(b);S.items=S.items.filter(i=>i.code!==c);save();listItems()}
 function showQ(b){const c=cc(b);S.qr=S.qr===c?null:c;S.tab==='locs'?listLocs():listItems()}
 
 /* ===== Emplacements (hiérarchie) ===== */
 function tree(p,d,out){S.locs.filter(l=>(l.parent||'')===p).sort((a,b)=>a.name.localeCompare(b.name)).forEach(l=>{out.push([l,d]);tree(l.code,d+1,out)});return out}
 function vLocs(){$('#main').innerHTML=`<div class="card"><h2>Nouvel emplacement</h2><p class="mu">Hiérarchie : Site › Salle › Rayon › Étagère. Scanner son code pendant le comptage change l’emplacement courant.</p><input id="lc" placeholder="Code QR / code-barres (vide = généré)"><input id="ln" placeholder="Nom (ex. Rayon A)"><select id="lp"><option value="">Racine (aucun parent)</option>${locOpts()}</select><button class="p" onclick="addLoc()">Créer</button></div><div id="ll"></div>`;listLocs()}
-function addLoc(){const n=$('#ln').value.trim();if(!n){toast('Nom requis');return}let c=$('#lc').value.trim()||'LOC-'+Date.now().toString(36).toUpperCase();if(loc(c)||item(c)){toast('Code déjà utilisé');return}S.locs.push({code:c,name:n,parent:$('#lp').value});save();vLocs()}
+function addLoc(){const n=$('#ln').value.trim();if(!n){toast('Nom requis');return}let c=$('#lc').value.trim()||'LOC-'+Date.now().toString(36).toUpperCase();if(loc(c)||item(c)){toast('Code déjà utilisé');return}S.locs.push({code:c,name:n,parent:$('#lp').value,u:Date.now()});save();vLocs()}
 function listLocs(){$('#ll').innerHTML=tree('',0,[]).map(([l,d])=>`<div class="card" data-c="${esc(l.code)}" style="margin-left:${d*14}px"><div class="row"><div><b>${esc(l.name)}</b><div class="mu">${esc(l.code)}</div></div><div class="btns"><button onclick="showQ(this)">QR</button><button class="d" onclick="delLoc(this)">Suppr.</button></div></div>${S.qr===l.code?qrSvg(l.code):''}</div>`).join('')||'<p class="mu">Aucun emplacement.</p>'}
 function delLoc(b){const c=cc(b);if(S.locs.some(l=>l.parent===c)){toast('Supprimez d’abord les sous-emplacements');return}S.locs=S.locs.filter(l=>l.code!==c);save();listLocs()}
 
