@@ -279,8 +279,10 @@ function installInventoryApi(app, pool) {
             for (const line of item.lines) {
                 const id = String(line?.id || '');
                 const quantity = Number(line?.quantity);
+                const lineFamilyId = line?.familyId ? Number(line.familyId) : null;
+                const linePrice = Number(line?.unitPriceFcfa ?? 0);
                 if (!validId(id) || !cleanText(line?.productName) || !Number.isFinite(quantity) || quantity < 0 ||
-                    (line?.productId && !validId(line.productId))) throw Object.assign(new Error('Ligne d’inventaire invalide.'), { status: 400 });
+                    (line?.productId && !validId(line.productId)) || (lineFamilyId !== null && (!Number.isInteger(lineFamilyId) || lineFamilyId < 1)) || !Number.isFinite(linePrice) || linePrice < 0) throw Object.assign(new Error('Ligne d’inventaire invalide.'), { status: 400 });
                 const expiry = line.expiry ? validDate(line.expiry) : null;
                 if (line.expiry && !expiry) throw Object.assign(new Error('Date de péremption invalide.'), { status: 400 });
                 if (lotSetting && (!cleanText(line.lot) || !expiry)) throw Object.assign(new Error('Le lot et la date de péremption sont obligatoires.'), { status: 400 });
@@ -290,7 +292,7 @@ function installInventoryApi(app, pool) {
                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NOW())
                 `, [id, item.id, line.productId || null, cleanText(line.productName), cleanText(line.unit, 80),
                     cleanText(line.barcode, 120), cleanText(line.lot, 120), expiry, quantity,
-                    line.familyId ? Number(line.familyId) : null, cleanText(line.programName, 200), Number(line.unitPriceFcfa ?? 0)]);
+                    lineFamilyId, cleanText(line.programName, 200), linePrice]);
             }
             await client.query('COMMIT');
             res.set('Cache-Control', 'no-store').json({ ok: true, inventory_id: item.id, lines: item.lines.length });
