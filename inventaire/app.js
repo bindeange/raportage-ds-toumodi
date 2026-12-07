@@ -26,10 +26,10 @@ async function loadLocal(){products=await all('products');renderProducts();fillO
 function showApp(){ $('login-view').hidden=true;$('app-view').hidden=false;$('logout-button').hidden=false;$('sync-button').hidden=false;$('welcome-user').textContent=user?.nom_entite||'Session enregistrée'; }
 function showLogin(){ $('login-view').hidden=false;$('app-view').hidden=true;$('logout-button').hidden=true;$('sync-button').hidden=true; }
 async function bootstrap(){
-  try{const res=await fetch('/api/clinical/bootstrap');const data=await res.json();const admins=(data.structures||[]).filter(x=>x.role==='ADMIN');$('admin-account').innerHTML='<option value="">Choisir un compte</option>'+admins.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.nom_entite)+'</option>').join('');}
+  try{const res=await fetch('/api/clinical/bootstrap');const data=await res.json();const admins=(data.structures||[]).filter(x=>x.role==='ADMIN'||x.role==='USER');$('admin-account').innerHTML='<option value="">Choisir un compte</option>'+admins.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.nom_entite)+'</option>').join('');}
   catch{$('login-status').textContent='Connexion requise pour la première utilisation.';}
 }
-async function login(e){e.preventDefault();$('login-status').textContent='Connexion…';try{const res=await fetch('/api/clinical/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:Number($('admin-account').value),password:$('admin-password').value})});const data=await res.json();if(!res.ok||!data.ok)throw Error(data.error||'Connexion refusée.');if(data.user.role!=='ADMIN')throw Error('Accès réservé au District admin.');token=data.token;user=data.user;localStorage.setItem('toumodi_inventory_auth',JSON.stringify({token,user}));$('admin-password').value='';showApp();await loadLocal();if(navigator.onLine)await syncAll();}catch(err){$('login-status').textContent=err.message;}}
+async function login(e){e.preventDefault();$('login-status').textContent='Connexion…';try{const res=await fetch('/api/clinical/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:Number($('admin-account').value),password:$('admin-password').value})});const data=await res.json();if(!res.ok||!data.ok)throw Error(data.error||'Connexion refusée.');if(!['ADMIN','USER'].includes(data.user.role))throw Error('Compte non autorisé pour l’inventaire.');token=data.token;user=data.user;localStorage.setItem('toumodi_inventory_auth',JSON.stringify({token,user}));$('admin-password').value='';showApp();await loadLocal();if(navigator.onLine)await syncAll();}catch(err){$('login-status').textContent=err.message;}}
 function activeTab(name){document.querySelectorAll('.tabs button').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.tab===name)));document.querySelectorAll('.tab-panel').forEach(p=>p.hidden=p.id!=='tab-'+name);if(name==='history')refreshHistory();}
 function fillOptions(){const opts=products.map(p=>'<option value="'+esc(p.name)+'">').join('');$('product-options').innerHTML=opts;}
 function renderProducts(){
@@ -60,7 +60,7 @@ function renderActive(){
  $('line-list').innerHTML=active.lines.length?active.lines.map((l,i)=>'<tr><td>'+esc(l.productName)+'</td><td>'+esc(l.barcode)+'</td><td>'+esc(l.lot)+'</td><td>'+esc(l.expiry)+'</td><td>'+esc(l.quantity)+' '+esc(l.unit)+'</td><td><button type="button" data-remove="'+i+'">Supprimer</button></td></tr>').join(''):'<tr><td colspan="6" class="empty">Aucune ligne ajoutée.</td></tr>';
  $('line-list').querySelectorAll('[data-remove]').forEach(b=>b.onclick=async()=>{active.lines.splice(Number(b.dataset.remove),1);active.synced=false;await put('inventories',active);renderActive();});
 }
-async function startInventory(e){e.preventDefault();active={id:crypto.randomUUID(),structure:$('inventory-structure').value.trim(),date:$('inventory-date').value,lines:[],synced:false};await put('inventories',active);renderActive();}
+async function startInventory(e){e.preventDefault();active={id:crypto.randomUUID(),structure:$('inventory-structure').value.trim(),date:$('inventory-date').value,lines:[],synced:false};localStorage.setItem('toumodi_inventory_active',active.id);await put('inventories',active);renderActive();}
 async function addLine(e){
  e.preventDefault();const name=$('line-product').value.trim(),product=products.find(p=>p.name.toLocaleLowerCase('fr')===name.toLocaleLowerCase('fr')),code=$('line-barcode').value.trim(),quantity=Number($('line-quantity').value);
  if(!name||!Number.isFinite(quantity)||quantity<0)return;
@@ -120,7 +120,7 @@ async function init(){
  $('install-button').addEventListener('click',async()=>{if(installPrompt){installPrompt.prompt();await installPrompt.userChoice;installPrompt=null;$('install-button').hidden=true;}else alert('Sur Android : menu ⋮ puis « Installer l’application » ou « Ajouter à l’écran d’accueil ».');});
  if('serviceWorker'in navigator)navigator.serviceWorker.register('/inventaire/sw.js',{scope:'/inventaire/'}).catch(()=>{});
  const saved=JSON.parse(localStorage.getItem('toumodi_inventory_auth')||'null');
- if(saved?.token&&saved?.user?.role==='ADMIN'){token=saved.token;user=saved.user;showApp();await loadLocal();const current=localStorage.getItem('toumodi_inventory_active');if(current){active=(await all('inventories')).find(x=>x.id===current)||null;renderActive();}await loadRemote();if(navigator.onLine)syncAll();}
+ if(saved?.token&&['ADMIN','USER'].includes(saved?.user?.role)){token=saved.token;user=saved.user;showApp();await loadLocal();const current=localStorage.getItem('toumodi_inventory_active');if(current){active=(await all('inventories')).find(x=>x.id===current)||null;renderActive();}await loadRemote();if(navigator.onLine)syncAll();}
  else{showLogin();await bootstrap();}
 }
 init().catch(e=>{$('login-status').textContent=e.message||'Initialisation impossible.';});
