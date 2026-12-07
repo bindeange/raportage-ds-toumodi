@@ -131,6 +131,9 @@ function installInventoryApi(app, pool) {
                     if (!saved.rowCount) throw Object.assign(new Error('Le code-barres « ' + barcode + ' » est déjà lié à un autre produit.'), { status: 409 });
                     barcodeCount++;
                 }
+                if (req.clinicalActor.role === 'ADMIN') {
+                    await client.query('DELETE FROM inventory_barcodes WHERE product_id=$1 AND NOT (barcode = ANY($2::text[]))', [id, barcodes]);
+                }
             }
             await client.query('COMMIT');
             res.set('Cache-Control', 'no-store').json({ ok: true, products: productCount, barcodes: barcodeCount });
