@@ -68,7 +68,8 @@ const loc=c=>S.locs.find(l=>l.code===c);
 const pn=id=>(S.progs.find(p=>p.id===id)||{name:'Sans programme'}).name;
 const fmt=n=>Math.round(n).toLocaleString('fr-FR');
 const D=()=>new Date().toISOString().slice(0,10);
-const ds=d=>{if(!d)return'';if(d<D())return'périmé';const n=new Date();n.setDate(n.getDate()+90);return d<=n.toISOString().slice(0,10)?'péremption <90 j':''};
+const OPT=()=>{try{return JSON.parse(localStorage.getItem('inv2opts')||'{}')}catch(e){return{}}};
+const ds=d=>{if(!d)return'';if(d<D())return'périmé';const m=OPT().expiry_alert_months,n=new Date();n.setDate(n.getDate()+(m===undefined?90:Math.round(Number(m)*30.4)));return d<=n.toISOString().slice(0,10)?'péremption <90 j':''};
 function path(c){const a=[];let l=loc(c),n=0;while(l&&n++<9){a.unshift(l.name);l=loc(l.parent)}return a.join(' › ')||'—'}
 const locOpts=()=>S.locs.map(l=>({c:l.code,p:path(l.code)})).sort((a,b)=>a.p.localeCompare(b.p)).map(o=>`<option value="${esc(o.c)}">${esc(o.p)}</option>`).join('');
 const progOpts=()=>S.progs.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
@@ -111,7 +112,7 @@ const lr=findLot(c);if(lr){S.unk=null;unk();put(s,lr.it.code,q,lr.l.lot,lr.l.dlc
 const g=(c.length>=16||c.includes('('))?gs1(c):null;
 if(g){const r=findG(g.gtin);if(!r){S.unk=g.gtin;S.unkRaw=c;unk();return}S.unk=null;unk();put(s,r.it.code,q*r.f,g.lot,g.dlc);return}
 const r=find(c);if(!r){S.unk=c;S.unkRaw=c;unk();return}S.unk=null;unk();put(s,r.it.code,q*r.f)}
-function put(s,code,q,lot,dlc){const x={loc:S.ctx.loc,lot:lot!=null?lot:S.ctx.lot,dlc:lot!=null?dlc:S.ctx.dlc},l=s.lines.find(y=>y.code===code&&(y.loc||'')===x.loc&&(y.lot||'')===x.lot);
+function put(s,code,q,lot,dlc){const x={loc:S.ctx.loc,lot:lot!=null?lot:S.ctx.lot,dlc:lot!=null?dlc:S.ctx.dlc};if(OPT().require_lot_expiry==='true'&&(!x.lot||!x.dlc)){toast('Lot et date de péremption obligatoires');return}const l=s.lines.find(y=>y.code===code&&(y.loc||'')===x.loc&&(y.lot||'')===x.lot);
 if(l){l.qty+=q;s.lines=[l].concat(s.lines.filter(y=>y!==l))}else s.lines.unshift({code,loc:x.loc,lot:x.lot,dlc:x.dlc,qty:q});
 (s.hist=s.hist||[]).push({code,loc:x.loc,lot:x.lot,q});save();lines();toast(item(code).name+' +'+q)}
 function undo(){const s=cur(),h=s&&s.hist&&s.hist.pop();if(!h){toast('Rien à annuler');return}const l=s.lines.find(y=>y.code===h.code&&(y.loc||'')===h.loc&&(y.lot||'')===h.lot);if(l){l.qty-=h.q;if(l.qty<=0)s.lines=s.lines.filter(y=>y!==l)}save();lines();toast('Dernier ajout annulé')}
