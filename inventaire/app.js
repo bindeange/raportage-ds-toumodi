@@ -36,8 +36,8 @@ function applyInventorySettings(settings){requireLotExpiry=settings?.require_lot
 function expiryWarning(date){if(!date)return false;const d=new Date(date+'T00:00:00'),today=new Date();today.setHours(0,0,0,0);const limit=new Date(today);limit.setMonth(limit.getMonth()+expiryAlertMonths);return d<=limit;}
 function renderProducts(){
  const q=($('catalog-search')?.value||'').toLocaleLowerCase('fr');
- const list=products.filter(p=>!q||(p.name+' '+(p.barcodes||[]).join(' ')).toLocaleLowerCase('fr').includes(q));
- $('catalog-list').innerHTML=list.length?list.map(p=>'<article class="product-card"><h3>'+esc(p.name)+' <small>'+esc(p.unit||'')+'</small></h3><div class="chips">'+(p.barcodes||[]).map(c=>'<span class="chip">'+esc(c)+'</span>').join('')+'</div></article>').join(''):'<p class="empty">Aucun article enregistré sur cet appareil.</p>';
+ const list=products.filter(p=>!q||(p.name+' '+(p.program_name||'')+' '+(p.barcodes||[]).join(' ')).toLocaleLowerCase('fr').includes(q));
+ $('catalog-list').innerHTML=list.length?list.map(p=>'<article class="product-card"><h3>'+esc(p.name)+' <small>'+esc(p.unit||'')+'</small></h3><p>'+esc(p.program_name||'Programme à renseigner')+' · '+(Number(p.unit_price_fcfa)>0?esc(Number(p.unit_price_fcfa).toLocaleString('fr-FR'))+' FCFA':'Prix à renseigner')+'</p><div class="chips">'+(p.barcodes||[]).map(c=>'<span class="chip">'+esc(c)+'</span>').join('')+'</div></article>').join(''):'<p class="empty">Aucun article enregistré sur cet appareil.</p>';
  fillOptions();
 }
 async function saveProduct(e){
@@ -45,7 +45,7 @@ async function saveProduct(e){
  const name=$('product-name').value.trim(),unit=$('product-unit').value.trim(),codes=[...new Set($('product-barcodes').value.split(/[;,\n\r]+/).map(x=>x.trim()).filter(Boolean))];
  if(!codes.length){$('product-status').textContent='Saisissez au moins un code-barres.';return;}
  const known=products.find(p=>p.name.toLocaleLowerCase('fr')===name.toLocaleLowerCase('fr'));
- const id=known?.id||crypto.randomUUID(),record={id,name,unit,barcodes:[...new Set([...(known?.barcodes||[]),...codes])],synced:false};
+ const id=known?.id||crypto.randomUUID(),record={...(known||{}),id,name,unit,family_id:known?.family_id||null,unit_price_fcfa:known?.unit_price_fcfa||0,barcodes:[...new Set([...(known?.barcodes||[]),...codes])],synced:false};
  for(const code of codes){const conflict=products.find(p=>p.id!==id&&(p.barcodes||[]).includes(code));if(conflict){$('product-status').textContent='Ce code est déjà associé à '+conflict.name+'.';return;}}
  await put('products',record);await loadLocal();$('product-form').reset();$('product-status').textContent='Article enregistré sur cet appareil; il sera partagé à la prochaine synchronisation.';
  if(navigator.onLine)syncAll().catch(err=>$('product-status').textContent=err.message);
@@ -59,7 +59,7 @@ function lookupBarcode(){
 function renderActive(){
  if(!active){$('active-inventory').hidden=true;return;}
  $('active-inventory').hidden=false;$('active-title').textContent=active.structure+' · '+active.date;
- $('line-list').innerHTML=active.lines.length?active.lines.map((l,i)=>'<tr><td>'+esc(l.productName)+'</td><td>'+esc(l.barcode)+'</td><td>'+esc(l.lot)+'</td><td>'+esc(l.expiry)+(expiryWarning(l.expiry)?' <span class="expiry-warning">À surveiller</span>':'')+'</td><td>'+esc(l.quantity)+' '+esc(l.unit)+'</td><td><button type="button" data-remove="'+i+'">Supprimer</button></td></tr>').join(''):'<tr><td colspan="6" class="empty">Aucune ligne ajoutée.</td></tr>';
+ $('line-list').innerHTML=active.lines.length?active.lines.map((l,i)=>'<tr><td>'+esc(l.productName)+'</td><td>'+esc(l.programName||'')+'</td><td>'+esc(l.barcode)+'</td><td>'+esc(l.lot)+'</td><td>'+esc(l.expiry)+(expiryWarning(l.expiry)?' <span class="expiry-warning">À surveiller</span>':'')+'</td><td>'+esc(l.quantity)+' '+esc(l.unit)+'</td><td>'+esc(Number(l.unitPriceFcfa||0).toLocaleString('fr-FR'))+' FCFA</td><td><button type="button" data-remove="'+i+'">Supprimer</button></td></tr>').join(''):'<tr><td colspan="8" class="empty">Aucune ligne ajoutée.</td></tr>';
  $('line-list').querySelectorAll('[data-remove]').forEach(b=>b.onclick=async()=>{active.lines.splice(Number(b.dataset.remove),1);active.synced=false;await put('inventories',active);renderActive();});
 }
 async function startInventory(e){e.preventDefault();active={id:crypto.randomUUID(),structure:$('inventory-structure').value.trim(),date:$('inventory-date').value,lines:[],synced:false};localStorage.setItem('toumodi_inventory_active',active.id);await put('inventories',active);renderActive();}
@@ -67,12 +67,12 @@ async function addLine(e){
  e.preventDefault();const name=$('line-product').value.trim(),product=products.find(p=>p.name.toLocaleLowerCase('fr')===name.toLocaleLowerCase('fr')),code=$('line-barcode').value.trim(),quantity=Number($('line-quantity').value);
  if(!name||!Number.isFinite(quantity)||quantity<0)return;
  if(code&&product&&!(product.barcodes||[]).includes(code)){product.barcodes=[...(product.barcodes||[]),code];product.synced=false;await put('products',product);await loadLocal();}
- const line={id:crypto.randomUUID(),productId:product?.id||null,productName:name,unit:$('line-unit').value.trim()||product?.unit||'',barcode:code,lot:$('line-lot').value.trim(),expiry:$('line-expiry').value,quantity};
+ const line={id:crypto.randomUUID(),productId:product?.id||null,productName:name,unit:$('line-unit').value.trim()||product?.unit||'',familyId:product?.family_id||null,programName:product?.program_name||'',unitPriceFcfa:Number(product?.unit_price_fcfa||0),barcode:code,lot:$('line-lot').value.trim(),expiry:$('line-expiry').value,quantity};
  active.lines.push(line);active.synced=false;await put('inventories',active);renderActive();$('line-form').reset();$('line-barcode').focus();if(navigator.onLine)syncAll().catch(()=>{});
 }
 function csv(inventory){
  const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
- const rows=[['Structure','Date inventaire','Produit / DCI','Code-barres','Lot','Date de péremption','Quantité','Unité'],...(inventory.lines||[]).map(l=>[inventory.structure,inventory.date,l.productName,l.barcode,l.lot,l.expiry,l.quantity,l.unit])];
+ const rows=[['Structure','Date inventaire','Programme','Produit / DCI','Code-barres','Lot','Date de péremption','Quantité','Unité','Prix unitaire (FCFA)'],...(inventory.lines||[]).map(l=>[inventory.structure,inventory.date,l.programName,l.productName,l.barcode,l.lot,l.expiry,l.quantity,l.unit,l.unitPriceFcfa])];
  const blob=new Blob(['\ufeff'+rows.map(r=>r.map(q).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'});
  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='inventaire-'+(inventory.structure||'toumodi').toLowerCase().replace(/[^a-z0-9]+/g,'-')+'-'+inventory.date+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 }
