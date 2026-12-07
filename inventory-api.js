@@ -20,10 +20,16 @@ function installInventoryApi(app, pool) {
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             updated_by BIGINT,
             factor NUMERIC(14,3) NOT NULL DEFAULT 1,
-            label TEXT NOT NULL DEFAULT ''
+            label TEXT NOT NULL DEFAULT '',
+            barcode_type TEXT NOT NULL DEFAULT 'PRODUCT',
+            lot_number TEXT,
+            expiry_date DATE
         );
         ALTER TABLE inventory_barcodes ADD COLUMN IF NOT EXISTS factor NUMERIC(14,3) NOT NULL DEFAULT 1;
         ALTER TABLE inventory_barcodes ADD COLUMN IF NOT EXISTS label TEXT NOT NULL DEFAULT '';
+        ALTER TABLE inventory_barcodes ADD COLUMN IF NOT EXISTS barcode_type TEXT NOT NULL DEFAULT 'PRODUCT';
+        ALTER TABLE inventory_barcodes ADD COLUMN IF NOT EXISTS lot_number TEXT;
+        ALTER TABLE inventory_barcodes ADD COLUMN IF NOT EXISTS expiry_date DATE;
         CREATE INDEX IF NOT EXISTS inventory_barcodes_product_idx ON inventory_barcodes(product_id);
         CREATE TABLE IF NOT EXISTS inventories (
             id UUID PRIMARY KEY,
@@ -116,7 +122,7 @@ function installInventoryApi(app, pool) {
                        p.unit_price_fcfa::text,
                        COALESCE(array_agg(b.barcode ORDER BY b.barcode)
                            FILTER (WHERE b.barcode IS NOT NULL), ARRAY[]::text[]) AS barcodes,
-                       COALESCE(jsonb_agg(jsonb_build_object('code',b.barcode,'factor',b.factor::text,'label',b.label) ORDER BY b.barcode)
+                       COALESCE(jsonb_agg(jsonb_build_object('code',b.barcode,'factor',b.factor::text,'label',b.label,'type',b.barcode_type,'lot_number',b.lot_number,'expiry_date',b.expiry_date::text) ORDER BY b.barcode)
                            FILTER (WHERE b.barcode IS NOT NULL), '[]'::jsonb) AS barcode_details
                 FROM inventory_products p
                 LEFT JOIN familles f ON f.id = p.family_id
@@ -172,16 +178,23 @@ function installInventoryApi(app, pool) {
                     const detail = barcodeDetails.get(barcode) || {};
                     const factor = Number(detail.factor ?? 1);
                     const label = cleanText(detail.label, 120);
+                    const barcodeType = String(detail.type || 'PRODUCT').toUpperCase();
+                    const lotNumber = cleanText(detail.lot_number, 120);
+                    const expiry = detail.expiry_date ? validDate(detail.expiry_date) : null;
+                    if (!['PRODUCT','PACK','LOT'].includes(barcodeType) || (detail.expiry_date && !expiry)) throw Object.assign(new Error('Type ou date du code-barres invalide.'), { status: 400 });
                     if (!Number.isFinite(factor) || factor <= 0) throw Object.assign(new Error('Facteur de conditionnement invalide.'), { status: 400 });
                     const saved = await client.query(`
-                        INSERT INTO inventory_barcodes (barcode, product_id, updated_at, updated_by, factor, label)
-                        VALUES ($1, $2, NOW(), $3, $5, $6)
+                        INSERT INTO inventory_barcodes (barcode, product_id, updated_at, updated_by, factor, label, barcode_type, lot_number, expiry_date)
+                        VALUES ($1, $2, NOW(), $3, $5, $6, $7, NULLIF($8,''), $9)
                         ON CONFLICT (barcode) DO UPDATE SET updated_at=NOW(), updated_by=EXCLUDED.updated_by,
                             factor=CASE WHEN $4::boolean THEN EXCLUDED.factor ELSE inventory_barcodes.factor END,
-                            label=CASE WHEN $4::boolean THEN EXCLUDED.label ELSE inventory_barcodes.label END
+                            label=CASE WHEN $4::boolean THEN EXCLUDED.label ELSE inventory_barcodes.label END,
+                            barcode_type=CASE WHEN $4::boolean THEN EXCLUDED.barcode_type ELSE inventory_barcodes.barcode_type END,
+                            lot_number=CASE WHEN $4::boolean THEN EXCLUDED.lot_number ELSE inventory_barcodes.lot_number END,
+                            expiry_date=CASE WHEN $4::boolean THEN EXCLUDED.expiry_date ELSE inventory_barcodes.expiry_date END
                         WHERE inventory_barcodes.product_id = EXCLUDED.product_id
                         RETURNING barcode
-                    `, [barcode, id, req.clinicalActor.id, hasBarcodeDetails, factor, label]);
+                    `, [barcode, id, req.clinicalActor.id, hasBarcodeDetails, factor, label, barcodeType, lotNumber, expiry]);
                     if (!saved.rowCount) throw Object.assign(new Error('Le code-barres « ' + barcode + ' » est déjà lié à un autre produit.'), { status: 409 });
                     barcodeCount++;
                 }
