@@ -63,12 +63,13 @@ function installInventoryApi(app, pool) {
         ALTER TABLE inventory_lines ADD COLUMN IF NOT EXISTS unit_price_fcfa NUMERIC(14,2) NOT NULL DEFAULT 0;
         INSERT INTO inventory_products (id,name,unit,family_id,source_medicament_id)
         SELECT gen_random_uuid(),m.dci,COALESCE(m.unite_comptage,''),m.famille_id,m.id FROM medicaments m
-        ON CONFLICT (source_medicament_id) DO UPDATE SET name=EXCLUDED.name,unit=EXCLUDED.unit,family_id=EXCLUDED.family_id;
+        ON CONFLICT (source_medicament_id) DO UPDATE SET name=EXCLUDED.name,unit=EXCLUDED.unit,family_id=EXCLUDED.family_id
+        WHERE inventory_products.updated_by IS NULL;
         INSERT INTO inventory_barcodes (barcode,product_id)
         SELECT DISTINCT BTRIM(code.value),p.id
         FROM inventory_products p JOIN medicaments m ON m.id=p.source_medicament_id
         CROSS JOIN LATERAL unnest(ARRAY[m.code1,m.code2,m.code3,m.code4,m.code5]) AS code(value)
-        WHERE BTRIM(COALESCE(code.value,''))<>''
+        WHERE BTRIM(COALESCE(code.value,''))<>'' AND p.updated_by IS NULL
         ON CONFLICT (barcode) DO NOTHING;
         CREATE TABLE IF NOT EXISTS inventory_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
         INSERT INTO inventory_settings(key,value) VALUES ('expiry_alert_months','3'),('require_lot_expiry','false') ON CONFLICT (key) DO NOTHING;
@@ -141,11 +142,15 @@ function installInventoryApi(app, pool) {
         if (!authenticated(req, res)) return;
         const items = req.body?.items;
         if (!Array.isArray(items) || items.length > 500) return fail(res, 'Liste de produits invalide.');
+        const isAdmin = req.clinicalActor.role === 'ADMIN';
+        // La suppression de codes n'est possible que sur demande explicite d'un District admin.
+        const replaceBarcodes = isAdmin && req.body?.replace_barcodes === true;
         const client = await pool.connect();
         try {
             await ready;
             await client.query('BEGIN');
             let productCount = 0, barcodeCount = 0;
+            const conflicts = [];
             for (const item of items) {
                 const id = String(item?.id || '');
                 const name = cleanText(item?.name);
@@ -154,8 +159,8 @@ function installInventoryApi(app, pool) {
                 const price = Number(item?.unit_price_fcfa ?? 0);
                 const barcodes = [...new Set((Array.isArray(item?.barcodes) ? item.barcodes : [])
                     .map(code => cleanText(code, 120)).filter(Boolean))];
-                if (!validId(id) || !name || (familyId !== null && (!Number.isInteger(familyId) || familyId < 1)) || !Number.isFinite(price) || price < 0 || barcodes.length > 30) throw Object.assign(new Error('Produit ou code-barres invalide.'), { status: 400 });
-                if (req.clinicalActor.role === 'ADMIN') {
+                if (!validId(id) || !name || (familyId !== null && (!Number.isInteger(familyId) || familyId < 1)) || !Number.isFinite(price) || price < 0 || barcodes.length > 300) throw Object.assign(new Error('Produit ou code-barres invalide.'), { status: 400 });
+                if (isAdmin) {
                     await client.query(`
                         INSERT INTO inventory_products (id, name, unit, family_id, unit_price_fcfa, updated_at, updated_by)
                         VALUES ($1, $2, $3, $4, $5, NOW(), $6)
@@ -183,31 +188,38 @@ function installInventoryApi(app, pool) {
                     const expiry = detail.expiry_date ? validDate(detail.expiry_date) : null;
                     if (!['PRODUCT','PACK','LOT'].includes(barcodeType) || (detail.expiry_date && !expiry)) throw Object.assign(new Error('Type ou date du code-barres invalide.'), { status: 400 });
                     if (!Number.isFinite(factor) || factor <= 0) throw Object.assign(new Error('Facteur de conditionnement invalide.'), { status: 400 });
+                    // District admin : les métadonnées envoyées remplacent les anciennes.
+                    // Agent de structure : un code déjà connu garde son type, son facteur et son libellé ;
+                    // seules les informations de lot manquantes sont complétées.
                     const saved = await client.query(`
                         INSERT INTO inventory_barcodes (barcode, product_id, updated_at, updated_by, factor, label, barcode_type, lot_number, expiry_date)
                         VALUES ($1, $2, NOW(), $3, $5, $6, $7, NULLIF($8,''), $9)
                         ON CONFLICT (barcode) DO UPDATE SET updated_at=NOW(), updated_by=EXCLUDED.updated_by,
-                            factor=CASE WHEN $4::boolean THEN EXCLUDED.factor ELSE inventory_barcodes.factor END,
-                            label=CASE WHEN $4::boolean THEN EXCLUDED.label ELSE inventory_barcodes.label END,
-                            barcode_type=CASE WHEN $4::boolean THEN EXCLUDED.barcode_type ELSE inventory_barcodes.barcode_type END,
-                            lot_number=CASE WHEN $4::boolean THEN EXCLUDED.lot_number ELSE inventory_barcodes.lot_number END,
-                            expiry_date=CASE WHEN $4::boolean THEN EXCLUDED.expiry_date ELSE inventory_barcodes.expiry_date END
+                            factor=CASE WHEN $4::boolean AND $10::boolean THEN EXCLUDED.factor ELSE inventory_barcodes.factor END,
+                            label=CASE WHEN $4::boolean AND $10::boolean THEN EXCLUDED.label WHEN $4::boolean AND inventory_barcodes.label='' THEN EXCLUDED.label ELSE inventory_barcodes.label END,
+                            barcode_type=CASE WHEN $4::boolean AND $10::boolean THEN EXCLUDED.barcode_type ELSE inventory_barcodes.barcode_type END,
+                            lot_number=CASE WHEN $4::boolean AND $10::boolean THEN EXCLUDED.lot_number WHEN $4::boolean THEN COALESCE(inventory_barcodes.lot_number, EXCLUDED.lot_number) ELSE inventory_barcodes.lot_number END,
+                            expiry_date=CASE WHEN $4::boolean AND $10::boolean THEN EXCLUDED.expiry_date WHEN $4::boolean THEN COALESCE(inventory_barcodes.expiry_date, EXCLUDED.expiry_date) ELSE inventory_barcodes.expiry_date END
                         WHERE inventory_barcodes.product_id = EXCLUDED.product_id
                         RETURNING barcode
-                    `, [barcode, id, req.clinicalActor.id, hasBarcodeDetails, factor, label, barcodeType, lotNumber, expiry]);
-                    if (!saved.rowCount) throw Object.assign(new Error('Le code-barres « ' + barcode + ' » est déjà lié à un autre produit.'), { status: 409 });
+                    `, [barcode, id, req.clinicalActor.id, hasBarcodeDetails, factor, label, barcodeType, lotNumber, expiry, isAdmin]);
+                    if (!saved.rowCount) {
+                        const owner = (await client.query('SELECT p.id::text AS product_id, p.name FROM inventory_barcodes b JOIN inventory_products p ON p.id=b.product_id WHERE b.barcode=$1', [barcode])).rows[0] || {};
+                        conflicts.push({ barcode, product_id: id, product_name: name, linked_product_id: owner.product_id || null, linked_product_name: owner.name || '' });
+                        continue;
+                    }
                     barcodeCount++;
                 }
-                if (req.clinicalActor.role === 'ADMIN') {
+                if (replaceBarcodes) {
                     await client.query('DELETE FROM inventory_barcodes WHERE product_id=$1 AND NOT (barcode = ANY($2::text[]))', [id, barcodes]);
                 }
             }
             await client.query('COMMIT');
-            res.set('Cache-Control', 'no-store').json({ ok: true, products: productCount, barcodes: barcodeCount });
+            res.set('Cache-Control', 'no-store').json({ ok: true, products: productCount, barcodes: barcodeCount, conflicts });
         } catch (error) {
             await client.query('ROLLBACK').catch(() => {});
             console.error('Inventory barcode sync:', error.message);
-            fail(res, error.status === 409 ? error.message : (error.status ? error.message : 'Synchronisation des codes-barres impossible.'), error.status || 500);
+            fail(res, error.status ? error.message : 'Synchronisation des codes-barres impossible.', error.status || 500);
         } finally {
             client.release();
         }
@@ -251,13 +263,18 @@ function installInventoryApi(app, pool) {
         try {
             await ready;
             const structure = cleanText(req.query.structure, 200);
+            const from = req.query.from ? validDate(req.query.from) : null;
+            const to = req.query.to ? validDate(req.query.to) : null;
+            if ((req.query.from && !from) || (req.query.to && !to)) return fail(res, 'Date de filtre invalide.');
             const result = await pool.query(`
                 SELECT i.id::text, i.structure, i.inventory_date::text, i.updated_at,
                        COUNT(l.id)::int AS line_count
                 FROM inventories i LEFT JOIN inventory_lines l ON l.inventory_id=i.id
                 WHERE ($1 = '' OR i.structure = $1)
+                  AND ($2::date IS NULL OR i.inventory_date >= $2::date)
+                  AND ($3::date IS NULL OR i.inventory_date <= $3::date)
                 GROUP BY i.id ORDER BY i.inventory_date DESC, i.updated_at DESC LIMIT 500
-            `, [structure]);
+            `, [structure, from, to]);
             res.set('Cache-Control', 'no-store').json({ ok: true, inventories: result.rows });
         } catch (error) {
             console.error('Inventory list:', error.message);
