@@ -18,8 +18,12 @@ function installInventoryApi(app, pool) {
             barcode TEXT PRIMARY KEY,
             product_id UUID NOT NULL REFERENCES inventory_products(id) ON DELETE CASCADE,
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            updated_by BIGINT
+            updated_by BIGINT,
+            factor NUMERIC(14,3) NOT NULL DEFAULT 1,
+            label TEXT NOT NULL DEFAULT ''
         );
+        ALTER TABLE inventory_barcodes ADD COLUMN IF NOT EXISTS factor NUMERIC(14,3) NOT NULL DEFAULT 1;
+        ALTER TABLE inventory_barcodes ADD COLUMN IF NOT EXISTS label TEXT NOT NULL DEFAULT '';
         CREATE INDEX IF NOT EXISTS inventory_barcodes_product_idx ON inventory_barcodes(product_id);
         CREATE TABLE IF NOT EXISTS inventories (
             id UUID PRIMARY KEY,
@@ -111,7 +115,9 @@ function installInventoryApi(app, pool) {
                        COALESCE(f.nom_famille, 'Non renseigné') AS program_name,
                        p.unit_price_fcfa::text,
                        COALESCE(array_agg(b.barcode ORDER BY b.barcode)
-                           FILTER (WHERE b.barcode IS NOT NULL), ARRAY[]::text[]) AS barcodes
+                           FILTER (WHERE b.barcode IS NOT NULL), ARRAY[]::text[]) AS barcodes,
+                       COALESCE(jsonb_agg(jsonb_build_object('code',b.barcode,'factor',b.factor::text,'label',b.label) ORDER BY b.barcode)
+                           FILTER (WHERE b.barcode IS NOT NULL), '[]'::jsonb) AS barcode_details
                 FROM inventory_products p
                 LEFT JOIN familles f ON f.id = p.family_id
                 LEFT JOIN inventory_barcodes b ON b.product_id = p.id
@@ -160,14 +166,22 @@ function installInventoryApi(app, pool) {
                     if (existing.name !== name || existing.unit !== unit || Number(existing.family_id) !== Number(familyId) || Number(existing.unit_price_fcfa) !== price) throw Object.assign(new Error('La modification des articles est réservée au District admin.'), { status: 403 });
                 }
                 productCount++;
+                const hasBarcodeDetails = Array.isArray(item.barcode_details);
+                const barcodeDetails = new Map((item.barcode_details || []).map(detail => [cleanText(detail?.code ?? detail?.barcode, 120), detail]));
                 for (const barcode of barcodes) {
+                    const detail = barcodeDetails.get(barcode) || {};
+                    const factor = Number(detail.factor ?? 1);
+                    const label = cleanText(detail.label, 120);
+                    if (!Number.isFinite(factor) || factor <= 0) throw Object.assign(new Error('Facteur de conditionnement invalide.'), { status: 400 });
                     const saved = await client.query(`
-                        INSERT INTO inventory_barcodes (barcode, product_id, updated_at, updated_by)
-                        VALUES ($1, $2, NOW(), $3)
-                        ON CONFLICT (barcode) DO UPDATE SET updated_at=NOW(), updated_by=EXCLUDED.updated_by
+                        INSERT INTO inventory_barcodes (barcode, product_id, updated_at, updated_by, factor, label)
+                        VALUES ($1, $2, NOW(), $3, $5, $6)
+                        ON CONFLICT (barcode) DO UPDATE SET updated_at=NOW(), updated_by=EXCLUDED.updated_by,
+                            factor=CASE WHEN $4::boolean THEN EXCLUDED.factor ELSE inventory_barcodes.factor END,
+                            label=CASE WHEN $4::boolean THEN EXCLUDED.label ELSE inventory_barcodes.label END
                         WHERE inventory_barcodes.product_id = EXCLUDED.product_id
                         RETURNING barcode
-                    `, [barcode, id, req.clinicalActor.id]);
+                    `, [barcode, id, req.clinicalActor.id, hasBarcodeDetails, factor, label]);
                     if (!saved.rowCount) throw Object.assign(new Error('Le code-barres « ' + barcode + ' » est déjà lié à un autre produit.'), { status: 409 });
                     barcodeCount++;
                 }
