@@ -223,12 +223,14 @@ function installInventoryApi(app, pool) {
         if (!admin(req, res)) return;
         try {
             await ready;
+            const structure = cleanText(req.query.structure, 200);
             const result = await pool.query(`
                 SELECT i.id::text, i.structure, i.inventory_date::text, i.updated_at,
                        COUNT(l.id)::int AS line_count
                 FROM inventories i LEFT JOIN inventory_lines l ON l.inventory_id=i.id
+                WHERE ($1 = '' OR i.structure = $1)
                 GROUP BY i.id ORDER BY i.inventory_date DESC, i.updated_at DESC LIMIT 500
-            `);
+            `, [structure]);
             res.set('Cache-Control', 'no-store').json({ ok: true, inventories: result.rows });
         } catch (error) {
             console.error('Inventory list:', error.message);
