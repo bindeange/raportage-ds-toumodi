@@ -96,7 +96,7 @@ async function sync(){
  }
  save();status('Synchronisation terminée · '+new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}));
 }
-window.inventorySyncLogin=async()=>{try{await bootstrap();await login();await sync()}catch(e){status(e.message)}};
+window.inventorySyncLogin=async()=>{try{await bootstrap();await login();if(auth.user.role==='USER')await sync();else status('Choisissez la structure, puis appuyez sur Synchroniser.')}catch(e){status(e.message)}};
 window.inventorySyncNow=async()=>{try{status('Synchronisation…');await bootstrap();await sync()}catch(e){status(e.message)}};
 window.inventorySyncLogout=logout;
 const observer=new MutationObserver(()=>panel());
