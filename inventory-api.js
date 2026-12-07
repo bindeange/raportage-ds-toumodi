@@ -37,7 +37,7 @@ function installInventoryApi(app, pool) {
             quantity NUMERIC(14,3) NOT NULL DEFAULT 0,
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
-        CREATE INDEX IF NOT EXISTS inventory_lines_inventory_idx ON inventory_lines(inventory_id);
+        CREATE INDEX IF NOT EXISTS inventory_lines_inventory_idx ON inventory_lines(inventory_id);\n        CREATE TABLE IF NOT EXISTS inventory_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
     `);
 
     function admin(req, res) {
@@ -47,7 +47,7 @@ function installInventoryApi(app, pool) {
         }
         return true;
     }
-    function fail(res, error, status = 400) {
+    function authenticated(req, res) {\n        if (!['ADMIN', 'USER'].includes(req.clinicalActor?.role)) {\n            res.status(403).json({ ok: false, error: 'Connexion requise.' });\n            return false;\n        }\n        return true;\n    }\n    function fail(res, error, status = 400) {
         return res.status(status).json({ ok: false, error });
     }
     function validId(id) { return UUID.test(String(id || '')); }
@@ -95,12 +95,21 @@ function installInventoryApi(app, pool) {
                 const barcodes = [...new Set((Array.isArray(item?.barcodes) ? item.barcodes : [])
                     .map(code => cleanText(code, 120)).filter(Boolean))];
                 if (!validId(id) || !name || barcodes.length > 30) throw Object.assign(new Error('Produit ou code-barres invalide.'), { status: 400 });
-                await client.query(`
-                    INSERT INTO inventory_products (id, name, unit, updated_at, updated_by)
-                    VALUES ($1, $2, $3, NOW(), $4)
-                    ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, unit=EXCLUDED.unit,
-                        updated_at=NOW(), updated_by=EXCLUDED.updated_by
-                `, [id, name, unit, req.clinicalActor.id]);
+                if (req.clinicalActor.role === 'ADMIN') {
+                    await client.query(`
+                        INSERT INTO inventory_products (id, name, unit, updated_at, updated_by)
+                        VALUES ($1, $2, $3, NOW(), $4)
+                        ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, unit=EXCLUDED.unit,
+                            updated_at=NOW(), updated_by=EXCLUDED.updated_by
+                    `, [id, name, unit, req.clinicalActor.id]);
+                } else {
+                    await client.query(`
+                        INSERT INTO inventory_products (id, name, unit, updated_at, updated_by)
+                        VALUES ($1, $2, $3, NOW(), $4) ON CONFLICT (id) DO NOTHING
+                    `, [id, name, unit, req.clinicalActor.id]);
+                    const existing = (await client.query('SELECT name, unit FROM inventory_products WHERE id=$1', [id])).rows[0];
+                    if (existing.name !== name || existing.unit !== unit) throw Object.assign(new Error('La modification des articles est réservée au District admin.'), { status: 403 });
+                }
                 productCount++;
                 for (const barcode of barcodes) {
                     const saved = await client.query(`
@@ -122,6 +131,37 @@ function installInventoryApi(app, pool) {
             fail(res, error.status === 409 ? error.message : (error.status ? error.message : 'Synchronisation des codes-barres impossible.'), error.status || 500);
         } finally {
             client.release();
+        }
+    });
+
+    app.get('/api/inventory/settings', async (req, res) => {
+        if (!admin(req, res)) return;
+        try {
+            await ready;
+            const rows = await pool.query('SELECT key, value FROM inventory_settings ORDER BY key');
+            res.set('Cache-Control', 'no-store').json({ ok: true, settings: Object.fromEntries(rows.rows.map(r => [r.key, r.value])) });
+        } catch (error) {
+            console.error('Inventory settings:', error.message);
+            fail(res, 'Paramètres indisponibles.', 500);
+        }
+    });
+
+    app.post('/api/inventory/settings', async (req, res) => {
+        if (!admin(req, res)) return;
+        const values = req.body?.settings || {};
+        const expiryMonths = Number(values.expiry_alert_months);
+        if (!Number.isInteger(expiryMonths) || expiryMonths < 0 || expiryMonths > 36) return fail(res, 'Le seuil de péremption doit être compris entre 0 et 36 mois.');
+        try {
+            await ready;
+            await pool.query(`
+                INSERT INTO inventory_settings (key, value, updated_at)
+                VALUES ('expiry_alert_months', $1, NOW())
+                ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=NOW()
+            `, [String(expiryMonths)]);
+            res.json({ ok: true, settings: { expiry_alert_months: String(expiryMonths) } });
+        } catch (error) {
+            console.error('Inventory settings save:', error.message);
+            fail(res, 'Enregistrement des paramètres impossible.', 500);
         }
     });
 
