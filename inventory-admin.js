@@ -31,9 +31,9 @@ async function importXlsx(input){
   if(!window.XLSX)throw Error('Module Excel indisponible.');
   const wb=XLSX.read(await file.arrayBuffer(),{type:'array'});
   const sheet=name=>{const n=wb.SheetNames.find(x=>x.toLocaleLowerCase('fr')===name.toLocaleLowerCase('fr'));return n?XLSX.utils.sheet_to_json(wb.Sheets[n],{defval:''}):[]};
-  const norm=r=>Object.fromEntries(Object.entries(r).map(([k,v])=>[String(k).normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').trim().toLowerCase().replace(/\\s+/g,'_'),v]));
+  const norm=r=>Object.fromEntries(Object.entries(r).map(([k,v])=>[String(k).normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLowerCase().replace(/\s+/g,'_'),v]));
   const rows=sheet('Articles').map(norm),packs=sheet('Colis').map(norm),lots=sheet('Lots').map(norm);
-  const dateValue=v=>{if(typeof v==='number')return new Date(Math.round((v-25569)*864e5)).toISOString().slice(0,10);const t=String(v||'').trim();const m=t.match(/^(\\d{1,2})\\/(\\d{1,2})\\/(\\d{4})$/);return m?m[3]+'-'+m[2].padStart(2,'0')+'-'+m[1].padStart(2,'0'):t};
+  const dateValue=v=>{if(typeof v==='number')return new Date(Math.round((v-25569)*864e5)).toISOString().slice(0,10);const t=String(v||'').trim();const m=t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);return m?m[3]+'-'+m[2].padStart(2,'0')+'-'+m[1].padStart(2,'0'):t};
   const names=new Map(programs.map(p=>[p.name.toLocaleLowerCase('fr'),Number(p.id)]));
   const incoming=[];
   for(const row of rows){
