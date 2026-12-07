@@ -52,25 +52,26 @@ async function sync(){
  if(!auth?.token)throw Error('Connectez-vous avant de synchroniser.');
  const catalog=await request('/catalog'),programsData=await request('/programs'),programs=programsData.programs||[];
  for(const remote of catalog.products||[]){
-  const codes=remote.barcodes||[];
+  const details=Array.isArray(remote.barcode_details)?remote.barcode_details:(remote.barcodes||[]).map(code=>({code,factor:1,label:''}));
+  const codes=remote.barcodes||details.map(x=>x.code);
   let local=S.items.find(x=>codes.includes(x.code)||(x.pack||[]).some(k=>codes.includes(k.code)));
   if(!local&&codes.length){
    const familyName=remote.program_name||'';
    let p=S.progs.find(x=>x.name.toLocaleLowerCase('fr')===familyName.toLocaleLowerCase('fr'));
    if(!p){p={id:'remote-'+(remote.family_id||Date.now()),name:familyName};S.progs.push(p)}
    local={code:codes[0],name:remote.name,prog:p.id,unit:remote.unit||'u',exp:0,min:0,price:Number(remote.unit_price_fcfa||0),pack:[],serverId:remote.id,_synced:true};
-   for(const code of codes.slice(1))local.pack.push({code,label:'',f:1});
+   for(const d of details.filter(x=>x.code!==local.code))local.pack.push({code:d.code,label:d.label||'',f:Number(d.factor||1)});
    S.items.push(local);
   }else if(local){
    local.serverId=remote.id;
-   for(const code of codes)if(code!==local.code&&!(local.pack||[]).some(x=>x.code===code))(local.pack||=[]).push({code,label:'',f:1});
+   for(const d of details){if(d.code===local.code)continue;const existing=(local.pack||[]).find(x=>x.code===d.code);if(!existing)(local.pack||=[]).push({code:d.code,label:d.label||'',f:Number(d.factor||1)});else if(local._synced){existing.f=Number(d.factor||1);existing.label=d.label||''}}
    if(local._synced){local.name=remote.name;local.unit=remote.unit||local.unit;local.price=Number(remote.unit_price_fcfa||0)}
   }
  }
  const items=[];
  for(const it of S.items){
   const barcodes=itemCodes(it);if(!barcodes.length)continue;
-  items.push({id:it.serverId||(it.serverId=crypto.randomUUID()),name:it.name||it.code,unit:it.unit||'',family_id:programFamily(it,programs),unit_price_fcfa:Number(it.price||0),barcodes});
+  items.push({id:it.serverId||(it.serverId=crypto.randomUUID()),name:it.name||it.code,unit:it.unit||'',family_id:programFamily(it,programs),unit_price_fcfa:Number(it.price||0),barcodes,barcode_details:[{code:it.code,factor:1,label:''},...(it.pack||[]).map(x=>({code:x.code,factor:Number(x.f||1),label:x.label||''}))]});
  }
  for(let i=0;i<items.length;i+=250)await request('/barcodes/sync',{items:items.slice(i,i+250)});
  S.items.forEach(it=>{if(items.some(x=>x.id===it.serverId))it._synced=true});
