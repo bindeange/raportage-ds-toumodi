@@ -64,6 +64,10 @@ async function sync(){
    S.items.push(local);
   }else if(local){
    local.serverId=remote.id;
+   const familyName=remote.program_name||'';
+   let mappedProgram=S.progs.find(x=>x.name.toLocaleLowerCase('fr')===familyName.toLocaleLowerCase('fr'));
+   if(!mappedProgram){mappedProgram={id:'remote-'+(remote.family_id||Date.now()),name:familyName};S.progs.push(mappedProgram)}
+   local.prog=mappedProgram.id;local.name=remote.name;local.unit=remote.unit||local.unit;local.price=Number(remote.unit_price_fcfa||0);local._synced=true;
    for(const d of details){if(d.code===local.code)continue;const existing=(local.pack||[]).find(x=>x.code===d.code);if(!existing)(local.pack||=[]).push({code:d.code,label:d.label||'',f:Number(d.factor||1)});else if(local._synced){existing.f=Number(d.factor||1);existing.label=d.label||''}}
    if(local._synced){local.name=remote.name;local.unit=remote.unit||local.unit;local.price=Number(remote.unit_price_fcfa||0)}
   }
