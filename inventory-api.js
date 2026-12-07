@@ -8,6 +8,9 @@ function installInventoryApi(app, pool) {
             id UUID PRIMARY KEY,
             name TEXT NOT NULL,
             unit TEXT NOT NULL DEFAULT '',
+            family_id BIGINT,
+            unit_price_fcfa NUMERIC(14,2) NOT NULL DEFAULT 0,
+            source_medicament_id BIGINT,
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             updated_by BIGINT
         );
@@ -35,9 +38,22 @@ function installInventoryApi(app, pool) {
             lot TEXT NOT NULL DEFAULT '',
             expiry_date DATE,
             quantity NUMERIC(14,3) NOT NULL DEFAULT 0,
+            family_id BIGINT,
+            program_name TEXT NOT NULL DEFAULT '',
+            unit_price_fcfa NUMERIC(14,2) NOT NULL DEFAULT 0,
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
+        ALTER TABLE inventory_products ADD COLUMN IF NOT EXISTS family_id BIGINT;
+        ALTER TABLE inventory_products ADD COLUMN IF NOT EXISTS unit_price_fcfa NUMERIC(14,2) NOT NULL DEFAULT 0;
+        ALTER TABLE inventory_products ADD COLUMN IF NOT EXISTS source_medicament_id BIGINT;
+        CREATE UNIQUE INDEX IF NOT EXISTS inventory_products_source_idx ON inventory_products(source_medicament_id);
         CREATE INDEX IF NOT EXISTS inventory_lines_inventory_idx ON inventory_lines(inventory_id);
+        ALTER TABLE inventory_lines ADD COLUMN IF NOT EXISTS family_id BIGINT;
+        ALTER TABLE inventory_lines ADD COLUMN IF NOT EXISTS program_name TEXT NOT NULL DEFAULT '';
+        ALTER TABLE inventory_lines ADD COLUMN IF NOT EXISTS unit_price_fcfa NUMERIC(14,2) NOT NULL DEFAULT 0;
+        INSERT INTO inventory_products (id,name,unit,family_id,source_medicament_id)
+        SELECT gen_random_uuid(),m.dci,COALESCE(m.unite_comptage,''),m.famille_id,m.id FROM medicaments m
+        ON CONFLICT (source_medicament_id) DO UPDATE SET name=EXCLUDED.name,unit=EXCLUDED.unit,family_id=EXCLUDED.family_id;
         CREATE TABLE IF NOT EXISTS inventory_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
         INSERT INTO inventory_settings(key,value) VALUES ('expiry_alert_months','3'),('require_lot_expiry','false') ON CONFLICT (key) DO NOTHING;
     `);
@@ -68,18 +84,33 @@ function installInventoryApi(app, pool) {
         return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null;
     }
 
+    app.get('/api/inventory/programs', async (req, res) => {
+        if (!authenticated(req, res)) return;
+        try {
+            await ready;
+            const result = await pool.query('SELECT id::text, nom_famille AS name FROM familles ORDER BY nom_famille');
+            res.set('Cache-Control', 'no-store').json({ ok: true, programs: result.rows });
+        } catch (error) {
+            console.error('Inventory programs:', error.message);
+            fail(res, 'Liste des programmes indisponible.', 500);
+        }
+    });
+
     app.get('/api/inventory/catalog', async (req, res) => {
         if (!authenticated(req, res)) return;
         try {
             await ready;
             const result = await pool.query(`
-                SELECT p.id::text, p.name, p.unit,
+                SELECT p.id::text, p.name, p.unit, p.family_id::text,
+                       COALESCE(f.nom_famille, 'Non renseigné') AS program_name,
+                       p.unit_price_fcfa::text,
                        COALESCE(array_agg(b.barcode ORDER BY b.barcode)
                            FILTER (WHERE b.barcode IS NOT NULL), ARRAY[]::text[]) AS barcodes
                 FROM inventory_products p
+                LEFT JOIN familles f ON f.id = p.family_id
                 LEFT JOIN inventory_barcodes b ON b.product_id = p.id
-                GROUP BY p.id
-                ORDER BY p.name
+                GROUP BY p.id, f.nom_famille
+                ORDER BY f.nom_famille, p.name
             `);
             res.set('Cache-Control', 'no-store').json({ ok: true, products: result.rows });
         } catch (error) {
@@ -101,23 +132,26 @@ function installInventoryApi(app, pool) {
                 const id = String(item?.id || '');
                 const name = cleanText(item?.name);
                 const unit = cleanText(item?.unit, 80);
+                const familyId = item?.family_id ? Number(item.family_id) : null;
+                const price = Number(item?.unit_price_fcfa ?? 0);
                 const barcodes = [...new Set((Array.isArray(item?.barcodes) ? item.barcodes : [])
                     .map(code => cleanText(code, 120)).filter(Boolean))];
-                if (!validId(id) || !name || barcodes.length > 30) throw Object.assign(new Error('Produit ou code-barres invalide.'), { status: 400 });
+                if (!validId(id) || !name || (familyId !== null && (!Number.isInteger(familyId) || familyId < 1)) || !Number.isFinite(price) || price < 0 || barcodes.length > 30) throw Object.assign(new Error('Produit ou code-barres invalide.'), { status: 400 });
                 if (req.clinicalActor.role === 'ADMIN') {
                     await client.query(`
-                        INSERT INTO inventory_products (id, name, unit, updated_at, updated_by)
-                        VALUES ($1, $2, $3, NOW(), $4)
+                        INSERT INTO inventory_products (id, name, unit, family_id, unit_price_fcfa, updated_at, updated_by)
+                        VALUES ($1, $2, $3, $4, $5, NOW(), $6)
                         ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, unit=EXCLUDED.unit,
+                            family_id=EXCLUDED.family_id, unit_price_fcfa=EXCLUDED.unit_price_fcfa,
                             updated_at=NOW(), updated_by=EXCLUDED.updated_by
-                    `, [id, name, unit, req.clinicalActor.id]);
+                    `, [id, name, unit, familyId, price, req.clinicalActor.id]);
                 } else {
                     await client.query(`
-                        INSERT INTO inventory_products (id, name, unit, updated_at, updated_by)
-                        VALUES ($1, $2, $3, NOW(), $4) ON CONFLICT (id) DO NOTHING
-                    `, [id, name, unit, req.clinicalActor.id]);
-                    const existing = (await client.query('SELECT name, unit FROM inventory_products WHERE id=$1', [id])).rows[0];
-                    if (existing.name !== name || existing.unit !== unit) throw Object.assign(new Error('La modification des articles est réservée au District admin.'), { status: 403 });
+                        INSERT INTO inventory_products (id, name, unit, family_id, unit_price_fcfa, updated_at, updated_by)
+                        VALUES ($1, $2, $3, $4, $5, NOW(), $6) ON CONFLICT (id) DO NOTHING
+                    `, [id, name, unit, familyId, price, req.clinicalActor.id]);
+                    const existing = (await client.query('SELECT name, unit, family_id, unit_price_fcfa FROM inventory_products WHERE id=$1', [id])).rows[0];
+                    if (existing.name !== name || existing.unit !== unit || Number(existing.family_id) !== Number(familyId) || Number(existing.unit_price_fcfa) !== price) throw Object.assign(new Error('La modification des articles est réservée au District admin.'), { status: 403 });
                 }
                 productCount++;
                 for (const barcode of barcodes) {
@@ -203,7 +237,7 @@ function installInventoryApi(app, pool) {
             await ready;
             const [header, lines] = await Promise.all([
                 pool.query('SELECT id::text, structure, inventory_date::text, updated_at FROM inventories WHERE id=$1', [req.params.id]),
-                pool.query('SELECT id::text, product_id::text, product_name, unit, barcode, lot, expiry_date::text, quantity::text FROM inventory_lines WHERE inventory_id=$1 ORDER BY product_name, lot', [req.params.id])
+                pool.query('SELECT id::text, product_id::text, product_name, unit, barcode, lot, expiry_date::text, quantity::text, family_id::text, program_name, unit_price_fcfa::text FROM inventory_lines WHERE inventory_id=$1 ORDER BY product_name, lot', [req.params.id])
             ]);
             if (!header.rowCount) return fail(res, 'Inventaire introuvable.', 404);
             res.set('Cache-Control', 'no-store').json({ ok: true, inventory: { ...header.rows[0], lines: lines.rows } });
@@ -244,10 +278,11 @@ function installInventoryApi(app, pool) {
                 if (lotSetting && (!cleanText(line.lot) || !expiry)) throw Object.assign(new Error('Le lot et la date de péremption sont obligatoires.'), { status: 400 });
                 await client.query(`
                     INSERT INTO inventory_lines
-                        (id, inventory_id, product_id, product_name, unit, barcode, lot, expiry_date, quantity, updated_at)
-                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NOW())
+                        (id, inventory_id, product_id, product_name, unit, barcode, lot, expiry_date, quantity, family_id, program_name, unit_price_fcfa, updated_at)
+                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NOW())
                 `, [id, item.id, line.productId || null, cleanText(line.productName), cleanText(line.unit, 80),
-                    cleanText(line.barcode, 120), cleanText(line.lot, 120), expiry, quantity]);
+                    cleanText(line.barcode, 120), cleanText(line.lot, 120), expiry, quantity,
+                    line.familyId ? Number(line.familyId) : null, cleanText(line.programName, 200), Number(line.unitPriceFcfa ?? 0)]);
             }
             await client.query('COMMIT');
             res.set('Cache-Control', 'no-store').json({ ok: true, inventory_id: item.id, lines: item.lines.length });
