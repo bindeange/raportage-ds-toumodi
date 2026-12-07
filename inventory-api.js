@@ -1,0 +1,204 @@
+'use strict';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function installInventoryApi(app, pool) {
+    const ready = pool.query(`
+        CREATE TABLE IF NOT EXISTS inventory_products (
+            id UUID PRIMARY KEY,
+            name TEXT NOT NULL,
+            unit TEXT NOT NULL DEFAULT '',
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_by BIGINT
+        );
+        CREATE TABLE IF NOT EXISTS inventory_barcodes (
+            barcode TEXT PRIMARY KEY,
+            product_id UUID NOT NULL REFERENCES inventory_products(id) ON DELETE CASCADE,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_by BIGINT
+        );
+        CREATE INDEX IF NOT EXISTS inventory_barcodes_product_idx ON inventory_barcodes(product_id);
+        CREATE TABLE IF NOT EXISTS inventories (
+            id UUID PRIMARY KEY,
+            structure TEXT NOT NULL,
+            inventory_date DATE NOT NULL,
+            created_by BIGINT,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        CREATE TABLE IF NOT EXISTS inventory_lines (
+            id UUID PRIMARY KEY,
+            inventory_id UUID NOT NULL REFERENCES inventories(id) ON DELETE CASCADE,
+            product_id UUID REFERENCES inventory_products(id) ON DELETE SET NULL,
+            product_name TEXT NOT NULL,
+            unit TEXT NOT NULL DEFAULT '',
+            barcode TEXT NOT NULL DEFAULT '',
+            lot TEXT NOT NULL DEFAULT '',
+            expiry_date DATE,
+            quantity NUMERIC(14,3) NOT NULL DEFAULT 0,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS inventory_lines_inventory_idx ON inventory_lines(inventory_id);
+    `);
+
+    function admin(req, res) {
+        if (req.clinicalActor?.role !== 'ADMIN') {
+            res.status(403).json({ ok: false, error: 'Accès réservé au District admin.' });
+            return false;
+        }
+        return true;
+    }
+    function fail(res, error, status = 400) {
+        return res.status(status).json({ ok: false, error });
+    }
+    function validId(id) { return UUID.test(String(id || '')); }
+    function cleanText(value, max = 300) {
+        return String(value ?? '').trim().slice(0, max);
+    }
+    function validDate(value) {
+        const v = String(value || '');
+        return /^\\d{4}-\\d{2}-\\d{2}$/.test(v) ? v : null;
+    }
+
+    app.get('/api/inventory/catalog', async (req, res) => {
+        if (!admin(req, res)) return;
+        try {
+            await ready;
+            const result = await pool.query(`
+                SELECT p.id::text, p.name, p.unit,
+                       COALESCE(array_agg(b.barcode ORDER BY b.barcode)
+                           FILTER (WHERE b.barcode IS NOT NULL), ARRAY[]::text[]) AS barcodes
+                FROM inventory_products p
+                LEFT JOIN inventory_barcodes b ON b.product_id = p.id
+                GROUP BY p.id
+                ORDER BY p.name
+            `);
+            res.set('Cache-Control', 'no-store').json({ ok: true, products: result.rows });
+        } catch (error) {
+            console.error('Inventory catalog:', error.message);
+            fail(res, 'Catalogue indisponible.', 500);
+        }
+    });
+
+    app.post('/api/inventory/barcodes/sync', async (req, res) => {
+        if (!admin(req, res)) return;
+        const items = req.body?.items;
+        if (!Array.isArray(items) || items.length > 500) return fail(res, 'Liste de produits invalide.');
+        const client = await pool.connect();
+        try {
+            await ready;
+            await client.query('BEGIN');
+            let productCount = 0, barcodeCount = 0;
+            for (const item of items) {
+                const id = String(item?.id || '');
+                const name = cleanText(item?.name);
+                const unit = cleanText(item?.unit, 80);
+                const barcodes = [...new Set((Array.isArray(item?.barcodes) ? item.barcodes : [])
+                    .map(code => cleanText(code, 120)).filter(Boolean))];
+                if (!validId(id) || !name || barcodes.length > 30) throw Object.assign(new Error('Produit ou code-barres invalide.'), { status: 400 });
+                await client.query(`
+                    INSERT INTO inventory_products (id, name, unit, updated_at, updated_by)
+                    VALUES ($1, $2, $3, NOW(), $4)
+                    ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, unit=EXCLUDED.unit,
+                        updated_at=NOW(), updated_by=EXCLUDED.updated_by
+                `, [id, name, unit, req.clinicalActor.id]);
+                productCount++;
+                for (const barcode of barcodes) {
+                    const saved = await client.query(`
+                        INSERT INTO inventory_barcodes (barcode, product_id, updated_at, updated_by)
+                        VALUES ($1, $2, NOW(), $3)
+                        ON CONFLICT (barcode) DO UPDATE SET updated_at=NOW(), updated_by=EXCLUDED.updated_by
+                        WHERE inventory_barcodes.product_id = EXCLUDED.product_id
+                        RETURNING barcode
+                    `, [barcode, id, req.clinicalActor.id]);
+                    if (!saved.rowCount) throw Object.assign(new Error('Le code-barres « ' + barcode + ' » est déjà lié à un autre produit.'), { status: 409 });
+                    barcodeCount++;
+                }
+            }
+            await client.query('COMMIT');
+            res.set('Cache-Control', 'no-store').json({ ok: true, products: productCount, barcodes: barcodeCount });
+        } catch (error) {
+            await client.query('ROLLBACK').catch(() => {});
+            console.error('Inventory barcode sync:', error.message);
+            fail(res, error.status === 409 ? error.message : (error.status ? error.message : 'Synchronisation des codes-barres impossible.'), error.status || 500);
+        } finally {
+            client.release();
+        }
+    });
+
+    app.get('/api/inventory/inventories', async (req, res) => {
+        if (!admin(req, res)) return;
+        try {
+            await ready;
+            const result = await pool.query(`
+                SELECT i.id::text, i.structure, i.inventory_date::text, i.updated_at,
+                       COUNT(l.id)::int AS line_count
+                FROM inventories i LEFT JOIN inventory_lines l ON l.inventory_id=i.id
+                GROUP BY i.id ORDER BY i.inventory_date DESC, i.updated_at DESC LIMIT 500
+            `);
+            res.set('Cache-Control', 'no-store').json({ ok: true, inventories: result.rows });
+        } catch (error) {
+            console.error('Inventory list:', error.message);
+            fail(res, 'Liste des inventaires indisponible.', 500);
+        }
+    });
+
+    app.get('/api/inventory/inventories/:id', async (req, res) => {
+        if (!admin(req, res)) return;
+        if (!validId(req.params.id)) return fail(res, 'Identifiant invalide.');
+        try {
+            await ready;
+            const [header, lines] = await Promise.all([
+                pool.query('SELECT id::text, structure, inventory_date::text, updated_at FROM inventories WHERE id=$1', [req.params.id]),
+                pool.query('SELECT id::text, product_id::text, product_name, unit, barcode, lot, expiry_date::text, quantity::text FROM inventory_lines WHERE inventory_id=$1 ORDER BY product_name, lot', [req.params.id])
+            ]);
+            if (!header.rowCount) return fail(res, 'Inventaire introuvable.', 404);
+            res.set('Cache-Control', 'no-store').json({ ok: true, inventory: { ...header.rows[0], lines: lines.rows } });
+        } catch (error) {
+            console.error('Inventory details:', error.message);
+            fail(res, 'Détail de l’inventaire indisponible.', 500);
+        }
+    });
+
+    app.post('/api/inventory/inventories/sync', async (req, res) => {
+        if (!admin(req, res)) return;
+        const item = req.body?.inventory;
+        if (!item || !validId(item.id) || !cleanText(item.structure) || !validDate(item.date) ||
+            !Array.isArray(item.lines) || item.lines.length > 10000) return fail(res, 'Inventaire invalide.');
+        const client = await pool.connect();
+        try {
+            await ready;
+            await client.query('BEGIN');
+            await client.query(`
+                INSERT INTO inventories (id, structure, inventory_date, created_by, updated_at)
+                VALUES ($1,$2,$3,$4,NOW())
+                ON CONFLICT (id) DO UPDATE SET structure=EXCLUDED.structure,
+                    inventory_date=EXCLUDED.inventory_date, updated_at=NOW()
+            `, [item.id, cleanText(item.structure), item.date, req.clinicalActor.id]);
+            await client.query('DELETE FROM inventory_lines WHERE inventory_id=$1', [item.id]);
+            for (const line of item.lines) {
+                const id = String(line?.id || '');
+                const quantity = Number(line?.quantity);
+                if (!validId(id) || !cleanText(line?.productName) || !Number.isFinite(quantity) || quantity < 0 ||
+                    (line?.productId && !validId(line.productId))) throw Object.assign(new Error('Ligne d’inventaire invalide.'), { status: 400 });
+                const expiry = line.expiry ? validDate(line.expiry) : null;
+                if (line.expiry && !expiry) throw Object.assign(new Error('Date de péremption invalide.'), { status: 400 });
+                await client.query(`
+                    INSERT INTO inventory_lines
+                        (id, inventory_id, product_id, product_name, unit, barcode, lot, expiry_date, quantity, updated_at)
+                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NOW())
+                `, [id, item.id, line.productId || null, cleanText(line.productName), cleanText(line.unit, 80),
+                    cleanText(line.barcode, 120), cleanText(line.lot, 120), expiry, quantity]);
+            }
+            await client.query('COMMIT');
+            res.set('Cache-Control', 'no-store').json({ ok: true, inventory_id: item.id, lines: item.lines.length });
+        } catch (error) {
+            await client.query('ROLLBACK').catch(() => {});
+            console.error('Inventory sync:', error.message);
+            fail(res, error.status ? error.message : 'Synchronisation de l’inventaire impossible.', error.status || 500);
+        } finally {
+            client.release();
+        }
+    });
+}
+
+module.exports = { installInventoryApi };
