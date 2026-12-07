@@ -59,7 +59,7 @@ function lookupBarcode(){
 function renderActive(){
  if(!active){$('active-inventory').hidden=true;return;}
  $('active-inventory').hidden=false;$('active-title').textContent=active.structure+' · '+active.date;
- $('line-list').innerHTML=active.lines.length?active.lines.map((l,i)=>'<tr><td>'+esc(l.productName)+'</td><td>'+esc(l.barcode)+'</td><td>'+esc(l.lot)+'</td><td>'+esc(l.expiry)+'</td><td>'+esc(l.quantity)+' '+esc(l.unit)+'</td><td><button type="button" data-remove="'+i+'">Supprimer</button></td></tr>').join(''):'<tr><td colspan="6" class="empty">Aucune ligne ajoutée.</td></tr>';
+ $('line-list').innerHTML=active.lines.length?active.lines.map((l,i)=>'<tr><td>'+esc(l.productName)+'</td><td>'+esc(l.barcode)+'</td><td>'+esc(l.lot)+'</td><td>'+esc(l.expiry)+(expiryWarning(l.expiry)?' <span class="expiry-warning">À surveiller</span>':'')+'</td><td>'+esc(l.quantity)+' '+esc(l.unit)+'</td><td><button type="button" data-remove="'+i+'">Supprimer</button></td></tr>').join(''):'<tr><td colspan="6" class="empty">Aucune ligne ajoutée.</td></tr>';
  $('line-list').querySelectorAll('[data-remove]').forEach(b=>b.onclick=async()=>{active.lines.splice(Number(b.dataset.remove),1);active.synced=false;await put('inventories',active);renderActive();});
 }
 async function startInventory(e){e.preventDefault();active={id:crypto.randomUUID(),structure:$('inventory-structure').value.trim(),date:$('inventory-date').value,lines:[],synced:false};localStorage.setItem('toumodi_inventory_active',active.id);await put('inventories',active);renderActive();}
