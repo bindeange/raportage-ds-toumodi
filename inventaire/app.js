@@ -3,7 +3,7 @@
 const $ = id => document.getElementById(id);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const dbName = 'toumodi-inventaire-v1';
-let db, user, token, active, products = [], installPrompt, scanStream;
+let db, user, token, active, products = [], installPrompt, scanStream, requireLotExpiry = false;
 
 function openDb() {
   return new Promise((resolve,reject) => {
@@ -32,6 +32,7 @@ async function bootstrap(){
 async function login(e){e.preventDefault();$('login-status').textContent='Connexion…';try{const res=await fetch('/api/clinical/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:Number($('admin-account').value),password:$('admin-password').value})});const data=await res.json();if(!res.ok||!data.ok)throw Error(data.error||'Connexion refusée.');if(!['ADMIN','USER'].includes(data.user.role))throw Error('Compte non autorisé pour l’inventaire.');token=data.token;user=data.user;localStorage.setItem('toumodi_inventory_auth',JSON.stringify({token,user}));$('admin-password').value='';showApp();await loadLocal();const activeId=localStorage.getItem('toumodi_inventory_active');active=activeId?(await all('inventories')).find(x=>x.id===activeId)||null:null;renderActive();if(navigator.onLine)await syncAll();}catch(err){$('login-status').textContent=err.message;}}
 function activeTab(name){document.querySelectorAll('.tabs button').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.tab===name)));document.querySelectorAll('.tab-panel').forEach(p=>p.hidden=p.id!=='tab-'+name);if(name==='history')refreshHistory();}
 function fillOptions(){const opts=products.map(p=>'<option value="'+esc(p.name)+'">').join('');$('product-options').innerHTML=opts;}
+function applyInventorySettings(settings){requireLotExpiry=settings?.require_lot_expiry==='true'||settings?.require_lot_expiry===true;localStorage.setItem('toumodi_inventory_settings',JSON.stringify(settings||{}));$('line-lot').required=requireLotExpiry;$('line-expiry').required=requireLotExpiry;}
 function renderProducts(){
  const q=($('catalog-search')?.value||'').toLocaleLowerCase('fr');
  const list=products.filter(p=>!q||(p.name+' '+(p.barcodes||[]).join(' ')).toLocaleLowerCase('fr').includes(q));
@@ -80,7 +81,7 @@ async function syncAll(){
  try{
    const pending=(await all('products')).filter(p=>!p.synced);
    if(pending.length){await api('/barcodes/sync',{items:pending});for(const p of pending){p.synced=true;await put('products',p);}}
-   const catalog=await api('/catalog');
+   const catalog=await api('/catalog');const settingData=await api('/settings');applyInventorySettings(settingData.settings);
    for(const remote of catalog.products||[]){const local=(await all('products')).find(p=>p.id===remote.id);if(!local||local.synced)await put('products',{...remote,barcodes:remote.barcodes||[],synced:true});}
    for(const inv of (await all('inventories')).filter(x=>!x.synced)){await api('/inventories/sync',{inventory:inv});inv.synced=true;await put('inventories',inv);}
    await loadLocal();$('sync-status').textContent='Synchronisé avec le District · '+new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});
@@ -95,7 +96,7 @@ async function refreshHistory(){
  $('history-list').querySelectorAll('[data-export]').forEach(b=>b.onclick=async()=>{const row=merged.find(x=>x.id===b.dataset.export);if(row.lines?.length||!row.remote)csv(row);else try{const d=await api('/inventories/'+encodeURIComponent(row.id));csv(d.inventory);}catch(err){alert(err.message);}});
 }
 async function loadRemote(){
- try{const [catalog]=await Promise.all([api('/catalog')]);for(const p of catalog.products||[])await put('products',{...p,barcodes:p.barcodes||[],synced:true});await loadLocal();}catch{}
+ try{const [catalog,settingData]=await Promise.all([api('/catalog'),api('/settings')]);applyInventorySettings(settingData.settings);for(const p of catalog.products||[])await put('products',{...p,barcodes:p.barcodes||[],synced:true});await loadLocal();}catch{}
 }
 async function scan(){
  if(!('BarcodeDetector'in window)||!navigator.mediaDevices?.getUserMedia){$('scan-status').textContent='Scanner indisponible sur ce navigateur. Saisissez le code ou utilisez un lecteur Bluetooth.';return;}
@@ -108,7 +109,7 @@ async function scan(){
 }
 function stopScan(){if(scanStream){scanStream.getTracks().forEach(t=>t.stop());scanStream=null;}document.querySelector('.scan-video')?.remove();}
 async function init(){
- db=await openDb();$('inventory-date').value=new Date().toISOString().slice(0,10);
+ db=await openDb();$('inventory-date').value=new Date().toISOString().slice(0,10);try{applyInventorySettings(JSON.parse(localStorage.getItem('toumodi_inventory_settings')||'{}'));}catch{}
  $('login-form').addEventListener('submit',login);$('product-form').addEventListener('submit',saveProduct);$('start-form').addEventListener('submit',startInventory);$('line-form').addEventListener('submit',addLine);
  $('line-barcode').addEventListener('change',lookupBarcode);$('line-barcode').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();lookupBarcode();$('line-lot').focus();}});
  $('catalog-search').addEventListener('input',renderProducts);$('scan-button').addEventListener('click',scan);
