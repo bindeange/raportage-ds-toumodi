@@ -18,7 +18,7 @@ async function load(){
  try{
   const [cat,hist,settings]=await Promise.all([request('/catalog'),request('/inventories'),request('/settings')]);
   products=cat.products||[];inventories=hist.inventories||[];
-  $('inventory-expiry-months').value=settings.settings?.expiry_alert_months??'3';
+  $('inventory-expiry-months').value=settings.settings?.expiry_alert_months??'3';$('inventory-require-lot-expiry').checked=settings.settings?.require_lot_expiry==='true';
   renderProducts();renderInventories();msg('inventory-admin-status','Données synchronisées.');
  }catch(e){msg('inventory-admin-status',e.message,true);}
 }
@@ -46,7 +46,7 @@ async function saveProduct(e){
  e.preventDefault();const id=$('inventory-product-id').value||crypto.randomUUID(),name=$('inventory-product-name').value.trim(),unit=$('inventory-product-unit').value.trim(),barcodes=[...new Set($('inventory-product-barcodes').value.split(/[;,\n\r]+/).map(x=>x.trim()).filter(Boolean))];
  try{await request('/barcodes/sync',{items:[{id,name,unit,barcodes}]});$('inventory-product-form').reset();$('inventory-product-id').value='';$('inventory-product-cancel').hidden=true;msg('inventory-product-status','Article enregistré et partagé avec les appareils synchronisés.');await load();}catch(e){msg('inventory-product-status',e.message,true);}
 }
-async function saveSettings(e){e.preventDefault();try{await request('/settings',{settings:{expiry_alert_months:$('inventory-expiry-months').value}});msg('inventory-settings-status','Paramètres enregistrés.');}catch(e){msg('inventory-settings-status',e.message,true);}}
+async function saveSettings(e){e.preventDefault();try{await request('/settings',{settings:{expiry_alert_months:$('inventory-expiry-months').value,require_lot_expiry:$('inventory-require-lot-expiry').checked}});msg('inventory-settings-status','Paramètres enregistrés.');}catch(e){msg('inventory-settings-status',e.message,true);}}
 window.showInventoryAdmin=async function(){
  if(typeof isDistrict!=='function'||!isDistrict())return;
  if(typeof setDistrictTab==='function')setDistrictTab('inventory');
