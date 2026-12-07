@@ -2,13 +2,52 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let products=[],inventories=[];
+let products=[],inventories=[],programs=[];
 async function request(path,body){
  const res=await fetch('/api/inventory'+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+window.clinicalToken,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
  const data=await res.json().catch(()=>({}));if(!res.ok||!data.ok)throw Error(data.error||'Données d’inventaire indisponibles.');return data;
 }
 function msg(id,text,error=false){const el=$(id);if(el){el.textContent=text;el.classList.toggle('error',error);}}
-function installLink(){const url=location.origin+'/inventaire/';$('inventory-install-link').href=url;$('inventory-install-link').textContent=url;$('inventory-qr').src='https://quickchart.io/qr?size=240&margin=2&text='+encodeURIComponent(url);$('inventory-qr').alt='Code QR pour installer le PWA '+url;}
+function installLink(){const url=location.origin+'/inventaire/';$('inventory-install-link').href=url;$('inventory-install-link').textContent='Ouvrir ou installer le PWA';$('inventory-qr').src='https://quickchart.io/qr?size=240&margin=2&text='+encodeURIComponent(url);$('inventory-qr').alt='Code QR pour installer le PWA '+url;}
+function exportXlsx(){
+ if(!window.XLSX){msg('inventory-admin-status','Module Excel indisponible.',true);return}
+ const wb=XLSX.utils.book_new();
+ const base=p=>(p.barcode_details||[]).find(x=>x.type==='PRODUCT')?.code||(p.barcodes||[])[0]||'';
+ const articles=products.map(p=>({code:base(p),designation:p.name,programme:p.program_name||'',unite:p.unit||'',prix:Number(p.unit_price_fcfa||0)}));
+ const packs=[],lots=[];
+ for(const p of products)for(const b of p.barcode_details||[]){
+  if(b.type==='PACK')packs.push({code_article:base(p),code_colis:b.code,libelle:b.label||'',facteur:Number(b.factor||1)});
+  if(b.type==='LOT')lots.push({code_article:base(p),code_lot:b.code,lot:b.lot_number||b.label||'',peremption:b.expiry_date||''});
+ }
+ XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(articles),'Articles');
+ XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(packs),'Colis');
+ XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(lots),'Lots');
+ XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(programs.map(p=>({programme:p.name}))),'Programmes');
+ XLSX.writeFile(wb,'options_inventaire_'+new Date().toISOString().slice(0,10)+'.xlsx');
+}
+async function importXlsx(input){
+ const file=input.files?.[0];if(!file)return;
+ try{
+  if(!window.XLSX)throw Error('Module Excel indisponible.');
+  const wb=XLSX.read(await file.arrayBuffer(),{type:'array'});
+  const sheet=name=>{const n=wb.SheetNames.find(x=>x.toLocaleLowerCase('fr')===name.toLocaleLowerCase('fr'));return n?XLSX.utils.sheet_to_json(wb.Sheets[n],{defval:''}):[]};
+  const norm=r=>Object.fromEntries(Object.entries(r).map(([k,v])=>[String(k).normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').trim().toLowerCase().replace(/\\s+/g,'_'),v]));
+  const rows=sheet('Articles').map(norm),packs=sheet('Colis').map(norm),lots=sheet('Lots').map(norm);
+  const names=new Map(programs.map(p=>[p.name.toLocaleLowerCase('fr'),Number(p.id)]));
+  const incoming=[];
+  for(const row of rows){
+   const code=String(row.code||'').trim(),name=String(row.designation||'').trim();if(!name)continue;
+   const familyName=String(row.programme||'').trim(),family_id=familyName?(names.get(familyName.toLocaleLowerCase('fr'))||null):null;
+   const old=products.find(p=>(p.barcodes||[]).includes(code)||p.name.toLocaleLowerCase('fr')===name.toLocaleLowerCase('fr'));
+   const barcode_details=code?[{code,type:'PRODUCT',factor:1,label:''}]:[];
+   for(const x of packs.filter(x=>String(x.code_article||'').trim()===code)){const c=String(x.code_colis||'').trim();if(c)barcode_details.push({code:c,type:'PACK',factor:Number(x.facteur)||1,label:String(x.libelle||'')})}
+   for(const x of lots.filter(x=>String(x.code_article||'').trim()===code)){const c=String(x.code_lot||'').trim();if(c)barcode_details.push({code:c,type:'LOT',factor:1,label:String(x.lot||''),lot_number:String(x.lot||''),expiry_date:String(x.peremption||'')||null})}
+   incoming.push({id:old?.id||crypto.randomUUID(),name,unit:String(row.unite||''),family_id,unit_price_fcfa:Number(row.prix||0),barcodes:barcode_details.map(x=>x.code),barcode_details});
+  }
+  if(!incoming.length)throw Error('Aucun article valide dans la feuille Articles.');
+  await request('/barcodes/sync',{items:incoming});await load();msg('inventory-admin-status',incoming.length+' article(s) importé(s) et synchronisé(s).');
+ }catch(e){msg('inventory-admin-status',e.message,true)}finally{input.value=''}
+}
 function exportCsv(inv){
  const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
  const rows=[['Structure','Date inventaire','Programme','Article / DCI','Code-barres','Lot','Date de péremption','Quantité','Unité','Prix unitaire (FCFA)'],...(inv.lines||[]).map(x=>[inv.structure,inv.inventory_date||inv.date,x.program_name||x.programName,x.product_name||x.productName,x.barcode,x.lot,x.expiry_date||x.expiry,x.quantity,x.unit,x.unit_price_fcfa??x.unitPriceFcfa??0])];
@@ -17,7 +56,7 @@ function exportCsv(inv){
 async function load(){
  try{
   const [cat,hist,settings,programData]=await Promise.all([request('/catalog'),request('/inventories'),request('/settings'),request('/programs')]);
-  products=cat.products||[];inventories=hist.inventories||[];
+  products=cat.products||[];inventories=hist.inventories||[];programs=programData.programs||[];
   const selectedProgram=$('inventory-product-program').value;$('inventory-product-program').innerHTML='<option value="">Choisir un programme</option>'+(programData.programs||[]).map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+'</option>').join('');if(selectedProgram)$('inventory-product-program').value=selectedProgram;
   $('inventory-expiry-months').value=settings.settings?.expiry_alert_months??'3';$('inventory-require-lot-expiry').checked=settings.settings?.require_lot_expiry==='true';
   renderProducts();renderInventories();msg('inventory-admin-status','Données synchronisées.');
@@ -64,6 +103,8 @@ document.addEventListener('DOMContentLoaded',()=>{
  $('inventory-product-search')?.addEventListener('input',renderProducts);
  $('inventory-filter')?.addEventListener('change',async()=>{try{const selected=$('inventory-filter').value;const data=await request('/inventories'+(selected?'?structure='+encodeURIComponent(selected):''));inventories=data.inventories||[];renderInventories();}catch(e){msg('inventory-admin-status',e.message,true);}});
  $('inventory-refresh')?.addEventListener('click',load);
+ $('inventory-export-xlsx')?.addEventListener('click',exportXlsx);
+ $('inventory-import-xlsx')?.addEventListener('change',e=>importXlsx(e.target));
  $('inventory-close-detail')?.addEventListener('click',()=>$('inventory-detail').hidden=true);
  $('inventory-qr-print')?.addEventListener('click',()=>window.print());
 });
