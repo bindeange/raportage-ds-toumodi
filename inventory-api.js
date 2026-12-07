@@ -230,6 +230,7 @@ function installInventoryApi(app, pool) {
             `, [item.id, cleanText(item.structure), item.date, req.clinicalActor.id, req.clinicalActor.role === 'ADMIN']);
             if (!savedHeader.rowCount) throw Object.assign(new Error('Cet inventaire appartient à un autre compte.'), { status: 403 });
             await client.query('DELETE FROM inventory_lines WHERE inventory_id=$1', [item.id]);
+            const lotSetting = (await client.query("SELECT value FROM inventory_settings WHERE key='require_lot_expiry'")).rows[0]?.value === 'true';
             for (const line of item.lines) {
                 const id = String(line?.id || '');
                 const quantity = Number(line?.quantity);
@@ -237,6 +238,7 @@ function installInventoryApi(app, pool) {
                     (line?.productId && !validId(line.productId))) throw Object.assign(new Error('Ligne d’inventaire invalide.'), { status: 400 });
                 const expiry = line.expiry ? validDate(line.expiry) : null;
                 if (line.expiry && !expiry) throw Object.assign(new Error('Date de péremption invalide.'), { status: 400 });
+                if (lotSetting && (!cleanText(line.lot) || !expiry)) throw Object.assign(new Error('Le lot et la date de péremption sont obligatoires.'), { status: 400 });
                 await client.query(`
                     INSERT INTO inventory_lines
                         (id, inventory_id, product_id, product_name, unit, barcode, lot, expiry_date, quantity, updated_at)
