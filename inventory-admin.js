@@ -2,7 +2,7 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let products=[],inventories=[],programs=[];
+let products=[],inventories=[],programs=[],settingsState={};
 async function request(path,body){
  const res=await fetch('/api/inventory'+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+window.clinicalToken,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
  const data=await res.json().catch(()=>({}));if(!res.ok||!data.ok)throw Error(data.error||'Données d’inventaire indisponibles.');return data;
@@ -57,11 +57,18 @@ function exportCsv(inv){
 async function load(){
  try{
   const [cat,hist,settings,programData]=await Promise.all([request('/catalog'),request('/inventories'),request('/settings'),request('/programs')]);
-  products=cat.products||[];inventories=hist.inventories||[];programs=programData.programs||[];
+  products=cat.products||[];inventories=hist.inventories||[];programs=programData.programs||[];settingsState=settings.settings||{};
   const selectedProgram=$('inventory-product-program').value;$('inventory-product-program').innerHTML='<option value="">Choisir un programme</option>'+(programData.programs||[]).map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+'</option>').join('');if(selectedProgram)$('inventory-product-program').value=selectedProgram;
-  $('inventory-expiry-months').value=settings.settings?.expiry_alert_months??'3';$('inventory-require-lot-expiry').checked=settings.settings?.require_lot_expiry==='true';
-  renderProducts();renderInventories();msg('inventory-admin-status','Données synchronisées.');
+  $('inventory-expiry-months').value=settingsState.expiry_alert_months??'3';$('inventory-require-lot-expiry').checked=settingsState.require_lot_expiry==='true';
+  renderSettings();renderPrograms();renderProducts();renderInventories();msg('inventory-admin-status','Données synchronisées.');msg('inventory-sync-state','Catalogue, programmes et options chargés depuis Neon.');
  }catch(e){msg('inventory-admin-status',e.message,true);}
+}
+function renderSettings(){
+ const rows=[['Alerte de péremption',String(settingsState.expiry_alert_months??'3')+' mois'],['Lot et DLC obligatoires',settingsState.require_lot_expiry==='true'?'Oui':'Non']];
+ $('inventory-settings-body').innerHTML=rows.map(r=>'<tr><td>'+esc(r[0])+'</td><td>'+esc(r[1])+'</td></tr>').join('');
+}
+function renderPrograms(){
+ $('inventory-programs-body').innerHTML=programs.map(p=>{const count=products.filter(x=>String(x.family_id||'')===String(p.id)).length;return'<tr><td>'+esc(p.name)+'</td><td>'+count+'</td></tr>'}).join('')||'<tr><td colspan="2">Aucun programme disponible.</td></tr>';
 }
 function renderProducts(){
  const q=($('inventory-product-search').value||'').toLocaleLowerCase('fr');
@@ -90,7 +97,7 @@ async function saveProduct(e){
  e.preventDefault();const id=$('inventory-product-id').value||crypto.randomUUID(),name=$('inventory-product-name').value.trim(),unit=$('inventory-product-unit').value.trim(),family_id=Number($('inventory-product-program').value),unit_price_fcfa=Number($('inventory-product-price').value),barcodes=[...new Set($('inventory-product-barcodes').value.split(/[;,\n\r]+/).map(x=>x.trim()).filter(Boolean))];
  try{await request('/barcodes/sync',{items:[{id,name,unit,family_id,unit_price_fcfa,barcodes}]});$('inventory-product-form').reset();$('inventory-product-id').value='';$('inventory-product-cancel').hidden=true;msg('inventory-product-status','Article enregistré et partagé avec les appareils synchronisés.');await load();}catch(e){msg('inventory-product-status',e.message,true);}
 }
-async function saveSettings(e){e.preventDefault();try{await request('/settings',{settings:{expiry_alert_months:$('inventory-expiry-months').value,require_lot_expiry:$('inventory-require-lot-expiry').checked}});msg('inventory-settings-status','Paramètres enregistrés.');}catch(e){msg('inventory-settings-status',e.message,true);}}
+async function saveSettings(e){e.preventDefault();try{const data=await request('/settings',{settings:{expiry_alert_months:$('inventory-expiry-months').value,require_lot_expiry:$('inventory-require-lot-expiry').checked}});settingsState=data.settings||{};renderSettings();msg('inventory-settings-status','Options enregistrées dans Neon.');}catch(e){msg('inventory-settings-status',e.message,true);}}
 window.showInventoryAdmin=async function(){
  if(typeof isDistrict!=='function'||!isDistrict())return;
  if(typeof setDistrictTab==='function')setDistrictTab('inventory');
@@ -104,6 +111,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  $('inventory-product-search')?.addEventListener('input',renderProducts);
  $('inventory-filter')?.addEventListener('change',async()=>{try{const selected=$('inventory-filter').value;const data=await request('/inventories'+(selected?'?structure='+encodeURIComponent(selected):''));inventories=data.inventories||[];renderInventories();}catch(e){msg('inventory-admin-status',e.message,true);}});
  $('inventory-refresh')?.addEventListener('click',load);
+ $('inventory-refresh-catalog')?.addEventListener('click',load);
  $('inventory-export-xlsx')?.addEventListener('click',exportXlsx);
  $('inventory-import-xlsx')?.addEventListener('change',e=>importXlsx(e.target));
  $('inventory-close-detail')?.addEventListener('click',()=>$('inventory-detail').hidden=true);
