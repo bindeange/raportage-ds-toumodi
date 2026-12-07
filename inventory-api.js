@@ -204,16 +204,20 @@ function installInventoryApi(app, pool) {
         const item = req.body?.inventory;
         if (!item || !validId(item.id) || !cleanText(item.structure) || !validDate(item.date) ||
             !Array.isArray(item.lines) || item.lines.length > 10000) return fail(res, 'Inventaire invalide.');
+        if (req.clinicalActor.role === 'USER' && cleanText(item.structure) !== cleanText(req.clinicalActor.nom_entite)) return fail(res, 'Un utilisateur de structure ne peut enregistrer que pour sa propre structure.', 403);
         const client = await pool.connect();
         try {
             await ready;
             await client.query('BEGIN');
-            await client.query(`
+            const savedHeader = await client.query(`
                 INSERT INTO inventories (id, structure, inventory_date, created_by, updated_at)
                 VALUES ($1,$2,$3,$4,NOW())
                 ON CONFLICT (id) DO UPDATE SET structure=EXCLUDED.structure,
                     inventory_date=EXCLUDED.inventory_date, updated_at=NOW()
-            `, [item.id, cleanText(item.structure), item.date, req.clinicalActor.id]);
+                WHERE $5::boolean OR inventories.created_by=EXCLUDED.created_by
+                RETURNING id
+            `, [item.id, cleanText(item.structure), item.date, req.clinicalActor.id, req.clinicalActor.role === 'ADMIN']);
+            if (!savedHeader.rowCount) throw Object.assign(new Error('Cet inventaire appartient à un autre compte.'), { status: 403 });
             await client.query('DELETE FROM inventory_lines WHERE inventory_id=$1', [item.id]);
             for (const line of item.lines) {
                 const id = String(line?.id || '');
