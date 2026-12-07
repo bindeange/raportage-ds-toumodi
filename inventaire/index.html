@@ -1,70 +1,171 @@
-<!doctype html>
-<html lang="fr">
-<head>
-<meta charset="utf-8">
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#164b3c">
 <link rel="manifest" href="/inventaire/manifest.webmanifest">
-<link rel="icon" href="/inventaire/icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/inventaire/style.css">
-<title>Inventaire mobile — District sanitaire de Toumodi</title>
-</head>
-<body>
-<header class="topbar">
-  <div><p class="eyebrow">DISTRICT SANITAIRE DE TOUMODI</p><h1>Inventaire mobile</h1></div>
-  <div class="head-actions"><span id="network-state" role="status">Hors ligne</span><button id="install-button" class="secondary" hidden>Installer</button><button id="sync-button" class="secondary" hidden>Synchroniser</button><button id="logout-button" class="secondary" hidden>Quitter</button></div>
-</header>
-<main>
-  <section id="login-view" class="card">
-    <h2>Connexion à l’inventaire</h2>
-    <p>Connectez-vous une première fois avec Internet avec votre compte de structure ou District. Les inventaires enregistrés sur cet appareil restent consultables hors ligne.</p>
-    <form id="login-form">
-      <label>Compte agent ou administrateur<select id="admin-account" required><option value="">Chargement…</option></select></label>
-      <label>Mot de passe<input id="admin-password" type="password" autocomplete="current-password" required></label>
-      <button class="primary">Se connecter</button><p id="login-status" class="status" role="status"></p>
-    </form>
-  </section>
-  <section id="app-view" hidden>
-    <div class="welcome"><span id="welcome-user"></span><span id="sync-status" role="status">Données locales</span></div>
-    <nav class="tabs" aria-label="Pages de l’inventaire">
-      <button data-tab="count" aria-selected="true">Inventaire</button><button data-tab="catalog" aria-selected="false">Catalogue et codes</button><button data-tab="history" aria-selected="false">Historique</button>
-    </nav>
-    <section id="tab-count" class="tab-panel">
-      <form id="start-form" class="card">
-        <h2>Nouvel inventaire</h2>
-        <div class="form-grid"><label>Structure<input id="inventory-structure" required maxlength="200" placeholder="Nom du centre de santé"></label><label>Date<input id="inventory-date" type="date" required></label></div>
-        <button class="primary">Commencer l’inventaire</button>
-      </form>
-      <section id="active-inventory" class="card" hidden>
-        <div class="section-title"><div><p class="eyebrow">INVENTAIRE EN COURS</p><h2 id="active-title"></h2></div><button id="export-current" class="secondary">Télécharger Excel (CSV)</button></div>
-        <form id="line-form">
-          <div class="form-grid">
-            <label>Code-barres<input id="line-barcode" autocomplete="off" inputmode="numeric" placeholder="Scanner ou saisir le code"></label>
-            <label>Produit / DCI<input id="line-product" list="product-options" required autocomplete="off"><datalist id="product-options"></datalist></label>
-            <label>Lot<input id="line-lot" maxlength="120"></label>
-            <label>Date de péremption<input id="line-expiry" type="date"></label>
-            <label>Quantité<input id="line-quantity" type="number" min="0" step="0.001" required></label>
-            <label>Unité<input id="line-unit" maxlength="80"></label>
-          </div>
-          <div class="form-actions"><button type="button" id="scan-button" class="secondary">Scanner avec la caméra</button><button class="primary">Ajouter la ligne</button></div>
-          <p id="scan-status" role="status" class="status"></p>
-        </form>
-        <div class="table-wrap"><table><thead><tr><th>Produit</th><th>Programme</th><th>Code-barres</th><th>Lot</th><th>DLC</th><th>Quantité</th><th>Prix unitaire</th><th></th></tr></thead><tbody id="line-list"></tbody></table></div>
-      </section>
-    </section>
-    <section id="tab-catalog" class="tab-panel" hidden>
-      <form id="product-form" class="card">
-        <h2>Ajouter un produit et ses codes-barres</h2>
-        <p>Un produit peut avoir plusieurs codes. Séparez-les par une virgule ou un retour à la ligne.</p>
-        <div class="form-grid"><label>Produit / DCI<input id="product-name" required maxlength="300"></label><label>Unité<input id="product-unit" maxlength="80" placeholder="boîte, flacon…"></label></div>
-        <label>Codes-barres<input id="product-barcodes" required placeholder="Ex. 3400930000000, 1234567890123"></label>
-        <button class="primary">Enregistrer sur cet appareil</button><p id="product-status" class="status" role="status"></p>
-      </form>
-      <div class="card"><div class="section-title"><h2>Catalogue de cet appareil</h2><input id="catalog-search" type="search" placeholder="Rechercher un produit ou un code"></div><div id="catalog-list"></div></div>
-    </section>
-    <section id="tab-history" class="tab-panel" hidden><div class="card"><div class="section-title"><div><h2>Inventaires enregistrés</h2><p>Les inventaires locaux restent disponibles sans connexion. Les éléments synchronisés sont partagés avec le District.</p></div><button id="refresh-history" class="secondary">Actualiser</button></div><div id="history-list"></div></div></section>
-  </section>
-</main>
-<footer><a href="/">Retour au rapportage</a><span>Inventaire hors ligne · Synchronisation sécurisée</span></footer>
-<script src="/inventaire/app.js" defer></script>
-</body></html>
+<meta name="theme-color" content="#1e9e5a">
+<title>Inventaire mobile</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<style>
+:root{--bg:#f4f7f5;--card:#fff;--tx:#14231c;--mu:#5d6d65;--pr:#1e9e5a;--on:#fff;--bd:#dfe6e2;--rd:#c0392b;--wn:#fff4d6;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1713;--card:#18231d;--tx:#e8f0ec;--mu:#9bb0a5;--pr:#2fc577;--on:#06140c;--bd:#2a3a32;--rd:#ff7a6b;--wn:#3a3115;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f1713;--card:#18231d;--tx:#e8f0ec;--mu:#9bb0a5;--pr:#2fc577;--on:#06140c;--bd:#2a3a32;--rd:#ff7a6b;--wn:#3a3115;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{padding:14px 16px;font-weight:700;font-size:18px;display:flex;align-items:center;gap:8px}
+header i{width:12px;height:12px;border-radius:50%;background:var(--pr)}
+main{padding:0 12px 96px;max-width:720px;margin:auto}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px;margin-bottom:8px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.r2{display:flex;gap:8px}
+h2{font-size:15px;margin:0 0 8px}h3{font-size:13px;color:var(--pr);margin:14px 2px 6px;text-transform:uppercase;letter-spacing:.04em}
+.mu{color:var(--mu);font-size:13px}
+input,textarea,select{width:100%;padding:11px;margin:0 0 8px;border:1px solid var(--bd);border-radius:10px;background:var(--bg);color:var(--tx);font:inherit}
+button{padding:10px 14px;border:1px solid var(--bd);border-radius:10px;background:var(--card);color:var(--tx);font:inherit;cursor:pointer}
+button.p{background:var(--pr);color:var(--on);border-color:var(--pr);font-weight:600}
+button.d{color:var(--rd)}
+.btns{display:flex;gap:6px;flex-wrap:wrap}
+.tag{font-size:12px;padding:2px 8px;border-radius:99px;border:1px solid var(--bd);color:var(--mu)}
+.tag.ok{color:var(--pr);border-color:var(--pr)}.tag.bad{color:var(--rd);border-color:var(--rd)}
+.qty{display:flex;align-items:center;gap:6px}.qty input{width:74px;text-align:center;margin:0}
+.warn{background:var(--wn);border-radius:10px;padding:10px;margin-top:8px}
+.qr{display:inline-block;background:#fff;color:#333;padding:8px;border-radius:8px;margin-top:8px}.qr svg{display:block;width:140px;height:140px}
+video{width:100%;border-radius:10px;margin-bottom:8px;max-height:220px;object-fit:cover}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:8px}
+.stats div{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:8px 4px;text-align:center;font-size:12px;color:var(--mu)}
+.stats b{display:block;font-size:19px;color:var(--tx)}
+.tw{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:7px 6px;border-bottom:1px solid var(--bd);text-align:left;white-space:nowrap}
+tr>th[colspan]{color:var(--pr);font-size:12px;text-transform:uppercase}
+.neg{color:var(--rd)}.pos{color:var(--pr)}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--bd);padding-bottom:env(safe-area-inset-bottom,0px)}
+nav button{flex:1;border:0;border-radius:0;background:none;padding:10px 2px;font-size:12px;color:var(--mu)}
+nav button.on{color:var(--pr);font-weight:700}
+#t{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(70px + env(safe-area-inset-bottom,0px));background:var(--tx);color:var(--bg);padding:8px 14px;border-radius:99px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90%}
+#t.s{opacity:1}
+</style></head><body>
+<header><i></i>Inventaire mobile <span class="mu" id="net"></span></header>
+<main id="main"></main>
+<nav>
+<button data-t="inv" onclick="go('inv')">📋<br>Inventaires</button>
+<button data-t="count" onclick="go('count')">📷<br>Comptage</button>
+<button data-t="items" onclick="go('items')">💊<br>Articles</button>
+<button data-t="locs" onclick="go('locs')">🏷️<br>Emplacements</button>
+<button data-t="rep" onclick="go('rep')">📊<br>Rapport</button>
+</nav>
+<div id="t"></div>
+<script>
+const $=s=>document.querySelector(s);
+const KEYS=['progs','items','locs','sessions','cur'];
+let S={progs:[],items:[],locs:[],sessions:[],cur:null,ctx:{loc:'',lot:'',dlc:''},tab:'inv',unk:null,pend:null,fp:'',qr:null};
+try{const o=JSON.parse(localStorage.getItem('inv2')||'{}');KEYS.forEach(k=>{if(o[k]!==undefined)S[k]=o[k]})}catch(e){}
+if(!S.progs.length)S.progs=['PNLP','PNLS','PNLT','PEV','PNN','PNSME','Santé reproductive','Médicaments essentiels'].map((n,i)=>({id:'p'+i,name:n}));
+const save=()=>{try{localStorage.setItem('inv2',JSON.stringify(Object.fromEntries(KEYS.map(k=>[k,S[k]]))))}catch(e){}};
+const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const cur=()=>S.sessions.find(x=>x.id===S.cur);
+const item=c=>S.items.find(i=>i.code===c);
+const loc=c=>S.locs.find(l=>l.code===c);
+const pn=id=>(S.progs.find(p=>p.id===id)||{name:'Sans programme'}).name;
+const fmt=n=>Math.round(n).toLocaleString('fr-FR');
+const D=()=>new Date().toISOString().slice(0,10);
+const ds=d=>{if(!d)return'';if(d<D())return'périmé';const n=new Date();n.setDate(n.getDate()+90);return d<=n.toISOString().slice(0,10)?'péremption <90 j':''};
+function path(c){const a=[];let l=loc(c),n=0;while(l&&n++<9){a.unshift(l.name);l=loc(l.parent)}return a.join(' › ')||'—'}
+const locOpts=()=>S.locs.map(l=>({c:l.code,p:path(l.code)})).sort((a,b)=>a.p.localeCompare(b.p)).map(o=>`<option value="${esc(o.c)}">${esc(o.p)}</option>`).join('');
+const progOpts=()=>S.progs.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
+function find(c){let it=item(c);if(it)return{it,f:1};for(const i of S.items){const k=(i.pack||[]).find(p=>p.code===c);if(k)return{it:i,f:k.f}}return null}
+function qrSvg(c){try{const q=qrcode(0,'M');q.addData(c);q.make();return`<div class="qr">${q.createSvgTag(4)}<div class="mu" style="text-align:center">${esc(c)}</div></div>`}catch(e){return`<div class="mu">QR indisponible : ${esc(c)}</div>`}}
+let tt;function toast(m){const e=$('#t');e.textContent=m;e.className='s';clearTimeout(tt);tt=setTimeout(()=>e.className='',1700)}
+function net(){$('#net').textContent=navigator.onLine?'':'· hors ligne'}addEventListener('online',net);addEventListener('offline',net);net();
+const sid=b=>b.closest('[data-i]').dataset.i, cc=b=>b.closest('[data-c]').dataset.c;
+function go(t){stopCam();S.tab=t;draw()}
+function draw(){document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===S.tab));({inv:vInv,count:vCount,items:vItems,locs:vLocs,rep:vRep})[S.tab]()}
+
+/* ===== Inventaires ===== */
+function vInv(){$('#main').innerHTML=`<div class="card"><h2>Nouvel inventaire</h2><input id="sn" placeholder="Nom (ex. Inventaire décembre)"><input id="sl" placeholder="Compteur (nom de l’agent)"><button class="p" onclick="newS()">Créer</button></div>`+
+(S.sessions.map(s=>`<div class="card row" data-i="${s.id}"><div><b>${esc(s.name)}</b>${s.id===S.cur?' ✓':''}<div class="mu">${esc(s.who)} · ${s.date} · ${s.lines.length} lignes</div><span class="tag ${s.closed?'':'ok'}">${s.closed?'Clôturé':'En cours'}</span></div><div class="btns"><button class="p" onclick="openS(this)">Ouvrir</button><button onclick="togS(this)">${s.closed?'Rouvrir':'Clore'}</button><button class="d" onclick="delS(this)">${S.pend===s.id?'Confirmer ?':'Suppr.'}</button></div></div>`).join('')||'<p class="mu">Aucun inventaire.</p>')+
+`<div class="card"><h2>Sauvegarde</h2><textarea id="bk" rows="3" placeholder="Données JSON"></textarea><div class="btns"><button onclick="bkE()">Exporter</button><button onclick="bkI()">Restaurer</button></div></div>`}
+function newS(){const n=$('#sn').value.trim();if(!n){toast('Donnez un nom');return}const s={id:'s'+Date.now(),name:n,who:$('#sl').value.trim(),date:new Date().toLocaleDateString('fr-FR'),closed:false,lines:[],hist:[]};S.sessions.unshift(s);S.cur=s.id;save();go('count')}
+function openS(b){S.cur=sid(b);save();go('count')}
+function togS(b){const s=S.sessions.find(x=>x.id===sid(b));s.closed=!s.closed;save();vInv()}
+function delS(b){const id=sid(b);if(S.pend!==id){S.pend=id;vInv();return}S.sessions=S.sessions.filter(x=>x.id!==id);if(S.cur===id)S.cur=null;S.pend=null;save();vInv()}
+function bkE(){const t=$('#bk');t.value=JSON.stringify(Object.fromEntries(KEYS.map(k=>[k,S[k]])));t.select()}
+function bkI(){try{const o=JSON.parse($('#bk').value);KEYS.forEach(k=>{if(o[k]!==undefined)S[k]=o[k]});save();toast('Données restaurées');draw()}catch(e){toast('JSON invalide')}}
+
+/* ===== Comptage ===== */
+function vCount(){const s=cur();if(!s){$('#main').innerHTML='<div class="card">Ouvrez ou créez d’abord un inventaire.</div>';return}
+$('#main').innerHTML=`<div class="card"><b>${esc(s.name)}</b> <span class="mu">${esc(s.who)}</span>`+(s.closed?'<p class="mu">Inventaire clôturé : lecture seule.</p>':`<video id="vid" playsinline muted hidden></video><select id="cl" onchange="S.ctx.loc=this.value" style="margin-top:8px"><option value="">Emplacement (ou scanner son code)</option>${locOpts()}</select><div class="r2"><input placeholder="N° de lot" value="${esc(S.ctx.lot)}" oninput="S.ctx.lot=this.value.trim()"><input type="date" value="${S.ctx.dlc}" oninput="S.ctx.dlc=this.value"></div><div class="r2"><input id="sc" placeholder="Scanner / saisir un code" autocomplete="off"><input id="q" type="number" value="1" min="0" step="any" style="max-width:80px"></div><div class="btns"><button class="p" onclick="addBtn()">Ajouter</button><button onclick="cam()">📷 Caméra</button><button onclick="undo()">↩︎ Annuler</button></div><div id="unk"></div>`)+`</div><div id="lines"></div>`;
+if($('#cl'))$('#cl').value=S.ctx.loc;const i=$('#sc');if(i){i.onkeydown=e=>{if(e.key==='Enter')addBtn()};i.focus()}lines()}
+function addBtn(){const i=$('#sc'),c=i.value.trim();if(!c)return;scan(c,parseFloat($('#q').value)||1);i.value='';i.focus()}
+function scan(c,q){const s=cur();if(!s||s.closed)return;
+if(loc(c)){S.ctx.loc=c;if($('#cl'))$('#cl').value=c;toast('📍 '+path(c));return}
+const r=find(c);if(!r){S.unk=c;unk();return}S.unk=null;unk();put(s,r.it.code,q*r.f)}
+function put(s,code,q){const x=S.ctx,l=s.lines.find(y=>y.code===code&&(y.loc||'')===x.loc&&(y.lot||'')===x.lot);
+if(l){l.qty+=q;s.lines=[l].concat(s.lines.filter(y=>y!==l))}else s.lines.unshift({code,loc:x.loc,lot:x.lot,dlc:x.dlc,qty:q});
+(s.hist=s.hist||[]).push({code,loc:x.loc,lot:x.lot,q});save();lines();toast(item(code).name+' +'+q)}
+function undo(){const s=cur(),h=s&&s.hist&&s.hist.pop();if(!h){toast('Rien à annuler');return}const l=s.lines.find(y=>y.code===h.code&&(y.loc||'')===h.loc&&(y.lot||'')===h.lot);if(l){l.qty-=h.q;if(l.qty<=0)s.lines=s.lines.filter(y=>y!==l)}save();lines();toast('Dernier ajout annulé')}
+function unk(){const e=$('#unk');if(!e)return;e.innerHTML=S.unk?`<div class="warn">Code inconnu : <b>${esc(S.unk)}</b><input id="un" placeholder="Nom de l’article" style="margin-top:8px"><select id="up"><option value="">Programme…</option>${progOpts()}</select><div class="btns"><button class="p" onclick="saveUnk()">Créer et compter</button><button onclick="S.unk=null;unk()">Annuler</button></div></div>`:''}
+function saveUnk(){const c=S.unk;upsert({code:c,name:$('#un').value.trim()||c,prog:$('#up').value});S.unk=null;save();scan(c,parseFloat($('#q').value)||1)}
+function lines(){const s=cur(),e=$('#lines');if(!s||!e)return;const g={};s.lines.forEach((l,n)=>{const p=(item(l.code)||{}).prog||'';(g[p]=g[p]||[]).push([l,n])});
+e.innerHTML=Object.keys(g).map(p=>`<h3>${esc(pn(p))}</h3>`+g[p].map(([l,n])=>{const it=item(l.code)||{name:l.code},st=ds(l.dlc);return`<div class="card row" data-n="${n}"><div><b>${esc(it.name)}</b><div class="mu">${esc(l.code)}${l.loc?' · '+esc(path(l.loc)):''}${l.lot?' · lot '+esc(l.lot):''}${l.dlc?' · '+l.dlc:''}</div>${st?`<span class="tag bad">${st}</span>`:''}</div><div class="qty"><button onclick="adj(this,-1)">−</button><input type="number" step="any" value="${l.qty}" onchange="setQ(this)"><button onclick="adj(this,1)">+</button></div></div>`}).join('')).join('')||'<p class="mu">Aucun article compté.</p>'}
+function setLine(n,q){const s=cur();if(!s||s.closed)return;if(q<=0)s.lines.splice(n,1);else s.lines[n].qty=q;save();lines()}
+function adj(b,d){const n=+b.closest('[data-n]').dataset.n;setLine(n,cur().lines[n].qty+d)}
+function setQ(i){setLine(+i.closest('[data-n]').dataset.n,parseFloat(i.value)||0)}
+let stream=null,camOn=false;
+function stopCam(){camOn=false;if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}const v=$('#vid');if(v)v.hidden=true}
+async function cam(){if(camOn){stopCam();return}
+if(!('BarcodeDetector' in window)){toast('Scan caméra non supporté : saisie ou lecteur');return}
+try{const v=$('#vid');stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});v.srcObject=stream;v.hidden=false;await v.play();camOn=true;const d=new BarcodeDetector();let last=0;
+(function loop(){if(!camOn)return;d.detect(v).then(r=>{if(r.length&&Date.now()-last>1500){last=Date.now();try{navigator.vibrate(60)}catch(e){}scan(r[0].rawValue,parseFloat($('#q').value)||1)}}).catch(()=>{}).then(()=>requestAnimationFrame(loop))})()}
+catch(e){stopCam();toast('Caméra indisponible')}}
+
+/* ===== Articles & programmes ===== */
+function vItems(){$('#main').innerHTML=`<div class="card"><h2>Programmes</h2><div class="btns">${S.progs.map(p=>`<span class="tag" data-c="${p.id}">${esc(p.name)} <a onclick="delP(this)" style="cursor:pointer">✕</a></span>`).join('')}</div><div class="r2" style="margin-top:8px"><input id="np" placeholder="Nouveau programme" style="margin:0"><button onclick="addP()">Ajouter</button></div></div>
+<div class="card"><h2>Article</h2><input id="ic" placeholder="Code-barres / QR"><input id="in" placeholder="Désignation"><select id="ip"><option value="">Programme…</option>${progOpts()}</select><div class="r2"><input id="iu" placeholder="Unité"><input id="ie" type="number" step="any" placeholder="Stock théorique"></div><div class="r2"><input id="im" type="number" step="any" placeholder="Seuil min."><input id="ir" type="number" step="any" placeholder="Prix unitaire"></div><p class="mu">Conditionnement (carton, boîte…) : son code scanné compte × unités</p><div class="r2"><input id="kc" placeholder="Code colis"><input id="kl" placeholder="Libellé"><input id="kf" type="number" placeholder="×"></div><button class="p" onclick="addItem()">Enregistrer</button></div>
+<div class="card"><h2>Importer (CSV)</h2><p class="mu">code;désignation;programme;unité;théorique;seuil;prix</p><textarea id="imp" rows="3"></textarea><button onclick="imp()">Importer</button></div>
+<select onchange="S.fp=this.value;listItems()" id="fp2"><option value="">Tous les programmes</option>${progOpts()}</select><input id="fq" placeholder="Rechercher…" oninput="listItems()"><div id="il"></div>`;$('#fp2').value=S.fp;listItems()}
+function progByName(n){n=(n||'').trim();if(!n)return'';let p=S.progs.find(x=>x.name.toLowerCase()===n.toLowerCase());if(!p){p={id:'p'+Date.now()+Math.floor(Math.random()*999),name:n};S.progs.push(p)}return p.id}
+function addP(){const n=$('#np').value;if(n.trim()){progByName(n);save();vItems()}}
+function delP(a){const id=cc(a);S.items.forEach(i=>{if(i.prog===id)i.prog=''});S.progs=S.progs.filter(p=>p.id!==id);if(S.fp===id)S.fp='';save();vItems()}
+function upsert(o){let it=item(o.code);if(!it){it={code:o.code,name:o.name||o.code,prog:'',unit:'u',exp:0,min:0,price:0,pack:[]};S.items.push(it)}
+if(o.name)it.name=o.name;if(o.prog)it.prog=o.prog;if(o.unit)it.unit=o.unit;if(o.exp!=null)it.exp=o.exp;if(o.min!=null)it.min=o.min;if(o.price!=null)it.price=o.price;
+if(o.pack&&o.pack.code&&o.pack.f>0){it.pack=(it.pack||[]).filter(k=>k.code!==o.pack.code);it.pack.push(o.pack)}}
+function addItem(){const c=$('#ic').value.trim();if(!c){toast('Code requis');return}const n=x=>$(x).value===''?null:parseFloat($(x).value);
+upsert({code:c,name:$('#in').value.trim(),prog:$('#ip').value,unit:$('#iu').value.trim(),exp:n('#ie'),min:n('#im'),price:n('#ir'),pack:{code:$('#kc').value.trim(),label:$('#kl').value.trim(),f:parseFloat($('#kf').value)||0}});save();vItems();toast('Article enregistré')}
+function imp(){let k=0;$('#imp').value.split('\n').forEach(l=>{const p=l.split(/[;\t]/).map(x=>x.trim());if(!p[0])return;upsert({code:p[0],name:p[1],prog:progByName(p[2]),unit:p[3],exp:parseFloat(p[4])||0,min:parseFloat(p[5])||0,price:parseFloat(p[6])||0});k++});save();vItems();toast(k+' article(s) importé(s)')}
+function listItems(){const q=($('#fq').value||'').toLowerCase(),l=S.items.filter(i=>(!S.fp||i.prog===S.fp)&&(i.code+i.name).toLowerCase().includes(q)).slice(0,150),g={};
+l.forEach(i=>(g[i.prog||'']=g[i.prog||'']||[]).push(i));
+$('#il').innerHTML=Object.keys(g).map(p=>`<h3>${esc(pn(p))}</h3>`+g[p].map(i=>`<div class="card" data-c="${esc(i.code)}"><div class="row"><div><b>${esc(i.name)}</b><div class="mu">${esc(i.code)} · ${esc(i.unit)} · théo. ${i.exp||0}${i.min?' · seuil '+i.min:''}${i.price?' · '+i.price+'/u':''}</div>${(i.pack||[]).map(k=>`<div class="mu">📦 ${esc(k.label||'colis')} ${esc(k.code)} = ${k.f} u</div>`).join('')}</div><div class="btns"><button onclick="showQ(this)">QR</button><button class="d" onclick="delItem(this)">Suppr.</button></div></div>${S.qr===i.code?qrSvg(i.code):''}</div>`).join('')).join('')||'<p class="mu">Aucun article.</p>'}
+function delItem(b){const c=cc(b);S.items=S.items.filter(i=>i.code!==c);save();listItems()}
+function showQ(b){const c=cc(b);S.qr=S.qr===c?null:c;S.tab==='locs'?listLocs():listItems()}
+
+/* ===== Emplacements (hiérarchie) ===== */
+function tree(p,d,out){S.locs.filter(l=>(l.parent||'')===p).sort((a,b)=>a.name.localeCompare(b.name)).forEach(l=>{out.push([l,d]);tree(l.code,d+1,out)});return out}
+function vLocs(){$('#main').innerHTML=`<div class="card"><h2>Nouvel emplacement</h2><p class="mu">Hiérarchie : Site › Salle › Rayon › Étagère. Scanner son code pendant le comptage change l’emplacement courant.</p><input id="lc" placeholder="Code QR / code-barres (vide = généré)"><input id="ln" placeholder="Nom (ex. Rayon A)"><select id="lp"><option value="">Racine (aucun parent)</option>${locOpts()}</select><button class="p" onclick="addLoc()">Créer</button></div><div id="ll"></div>`;listLocs()}
+function addLoc(){const n=$('#ln').value.trim();if(!n){toast('Nom requis');return}let c=$('#lc').value.trim()||'LOC-'+Date.now().toString(36).toUpperCase();if(loc(c)||item(c)){toast('Code déjà utilisé');return}S.locs.push({code:c,name:n,parent:$('#lp').value});save();vLocs()}
+function listLocs(){$('#ll').innerHTML=tree('',0,[]).map(([l,d])=>`<div class="card" data-c="${esc(l.code)}" style="margin-left:${d*14}px"><div class="row"><div><b>${esc(l.name)}</b><div class="mu">${esc(l.code)}</div></div><div class="btns"><button onclick="showQ(this)">QR</button><button class="d" onclick="delLoc(this)">Suppr.</button></div></div>${S.qr===l.code?qrSvg(l.code):''}</div>`).join('')||'<p class="mu">Aucun emplacement.</p>'}
+function delLoc(b){const c=cc(b);if(S.locs.some(l=>l.parent===c)){toast('Supprimez d’abord les sous-emplacements');return}S.locs=S.locs.filter(l=>l.code!==c);save();listLocs()}
+
+/* ===== Rapport ===== */
+let only=false;
+function rows(){const s=cur(),m={};S.items.forEach(i=>m[i.code]={it:i,cnt:0,fl:[]});
+s.lines.forEach(l=>{const r=m[l.code];if(!r)return;r.cnt+=l.qty;const st=ds(l.dlc);if(st&&!r.fl.includes(st))r.fl.push(st)});
+return Object.values(m).filter(r=>r.cnt>0||+r.it.exp>0).map(r=>{const e=+r.it.exp||0;r.d=r.cnt-e;r.v=r.d*(+r.it.price||0);if(r.it.min&&r.cnt>0&&r.cnt<r.it.min)r.fl.push('sous seuil');if(r.cnt===0)r.fl.push('non compté');return r})}
+function vRep(){const s=cur();if(!s){$('#main').innerHTML='<div class="card">Ouvrez d’abord un inventaire.</div>';return}
+let r=rows();if(S.fp)r=r.filter(x=>x.it.prog===S.fp);
+const ec=r.filter(x=>x.d!==0),show=only?ec:r,val=ec.reduce((a,x)=>a+x.v,0),per=r.filter(x=>x.fl.includes('périmé')).length,g={};
+show.forEach(x=>(g[x.it.prog||'']=g[x.it.prog||'']||[]).push(x));
+const tb=Object.keys(g).map(p=>`<tr><th colspan="5">${esc(pn(p))}</th></tr>`+g[p].map(x=>`<tr><td>${esc(x.it.name)}</td><td>${x.it.exp||0}</td><td>${x.cnt}</td><td class="${x.d<0?'neg':x.d>0?'pos':''}">${x.d>0?'+':''}${x.d}</td><td class="mu">${esc(x.fl.join(', '))}</td></tr>`).join('')).join('');
+$('#main').innerHTML=`<div class="card"><b>${esc(s.name)}</b> <span class="mu">${esc(s.who)} · ${s.date}</span></div>
+<div class="stats"><div><b>${new Set(s.lines.map(l=>l.code)).size}</b>comptés</div><div><b>${ec.length}</b>écarts</div><div><b class="${val<0?'neg':''}">${fmt(val)}</b>valeur écart</div><div><b class="${per?'neg':''}">${per}</b>périmés</div></div>
+<select onchange="S.fp=this.value;vRep()" id="fp3"><option value="">Tous les programmes</option>${progOpts()}</select>
+<label class="mu"><input type="checkbox" style="width:auto;margin-right:6px" ${only?'checked':''} onchange="only=this.checked;vRep()">Écarts seulement</label>
+<div class="card tw" style="margin-top:8px"><table><tr><th>Article</th><th>Théo.</th><th>Compté</th><th>Écart</th><th>Alertes</th></tr>${tb||'<tr><td colspan="5" class="mu">Rien à afficher.</td></tr>'}</table></div>
+<button class="p" onclick="exp()">Exporter en CSV</button><textarea id="csv" rows="6" hidden style="margin-top:10px"></textarea>`;$('#fp3').value=S.fp}
+function exp(){const r=rows(),s=cur();let csv='programme;code;designation;unite;theorique;compte;ecart;valeur_ecart;alertes\n'+r.map(x=>[pn(x.it.prog),x.it.code,x.it.name,x.it.unit,x.it.exp||0,x.cnt,x.d,x.v,x.fl.join('/')].join(';')).join('\n');
+csv+='\n\ncode;emplacement;lot;peremption;quantite\n'+s.lines.map(l=>[l.code,path(l.loc),l.lot||'',l.dlc||'',l.qty].join(';')).join('\n');
+const t=$('#csv');t.hidden=false;t.value=csv;t.select();
+try{navigator.clipboard.writeText(csv).then(()=>toast('CSV copié')).catch(()=>{})}catch(e){}
+try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='inventaire.csv';a.click()}catch(e){}}
+
+draw();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('/inventaire/sw.js',{scope:'/inventaire/'}).catch(()=>{});
+</script><script src="/inventaire/sync.js"></script></body></html>

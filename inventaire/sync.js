@@ -1,0 +1,104 @@
+(() => {
+'use strict';
+const $=id=>document.getElementById(id);
+const AUTH_KEY='toumodi_inventory_auth';
+let auth=JSON.parse(localStorage.getItem(AUTH_KEY)||'null');
+let structures=[];
+const request=async(path,body)=>{
+ const res=await fetch('/api/inventory'+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+auth.token,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
+ const data=await res.json().catch(()=>({}));
+ if(!res.ok||!data.ok)throw Error(data.error||'Synchronisation impossible.');
+ return data;
+};
+function isoDate(v){
+ if(/^\d{4}-\d{2}-\d{2}$/.test(v||''))return v;
+ const m=String(v||'').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+ return m?m[3]+'-'+m[2].padStart(2,'0')+'-'+m[1].padStart(2,'0'):new Date().toISOString().slice(0,10);
+}
+async function bootstrap(){
+ const r=await fetch('/api/clinical/bootstrap');const d=await r.json();
+ structures=(d.structures||[]).filter(x=>['ADMIN','USER'].includes(x.role));
+}
+function panel(force=false){
+ const main=$('#main');
+ if(force)$('#inventory-sync-panel')?.remove();
+ if(!main||S.tab!=='inv'||$('#inventory-sync-panel'))return;
+ const card=document.createElement('section');card.className='card';card.id='inventory-sync-panel';
+ const structOptions=structures.map(x=>'<option value="'+esc(x.nom_entite)+'">'+esc(x.nom_entite)+'</option>').join('');
+ if(auth?.token){
+  card.innerHTML='<div class="row"><div><h2>Synchronisation avec le District</h2><div class="mu">Connecté : '+esc(auth.user?.nom_entite||'Compte')+'</div></div><button onclick="inventorySyncNow()" class="p">Synchroniser</button></div>'+(auth.user?.role==='ADMIN'?'<select id="inventory-sync-structure"><option value="">Structure de l’inventaire…</option>'+structOptions+'</select>':'')+'<div id="inventory-sync-status" class="mu" role="status">Les données locales restent disponibles hors ligne.</div><button onclick="inventorySyncLogout()">Changer de compte</button>';
+ }else{
+  card.innerHTML='<h2>Connexion pour synchroniser</h2><p class="mu">Le comptage reste disponible hors ligne. Connectez-vous pour partager les articles et transmettre les inventaires.</p><select id="inventory-sync-account"><option value="">Choisir un compte</option>'+structOptions+'</select><input id="inventory-sync-password" type="password" placeholder="Mot de passe" autocomplete="current-password"><button class="p" onclick="inventorySyncLogin()">Se connecter</button><div id="inventory-sync-status" class="mu" role="status"></div>';
+ }
+ main.prepend(card);
+}
+async function login(){
+ const id=$('#inventory-sync-account')?.value,password=$('#inventory-sync-password')?.value||'';
+ if(!id||!password)throw Error('Choisissez le compte et saisissez le mot de passe.');
+ const r=await fetch('/api/clinical/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:Number(id),password})});
+ const d=await r.json();if(!r.ok||!d.ok)throw Error(d.error||'Connexion refusée.');
+ if(!['ADMIN','USER'].includes(d.user.role))throw Error('Compte non autorisé.');
+ auth={token:d.token,user:d.user};localStorage.setItem(AUTH_KEY,JSON.stringify(auth));panel(true);
+}
+function logout(){auth=null;localStorage.removeItem(AUTH_KEY);panel()}
+function status(v){const e=$('#inventory-sync-status');if(e)e.textContent=v}
+function programFamily(product,programs){
+ const n=(S.progs.find(x=>x.id===product.prog)||{}).name;
+ const p=programs.find(x=>x.name.toLocaleLowerCase('fr')===(n||'').toLocaleLowerCase('fr'));
+ return p?Number(p.id):null;
+}
+function itemCodes(it){return [...new Set([it.code,...(it.pack||[]).map(x=>x.code)].map(x=>String(x||'').trim()).filter(Boolean))]}
+async function sync(){
+ if(!auth?.token)throw Error('Connectez-vous avant de synchroniser.');
+ const catalog=await request('/catalog'),programsData=await request('/programs'),programs=programsData.programs||[];
+ for(const remote of catalog.products||[]){
+  const details=Array.isArray(remote.barcode_details)?remote.barcode_details:(remote.barcodes||[]).map(code=>({code,factor:1,label:''}));
+  const codes=remote.barcodes||details.map(x=>x.code);
+  let local=S.items.find(x=>codes.includes(x.code)||(x.pack||[]).some(k=>codes.includes(k.code)));
+  if(!local&&codes.length){
+   const familyName=remote.program_name||'';
+   let p=S.progs.find(x=>x.name.toLocaleLowerCase('fr')===familyName.toLocaleLowerCase('fr'));
+   if(!p){p={id:'remote-'+(remote.family_id||Date.now()),name:familyName};S.progs.push(p)}
+   local={code:codes[0],name:remote.name,prog:p.id,unit:remote.unit||'u',exp:0,min:0,price:Number(remote.unit_price_fcfa||0),pack:[],serverId:remote.id,_synced:true};
+   for(const d of details.filter(x=>x.code!==local.code))local.pack.push({code:d.code,label:d.label||'',f:Number(d.factor||1)});
+   S.items.push(local);
+  }else if(local){
+   local.serverId=remote.id;
+   const familyName=remote.program_name||'';
+   let mappedProgram=S.progs.find(x=>x.name.toLocaleLowerCase('fr')===familyName.toLocaleLowerCase('fr'));
+   if(!mappedProgram){mappedProgram={id:'remote-'+(remote.family_id||Date.now()),name:familyName};S.progs.push(mappedProgram)}
+   local.prog=mappedProgram.id;local.name=remote.name;local.unit=remote.unit||local.unit;local.price=Number(remote.unit_price_fcfa||0);local._synced=true;
+   for(const d of details){if(d.code===local.code)continue;const existing=(local.pack||[]).find(x=>x.code===d.code);if(!existing)(local.pack||=[]).push({code:d.code,label:d.label||'',f:Number(d.factor||1)});else if(local._synced){existing.f=Number(d.factor||1);existing.label=d.label||''}}
+   if(local._synced){local.name=remote.name;local.unit=remote.unit||local.unit;local.price=Number(remote.unit_price_fcfa||0)}
+  }
+ }
+ const items=[];
+ for(const it of S.items){
+  const barcodes=itemCodes(it);if(!barcodes.length)continue;
+  items.push({id:it.serverId||(it.serverId=crypto.randomUUID()),name:it.name||it.code,unit:it.unit||'',family_id:programFamily(it,programs),unit_price_fcfa:Number(it.price||0),barcodes,barcode_details:[{code:it.code,factor:1,label:''},...(it.pack||[]).map(x=>({code:x.code,factor:Number(x.f||1),label:x.label||''}))]});
+ }
+ for(let i=0;i<items.length;i+=250)await request('/barcodes/sync',{items:items.slice(i,i+250)});
+ S.items.forEach(it=>{if(items.some(x=>x.id===it.serverId))it._synced=true});
+ const structure=auth.user.role==='USER'?auth.user.nom_entite:$('#inventory-sync-structure')?.value;
+ if(!structure)throw Error('Choisissez la structure à laquelle rattacher l’inventaire.');
+ for(const session of S.sessions){
+  if(!session.lines?.length)continue;
+  const id=session.serverId||(session.serverId=crypto.randomUUID());
+  const lines=session.lines.map(line=>{
+   line.serverId=line.serverId||crypto.randomUUID();
+   const it=item(line.code);
+   const pr=programs.find(x=>x.name.toLocaleLowerCase('fr')===((S.progs.find(p=>p.id===it?.prog)||{}).name||'').toLocaleLowerCase('fr'));
+   return{id:line.serverId,productId:it?.serverId||null,productName:it?.name||line.code,unit:it?.unit||'',familyId:pr?Number(pr.id):null,programName:pr?.name||'',unitPriceFcfa:Number(it?.price||0),barcode:line.code,lot:line.lot||'',expiry:line.dlc||'',quantity:Number(line.qty||0)};
+  });
+  await request('/inventories/sync',{inventory:{id,structure,date:isoDate(session.date),lines}});
+ }
+ save();status('Synchronisation terminée · '+new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}));
+}
+window.inventorySyncLogin=async()=>{try{await bootstrap();await login();await sync()}catch(e){status(e.message)}};
+window.inventorySyncNow=async()=>{try{status('Synchronisation…');await bootstrap();await sync()}catch(e){status(e.message)}};
+window.inventorySyncLogout=logout;
+const observer=new MutationObserver(()=>panel());
+observer.observe($('#main'),{childList:true});
+document.querySelectorAll('nav button[data-t="inv"]').forEach(b=>b.addEventListener('click',()=>setTimeout(panel,0)));
+bootstrap().then(()=>panel(true)).catch(()=>{});
+})();
