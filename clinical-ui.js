@@ -592,6 +592,73 @@ ${actorRef?.role==='ADMIN'?'<button type="button" id="onvd-export">Préparer le 
   }catch(e){err.textContent=e.message;}finally{button.disabled=false;}
  }
  async function validate(){const button=$('clinical-validate');button.disabled=true;try{await api('validate',{...state.context,revision:state.revision});await refresh();if(state)$('clinical-notice').textContent='File active du mois validée.';}catch(e){$('clinical-notice').textContent=e.message;button.disabled=false;}}
+
+ function mountPnlsOptions(host,onSaved){
+  host.insertAdjacentHTML('afterbegin',`
+   <button type="button" id="clinical-options" aria-haspopup="dialog">Options</button>
+   <dialog id="clinical-options-dialog" aria-labelledby="clinical-options-title" style="width:min(56rem,calc(100% - 2rem))">
+    <form method="dialog"><button type="submit">Fermer</button></form>
+    <h2 id="clinical-options-title">Correspondances avec File Active (Bluesquare)</h2>
+    <p>Pour chaque structure, choisissez le nom affiché sur le site File Active.</p>
+    <p id="clinical-options-status" role="status"></p>
+    <div id="clinical-options-table"></div>
+   </dialog>`);
+  const dialog=$('clinical-options-dialog'), status=$('clinical-options-status'), results=$('clinical-options-table');
+  const directory=window.PnlsDownloads.directory;
+  const options=directory.map(([id,name])=>`<option value="${esc(id)}">${esc(name)}</option>`).join('');
+  let saving=0;
+  dialog.addEventListener('cancel',event=>{if(saving)event.preventDefault();});
+  const close=dialog.querySelector('button');
+  $('clinical-options').onclick=async()=>{
+   results.replaceChildren();
+   status.textContent='Chargement des structures…';
+   dialog.showModal();
+   try{
+    const {structures}=await api('pnls/links',{},'GET');
+    results.innerHTML=table(['Structure du rapportage','Code DHIS2','Établissement sur File Active'],structures.map(s=>{
+     const code=s.code_dhis2;
+     const unknown=s.pnls_id&&!directory.some(([id])=>id===s.pnls_id)
+      ? `<option value="${esc(s.pnls_id)}">Établissement actuel · ${esc(s.pnls_id)}</option>` : '';
+     return `<tr><td>${esc(s.nom_entite)}</td><td>${esc(code||'À renseigner')}</td><td>${code?`
+      <form data-dhis2="${esc(code)}" data-pnls-id="${esc(s.pnls_id)}">
+       <select aria-label="Établissement sur File Active pour ${esc(s.nom_entite)}" required>
+        <option value="">Choisir un établissement</option>${options}${unknown}
+       </select>
+       <button type="submit" disabled>Enregistrer</button>
+       <div role="status"></div>
+      </form>`:'Code DHIS2 requis'}</td></tr>`;
+    }).join(''));
+    status.textContent=structures.length?'':'Aucune structure disponible.';
+    for(const form of results.querySelectorAll('form')){
+     const select=form.querySelector('select'), button=form.querySelector('button'), notice=form.querySelector('[role=status]');
+     let saved=form.dataset.pnlsId;
+     select.value=saved;
+     const updateButton=()=>{button.disabled=!select.value||select.value===saved;};
+     select.onchange=()=>{notice.textContent='';updateButton();};
+     form.onsubmit=async event=>{
+      event.preventDefault();
+      if(button.disabled)return;
+      const id=select.value;
+      select.disabled=button.disabled=close.disabled=true;
+      saving++;
+      notice.textContent='Enregistrement…';
+      try{
+       await api('pnls/link',{code_dhis2:form.dataset.dhis2,pnls_id:id});
+       saved=id;
+       notice.textContent='Correspondance enregistrée.';
+       onSaved();
+      }catch(error){notice.textContent=error.message;}
+      finally{
+       saving--;
+       close.disabled=saving>0;
+       select.disabled=false;
+       updateButton();
+      }
+     };
+    }
+   }catch(error){status.textContent=error.message;}
+  };
+ }
  function mountMissingFileActive(){
   const host=$('pnls-online');
   host.innerHTML=`<details><summary>Synchroniser la file active PNLS-CI</summary>
@@ -614,15 +681,6 @@ ${actorRef?.role==='ADMIN'?'<button type="button" id="onvd-export">Préparer le 
     <button type="submit">Analyser le classeur</button>
    </form>
    <div id="pnls-notice" role="status"></div></details>
-   <details id="pnls-dhis-settings">
-    <summary>Correspondances PNLS-CI par code DHIS2</summary>
-    <form class="portal-filters" id="pnls-dhis-form">
-     <label>Structure et code DHIS2<select id="pnls-dhis-local" required></select></label>
-     <label>Établissement PNLS-CI<select id="pnls-dhis-remote" required></select></label>
-     <button class="primary-action" type="submit">Enregistrer la correspondance DHIS2</button>
-    </form>
-    <p id="pnls-dhis-status" role="status"></p>
-   </details>
    <details id="pnls-transfer">
     <summary>Transférer les dispensations vers PNLS-CI</summary>
     <button type="button" id="pnls-ready">Afficher les files actives validées du mois</button>
@@ -641,38 +699,7 @@ ${actorRef?.role==='ADMIN'?'<button type="button" id="onvd-export">Préparer le 
     </form>
     <p id="pnls-send-status" role="status"></p>
    </details>`;
-  const mappingForm=$('pnls-dhis-form'), local=$('pnls-dhis-local'), remote=$('pnls-dhis-remote'), mappingStatus=$('pnls-dhis-status');
-  local.replaceChildren(new Option('Choisir une structure',''),...districtChoices.map(s=>new Option(s.nom_entite+' · '+s.code_dhis2,s.code_dhis2)));
-  remote.replaceChildren(new Option('Choisir l’établissement PNLS-CI',''),...window.PnlsDownloads.directory.map(([id,name])=>new Option(name,id)));
-  let mappingRequest=0;
-  local.onchange=async()=>{
-   const request=++mappingRequest, code=local.value;
-   remote.value='';mappingStatus.textContent='';
-   if(!code)return;
-   remote.disabled=true;
-   try{
-    const {id}=await api('pnls/link?'+new URLSearchParams({code_dhis2:code}),{},'GET');
-    if(request!==mappingRequest)return;
-    remote.value=id||'';
-    mappingStatus.textContent=id?'Correspondance enregistrée pour '+code+'.':'Aucune correspondance pour '+code+'.';
-   }catch(error){if(request===mappingRequest)mappingStatus.textContent=error.message;}
-   finally{if(request===mappingRequest)remote.disabled=false;}
-  };
-  mappingForm.onsubmit=async event=>{
-   event.preventDefault();
-   if(!local.value||!remote.value||remote.disabled)return;
-   const request=++mappingRequest, code=local.value, id=remote.value;
-   const button=event.submitter;
-   button.disabled=true;
-   try{
-    await api('pnls/link',{code_dhis2:code,pnls_id:id});
-    if(request===mappingRequest)mappingStatus.textContent='Correspondance enregistrée pour '+code+'.';
-    pnlsChecks.clear();
-    updateDownload();
-    await refresh();
-   }catch(error){if(request===mappingRequest)mappingStatus.textContent=error.message;}
-   finally{button.disabled=false;}
-  };
+  mountPnlsOptions(host,()=>{pnlsChecks.clear();updateDownload();});
   $('pnls-transfer').addEventListener('toggle',()=>{
    if($('pnls-transfer').open&&!transferData)loadTransfers();
   });
