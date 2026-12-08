@@ -340,6 +340,21 @@ function evaluateImport(rawRows,known,monthlyRows,opts,m,y,origin){
   if(others.length)throw fail('Cet identifiant PNLS-CI est déjà rattaché à un autre code DHIS2.',409);
   return id;
  }
+ app.get('/api/clinical/pnls/links',route(async(req,res)=>{
+  const actor=req.clinicalActor;
+  if(actor.role!=='ADMIN')throw fail('Accès district requis.',403);
+  const configured=configuredPnlsLinks();
+  const [structures,{rows}]=await Promise.all([
+   listStructures(actor),
+   pool.query('SELECT code_dhis2,pnls_id FROM pnls_dhis2_links')
+  ]);
+  const saved=new Map(rows.map(row=>[row.code_dhis2,row.pnls_id]));
+  res.json({ok:true,structures:structures.map(({nom_entite,code_dhis2})=>({
+   nom_entite,code_dhis2,pnls_id:code_dhis2
+    ? String(saved.get(code_dhis2)??(Object.hasOwn(configured,code_dhis2)?configured[code_dhis2]:''))
+    : ''
+  }))});
+ }));
  app.get('/api/clinical/pnls/link',route(async(req,res)=>{
   if(req.clinicalActor.role!=='ADMIN')throw fail('Accès district requis.',403);
   const structure=await scope(req);
