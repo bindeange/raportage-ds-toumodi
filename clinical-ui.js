@@ -61,10 +61,14 @@
   <dialog id="recode-dialog"><form id="recode-form"><div class="section-heading"><h2>Corriger le code patient</h2><button type="button" id="recode-close">Fermer</button></div><p id="recode-context"></p><label>Nouveau code<input id="recode-new" type="text" maxlength="150" required placeholder="22325/56/78/90123"></label><p class="muted">Le code est corrigé sur tout l’historique de la structure (tous les mois), pas seulement le mois en cours.</p><p id="recode-error" class="portal-error" role="alert"></p><div class="form-actions"><button type="button" id="recode-cancel">Annuler</button><button type="submit" class="primary-action">Enregistrer</button></div></form></dialog>`;
   const result=$('clinical-result');
   if(actorRef?.role==='ADMIN')result.insertAdjacentHTML('beforeend',`<section id="clinical-tab-base" role="tabpanel" hidden>
-   <div class="section-heading"><h3>Base de la file active</h3><button id="base-export" type="button">Télécharger Excel</button></div>
+   <div class="section-heading"><h3>Base de la file active</h3><button id="base-export" type="button">Télécharger toute la base Excel</button></div>
    <div class="form-actions"><label>Structure<select id="base-structure"></select></label>
    <label>Statut<select id="base-status"></select></label><label>Recherche<input type="search" id="base-search"></label></div>
-   <p id="base-notice" role="status"></p><div id="base-grid"></div>
+   <form id="base-recode-form" class="portal-filters">
+     <label>Classeur avec les codes corrigés<input id="base-recode-file" type="file" accept=".xlsx" required></label>
+     <button type="submit">Vérifier les corrections</button>
+    </form><p>Renseignez la colonne « Code corrigé » du classeur pour les patients concernés.</p>
+    <div id="base-recode-result" role="status"></div><p id="base-notice" role="status"></p><div id="base-grid"></div>
    <div class="pagination"><button id="base-prev" type="button">Précédent</button><span id="base-page"></span><button id="base-next" type="button">Suivant</button></div></section>`);
   let baseOpened=false;
   result.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{result.querySelectorAll('[data-tab]').forEach(x=>x.setAttribute('aria-selected',String(x===b)));tabs.forEach(([k])=>{const el=$('clinical-tab-'+k);if(el)el.hidden=k!==b.dataset.tab;});if(b.dataset.tab==='base'&&!baseOpened){baseOpened=true;openBase(baseView);}});
@@ -582,7 +586,40 @@
   }
   site.onchange=status.onchange=search.oninput=()=>{offset=0;renderGrid();};
   prev.onclick=()=>{offset--;renderGrid();};next.onclick=()=>{offset++;renderGrid();};
-  exportButton.onclick=async()=>{try{await downloadFile('base',`file-active-${annee}-${String(mois).padStart(2,'0')}.xlsx`,{...ctx,filters:filters(),export:true});}catch(e){notice.textContent=e.message;}};
+  exportButton.onclick=async()=>{try{await downloadFile('base','base-file-active-district.xlsx',{...ctx,full:true,export:true});}catch(e){notice.textContent=e.message;}};
+  const recodeForm=$('base-recode-form'),file=$('base-recode-file'),result=$('base-recode-result');
+  file.onchange=()=>result.replaceChildren();
+  recodeForm.onsubmit=async event=>{
+   event.preventDefault();
+   const button=event.submitter,selected=file.files[0];
+   if(!selected)return;
+   button.disabled=true;
+   result.textContent='Vérification du classeur…';
+   const showErrors=errors=>{
+    result.innerHTML=table(['Ligne Excel','Motif'],errors.map(e=>'<tr><td>'+e.line+'</td><td>'+esc(e.message)+'</td></tr>').join(''));
+   };
+   try{
+    const payload={file_base64:await fileToBase64(selected)};
+    const preview=await api('base/recode-workbook',payload);
+    if(file.files[0]!==selected)return;
+    if(preview.errors.length){showErrors(preview.errors);return;}
+    result.textContent=preview.changes+' correction(s) prête(s). ';
+    const apply=document.createElement('button');
+    apply.type='button';apply.textContent='Appliquer les corrections';result.append(apply);
+    apply.onclick=async()=>{
+     apply.disabled=button.disabled=file.disabled=true;
+     try{
+      const saved=await api('base/recode-workbook',{...payload,commit:true});
+      if(!saved.applied){showErrors(saved.errors);return;}
+      file.value='';
+      await load();
+      result.textContent=saved.changes+' code(s) corrigé(s) dans '+saved.months+' registre(s).';
+     }catch(error){result.textContent=error.message;}
+     finally{button.disabled=file.disabled=false;}
+    };
+   }catch(error){result.textContent=error.message;}
+   finally{button.disabled=false;}
+  };
   load();
  }
  function edit(code,special,editState=state,onSaved=null,focusField=null,prefillCode=''){
