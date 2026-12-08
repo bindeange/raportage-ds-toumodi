@@ -27,7 +27,7 @@ function panel(force=false){
  const card=document.createElement('section');card.className='card';card.id='inventory-sync-panel';
  const structOptions=structures.map(x=>'<option value="'+esc(x.nom_entite)+'">'+esc(x.nom_entite)+'</option>').join('');
  if(auth?.token){
-  card.innerHTML='<div class="row"><div><h2>Synchronisation avec le District</h2><div class="mu">Connecté : '+esc(auth.user?.nom_entite||'Compte')+'</div></div><button onclick="inventorySyncNow()" class="p">Synchroniser</button></div>'+(auth.user?.role==='ADMIN'?'<select id="inventory-sync-structure"><option value="">Structure de l’inventaire…</option>'+structOptions+'</select>':'')+'<div id="inventory-sync-status" class="mu" role="status">Les données locales restent disponibles hors ligne.</div><button onclick="inventorySyncLogout()">Changer de compte</button>';
+  card.innerHTML='<div class="row"><div><h2>Synchronisation avec le District</h2><div class="mu">Connecté : '+esc(auth.user?.nom_entite||'Compte')+'</div></div><button onclick="inventorySyncNow()" class="p">Synchroniser</button></div>'+(auth.user?.role==='ADMIN'?'<select id="inventory-sync-structure"><option value="">Structure de l’inventaire…</option>'+structOptions+'</select>':'')+'<div id="inventory-sync-status" class="mu" role="status">Les données locales restent disponibles hors ligne.</div><a href="/inventaire/options.html" style="display:inline-block;margin-top:6px">⚙️ Page d’options (administrateur)</a><button onclick="inventorySyncLogout()">Changer de compte</button>';
  }else{
   card.innerHTML='<h2>Connexion pour synchroniser</h2><p class="mu">Le comptage reste disponible hors ligne. Connectez-vous pour partager les articles et transmettre les inventaires.</p><select id="inventory-sync-account"><option value="">Choisir un compte</option>'+structures.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.nom_entite)+'</option>').join('')+'</select><input id="inventory-sync-password" type="password" placeholder="Mot de passe" autocomplete="current-password"><button class="p" onclick="inventorySyncLogin()">Se connecter</button><div id="inventory-sync-status" class="mu" role="status"></div>';
  }
@@ -55,6 +55,7 @@ async function pullCatalog(){
  if(!auth?.token)throw Error('Connectez-vous avant de synchroniser.');
  const catalog=await request('/catalog'),programsData=await request('/programs'),programs=programsData.programs||[];
  await pullSettings();
+ for(const p of programs){if(!S.progs.some(x=>x.name.toLocaleLowerCase('fr')===String(p.name).toLocaleLowerCase('fr')))S.progs.push({id:'remote-'+p.id,name:p.name})}
  for(const remote of catalog.products||[]){
   const details=Array.isArray(remote.barcode_details)?remote.barcode_details:(remote.barcodes||[]).map(code=>({code,factor:1,label:''}));
   const codes=remote.barcodes||details.map(x=>x.code);
@@ -104,7 +105,7 @@ async function sync(){
    const pr=programs.find(x=>x.name.toLocaleLowerCase('fr')===((S.progs.find(p=>p.id===it?.prog)||{}).name||'').toLocaleLowerCase('fr'));
    return{id:line.serverId,productId:it?.serverId||null,productName:it?.name||line.code,unit:it?.unit||'',familyId:pr?Number(pr.id):null,programName:pr?.name||'',unitPriceFcfa:Number(it?.price||0),barcode:line.code,lot:line.lot||'',expiry:line.dlc||'',quantity:Number(line.qty||0)};
   });
-  await request('/inventories/sync',{inventory:{id,structure,date:isoDate(session.date),lines}});
+  await request('/inventories/sync',{inventory:{id,structure,date:isoDate(session.date),agent:session.who||'',validated:!!session.closed,lines}});
  }
  save();status('Synchronisation terminée · '+new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})+note);
 }

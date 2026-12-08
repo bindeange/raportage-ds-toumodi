@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="manifest" href="/inventaire/manifest.webmanifest">
+<meta name="theme-color" content="#1e9e5a">
+<title>Page d’options · Inventaire mobile</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<style>
+:root{--bg:#f4f7f5;--card:#fff;--tx:#14231c;--mu:#5d6d65;--pr:#1e9e5a;--on:#fff;--bd:#dfe6e2;--rd:#c0392b;color-scheme:light;box-sizing:border-box}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1713;--card:#18231d;--tx:#e8f0ec;--mu:#9bb0a5;--pr:#2fc577;--on:#06140c;--bd:#2a3a32;--rd:#ff7a6b;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f1713;--card:#18231d;--tx:#e8f0ec;--mu:#9bb0a5;--pr:#2fc577;--on:#06140c;--bd:#2a3a32;--rd:#ff7a6b;color-scheme:dark}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{padding:14px 16px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding-top:calc(14px + env(safe-area-inset-top,0px))}
+header b{font-size:18px}a{color:var(--pr)}main{max-width:1100px;margin:auto;padding:0 12px calc(40px + env(safe-area-inset-bottom,0px))}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px;margin-bottom:12px}
+h2{font-size:16px;margin:0 0 10px}.mu{color:var(--mu);font-size:13px}.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+input,select,textarea{padding:9px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--tx);font:inherit;max-width:100%}textarea{width:100%}
+button{padding:9px 13px;border:1px solid var(--bd);border-radius:8px;background:var(--card);color:var(--tx);font:inherit;cursor:pointer}
+button.p{background:var(--pr);color:var(--on);border-color:var(--pr);font-weight:600}button.d{color:var(--rd)}
+.grid{display:grid;grid-template-columns:200px 1fr;gap:16px;align-items:center}@media(max-width:640px){.grid{grid-template-columns:1fr}}
+#qr{width:200px;height:200px;background:#fff;border-radius:8px;padding:6px}
+.tw{overflow-x:auto}table{width:100%;border-collapse:collapse}th,td{padding:7px 8px;border-bottom:1px solid var(--bd);text-align:left;vertical-align:top}
+th{font-size:12px;color:var(--mu);text-transform:uppercase;white-space:nowrap}td small{color:var(--mu)}
+.tag{font-size:12px;padding:2px 8px;border-radius:99px;border:1px solid var(--bd)}.tag.ok{color:var(--pr);border-color:var(--pr)}
+#msg{position:sticky;top:0;z-index:5;padding:10px 12px;border-radius:10px;margin-bottom:10px;background:var(--card);border:1px solid var(--bd)}#msg.err{color:var(--rd);border-color:var(--rd)}
+[hidden]{display:none!important}
+@media print{body.print-qr *{visibility:hidden}body.print-qr #install,body.print-qr #install *{visibility:visible}body.print-qr #install{position:absolute;left:0;top:0;width:100%;border:0}body.print-qr .noprint{display:none!important}}
+</style></head><body>
+<header><b>⚙️ Page d’options · Inventaire mobile</b><a href="/inventaire/">← Ouvrir l’application</a></header>
+<main>
+<div id="msg" hidden role="status"></div>
+
+<section class="card" id="install"><h2>1 · Installer le PWA sur un mobile</h2>
+<div class="grid"><img id="qr" alt="QR code d’installation du PWA" width="200" height="200">
+<div><p style="margin-top:0">Lien : <a id="link" href="/inventaire/"></a></p>
+<ol class="mu" style="padding-left:18px;margin:0 0 10px"><li>Scannez ce QR code avec l’appareil photo du téléphone, ou ouvrez le lien.</li><li>Android (Chrome) : menu ⋮ › <i>Installer l’application</i>. iPhone (Safari) : Partager › <i>Sur l’écran d’accueil</i>.</li><li>Ouvrez l’application une première fois en ligne, connectez-vous : les articles et codes sont alors disponibles hors connexion.</li></ol>
+<div class="bar noprint"><button onclick="copyLink()">Copier le lien</button><button class="p" onclick="document.body.classList.add('print-qr');print()">Imprimer le QR</button></div></div></div></section>
+
+<section class="card noprint" id="login-card"><h2>Connexion administrateur</h2>
+<p class="mu" style="margin-top:0">Les tableaux ci-dessous sont réservés au District admin. Utilisez le même compte que dans le rapportage.</p>
+<div class="bar"><select id="account"></select><input id="password" type="password" placeholder="Mot de passe" autocomplete="current-password"><button class="p" onclick="login()">Se connecter</button></div></section>
+
+<div id="admin" hidden class="noprint">
+<section class="card"><div class="bar" style="justify-content:space-between"><h2 style="margin:0">2 · Synchronisation</h2><span><span id="who" class="mu"></span> <button onclick="logout()">Déconnexion</button> <button class="p" onclick="refresh()">🔄 Actualiser</button></span></div><div id="syncstate" class="mu"></div></section>
+
+<section class="card"><h2>3 · Paramètres du PWA</h2><div class="tw"><table><tr><th>Paramètre</th><th>Valeur actuelle</th></tr><tbody id="opt-body"></tbody></table></div>
+<div class="bar" style="margin-top:10px"><label>Alerte avant péremption (mois) <input id="opt-months" type="number" min="1" max="36" style="width:80px"></label><label><input id="opt-req" type="checkbox"> Lot et DLC obligatoires</label><button class="p" onclick="saveSettings()">Enregistrer</button></div></section>
+
+<section class="card"><h2>4 · Programmes du PWA</h2><div class="tw"><table><tr><th>Programme</th><th>Articles</th><th></th></tr><tbody id="prog-body"></tbody></table></div>
+<div class="bar" style="margin-top:10px"><input id="prog-name" placeholder="Nouveau programme"><button class="p" onclick="saveProgram()">＋ Créer</button></div></section>
+
+<section class="card"><h2>5 · Articles pris en compte par le PWA</h2>
+<div class="bar"><select id="art-prog" onchange="renderProducts()"></select><input id="art-q" placeholder="Rechercher (nom, code)…" oninput="renderProducts()" style="flex:1;min-width:160px"><button onclick="newProduct()">＋ Article</button></div>
+<div class="tw" style="margin-top:10px"><table><tr><th>Programme</th><th>Nom / DCI</th><th>Unité</th><th>Prix (FCFA)</th><th>Codes-barres</th><th></th></tr><tbody id="art-body"></tbody></table></div><div id="art-count" class="mu"></div>
+<form id="art-form" hidden onsubmit="return saveProduct(event)" style="margin-top:12px;border-top:1px solid var(--bd);padding-top:12px"><h2 id="art-title">Article</h2>
+<div class="bar"><input id="f-name" placeholder="Nom / DCI" required style="flex:2;min-width:180px"><select id="f-prog"></select><input id="f-unit" placeholder="Unité" style="width:110px"><input id="f-price" type="number" min="0" step="any" placeholder="Prix FCFA" style="width:120px"></div>
+<textarea id="f-codes" rows="4" style="margin-top:8px" required placeholder="Un code par ligne.&#10;Article : CODE&#10;Colis : CODE;COLIS;libellé;facteur&#10;Lot : CODE;LOT;n° de lot;AAAA-MM-JJ"></textarea>
+<div class="bar" style="margin-top:8px"><button class="p">Enregistrer</button><button type="button" onclick="document.getElementById('art-form').hidden=true">Annuler</button></div></form>
+<h2 style="margin-top:16px">Excel</h2><div class="bar"><button class="p" onclick="exportXlsx()">⬇️ Exporter le catalogue (.xlsx)</button><button onclick="document.getElementById('xfile').click()">⬆️ Importer (.xlsx)</button><input id="xfile" type="file" accept=".xlsx,.xls" hidden onchange="importXlsx(this)"></div>
+<p class="mu">Feuilles : <b>Articles</b> (code, designation, programme, unite, prix_fcfa) · <b>Colis</b> (code_article, code_colis, libelle, facteur) · <b>Lots</b> (code_article, code_lot, lot, peremption) · <b>Programmes</b> (programme). L’import ajoute ou met à jour, sans supprimer de codes.</p></section>
+
+<section class="card"><h2>6 · Inventaires des agents</h2>
+<div class="bar"><select id="inv-struct"><option value="">Toutes les structures</option></select><input id="inv-agent" placeholder="Agent"><label>Du <input id="inv-from" type="date"></label><label>Au <input id="inv-to" type="date"></label><select id="inv-valid"><option value="true">Validés</option><option value="">Tous</option><option value="false">Non validés</option></select><button class="p" onclick="loadInventories()">Filtrer</button><button onclick="downloadAll()">⬇️ Télécharger tout (1 onglet par agent)</button></div>
+<div class="tw" style="margin-top:10px"><table><tr><th>Structure</th><th>Agent</th><th>Date</th><th>Statut</th><th>Lignes</th><th>Valeur (FCFA)</th><th></th></tr><tbody id="inv-body"></tbody></table></div>
+<div id="detail" hidden style="margin-top:12px;border-top:1px solid var(--bd);padding-top:12px"><h2 id="detail-title"></h2><div class="tw"><table><tr><th>Programme</th><th>Article</th><th>Code-barres</th><th>Lot</th><th>DLC</th><th>Quantité</th><th>Unité</th><th>Prix</th></tr><tbody id="detail-body"></tbody></table></div></div></section>
+</div>
+</main>
+<script src="/inventaire/options.js"></script>
+</body></html>

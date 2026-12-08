@@ -72,6 +72,19 @@ function installInventoryApi(app, pool) {
         WHERE BTRIM(COALESCE(code.value,''))<>'' AND p.updated_by IS NULL
         ON CONFLICT (barcode) DO NOTHING;
         CREATE TABLE IF NOT EXISTS inventory_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
+        CREATE TABLE IF NOT EXISTS inventory_programs (id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_by BIGINT);
+        CREATE UNIQUE INDEX IF NOT EXISTS inventory_programs_name_idx ON inventory_programs (LOWER(name));
+        ALTER TABLE inventory_products ADD COLUMN IF NOT EXISTS program_id BIGINT REFERENCES inventory_programs(id) ON DELETE SET NULL;
+        ALTER TABLE inventories ADD COLUMN IF NOT EXISTS agent TEXT NOT NULL DEFAULT '';
+        ALTER TABLE inventories ADD COLUMN IF NOT EXISTS validated BOOLEAN NOT NULL DEFAULT TRUE;
+        INSERT INTO inventory_programs (name) SELECT n FROM unnest(ARRAY['PNLP','PNLS','PNLT','PEV','PNN','PNSME','Santé reproductive','Médicaments essentiels']) AS n ON CONFLICT DO NOTHING;
+        INSERT INTO inventory_programs (name) SELECT DISTINCT BTRIM(f.nom_famille) FROM familles f
+            WHERE BTRIM(COALESCE(f.nom_famille,''))<>'' AND f.id IN (SELECT family_id FROM inventory_products WHERE family_id IS NOT NULL) ON CONFLICT DO NOTHING;
+        UPDATE inventory_products p SET program_id=ip.id
+            FROM familles f JOIN inventory_programs ip ON LOWER(ip.name)=LOWER(BTRIM(f.nom_famille))
+            WHERE p.family_id=f.id AND p.program_id IS NULL
+              AND (p.updated_by IS NULL OR NOT EXISTS (SELECT 1 FROM inventory_settings s WHERE s.key='programs_migrated'));
+        INSERT INTO inventory_settings (key,value) VALUES ('programs_migrated','1') ON CONFLICT (key) DO NOTHING;
         INSERT INTO inventory_settings(key,value) VALUES ('expiry_alert_months','3'),('require_lot_expiry','false') ON CONFLICT (key) DO NOTHING;
     `);
 
@@ -105,11 +118,50 @@ function installInventoryApi(app, pool) {
         if (!authenticated(req, res)) return;
         try {
             await ready;
-            const result = await pool.query('SELECT id::text, nom_famille AS name FROM familles ORDER BY nom_famille');
+            const result = await pool.query(`
+                SELECT ip.id::text, ip.name, COUNT(p.id)::int AS product_count
+                FROM inventory_programs ip LEFT JOIN inventory_products p ON p.program_id = ip.id
+                GROUP BY ip.id ORDER BY ip.name`);
             res.set('Cache-Control', 'no-store').json({ ok: true, programs: result.rows });
         } catch (error) {
             console.error('Inventory programs:', error.message);
             fail(res, 'Liste des programmes indisponible.', 500);
+        }
+    });
+
+    // Création / renommage de programmes : District admin uniquement.
+    app.post('/api/inventory/programs', async (req, res) => {
+        if (!admin(req, res)) return;
+        const name = cleanText(req.body?.name, 120);
+        const id = req.body?.id ? Number(req.body.id) : null;
+        if (!name || (id !== null && (!Number.isInteger(id) || id < 1))) return fail(res, 'Nom de programme invalide.');
+        try {
+            await ready;
+            const same = await pool.query('SELECT id FROM inventory_programs WHERE LOWER(name)=LOWER($1) AND ($2::bigint IS NULL OR id<>$2)', [name, id]);
+            if (same.rowCount) return fail(res, 'Ce programme existe déjà.', 409);
+            const saved = id
+                ? await pool.query('UPDATE inventory_programs SET name=$1, updated_at=NOW(), updated_by=$3 WHERE id=$2 RETURNING id::text, name', [name, id, req.clinicalActor.id])
+                : await pool.query('INSERT INTO inventory_programs (name, updated_by) VALUES ($1,$2) RETURNING id::text, name', [name, req.clinicalActor.id]);
+            if (!saved.rowCount) return fail(res, 'Programme introuvable.', 404);
+            res.json({ ok: true, program: saved.rows[0] });
+        } catch (error) {
+            console.error('Inventory program save:', error.message);
+            fail(res, 'Enregistrement du programme impossible.', 500);
+        }
+    });
+
+    // Suppression : les articles du programme sont conservés, sans programme.
+    app.delete('/api/inventory/programs/:id', async (req, res) => {
+        if (!admin(req, res)) return;
+        const id = Number(req.params.id);
+        if (!Number.isInteger(id) || id < 1) return fail(res, 'Identifiant invalide.');
+        try {
+            await ready;
+            const done = await pool.query('DELETE FROM inventory_programs WHERE id=$1', [id]);
+            res.json({ ok: true, deleted: done.rowCount });
+        } catch (error) {
+            console.error('Inventory program delete:', error.message);
+            fail(res, 'Suppression du programme impossible.', 500);
         }
     });
 
@@ -118,18 +170,18 @@ function installInventoryApi(app, pool) {
         try {
             await ready;
             const result = await pool.query(`
-                SELECT p.id::text, p.name, p.unit, p.family_id::text,
-                       COALESCE(f.nom_famille, 'Non renseigné') AS program_name,
+                SELECT p.id::text, p.name, p.unit, p.program_id::text AS family_id, p.program_id::text AS program_id,
+                       COALESCE(ip.name, 'Non renseigné') AS program_name,
                        p.unit_price_fcfa::text,
                        COALESCE(array_agg(b.barcode ORDER BY b.barcode)
                            FILTER (WHERE b.barcode IS NOT NULL), ARRAY[]::text[]) AS barcodes,
                        COALESCE(jsonb_agg(jsonb_build_object('code',b.barcode,'factor',b.factor::text,'label',b.label,'type',b.barcode_type,'lot_number',b.lot_number,'expiry_date',b.expiry_date::text) ORDER BY b.barcode)
                            FILTER (WHERE b.barcode IS NOT NULL), '[]'::jsonb) AS barcode_details
                 FROM inventory_products p
-                LEFT JOIN familles f ON f.id = p.family_id
+                LEFT JOIN inventory_programs ip ON ip.id = p.program_id
                 LEFT JOIN inventory_barcodes b ON b.product_id = p.id
-                GROUP BY p.id, f.nom_famille
-                ORDER BY f.nom_famille, p.name
+                GROUP BY p.id, ip.name
+                ORDER BY ip.name, p.name
             `);
             res.set('Cache-Control', 'no-store').json({ ok: true, products: result.rows });
         } catch (error) {
@@ -155,25 +207,25 @@ function installInventoryApi(app, pool) {
                 const id = String(item?.id || '');
                 const name = cleanText(item?.name);
                 const unit = cleanText(item?.unit, 80);
-                const familyId = item?.family_id ? Number(item.family_id) : null;
+                const familyId = (item?.program_id ?? item?.family_id) ? Number(item.program_id ?? item.family_id) : null;
                 const price = Number(item?.unit_price_fcfa ?? 0);
                 const barcodes = [...new Set((Array.isArray(item?.barcodes) ? item.barcodes : [])
                     .map(code => cleanText(code, 120)).filter(Boolean))];
                 if (!validId(id) || !name || (familyId !== null && (!Number.isInteger(familyId) || familyId < 1)) || !Number.isFinite(price) || price < 0 || barcodes.length > 300) throw Object.assign(new Error('Produit ou code-barres invalide.'), { status: 400 });
                 if (isAdmin) {
                     await client.query(`
-                        INSERT INTO inventory_products (id, name, unit, family_id, unit_price_fcfa, updated_at, updated_by)
-                        VALUES ($1, $2, $3, $4, $5, NOW(), $6)
+                        INSERT INTO inventory_products (id, name, unit, program_id, unit_price_fcfa, updated_at, updated_by)
+                        VALUES ($1, $2, $3, (SELECT id FROM inventory_programs WHERE id=$4::bigint), $5, NOW(), $6)
                         ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, unit=EXCLUDED.unit,
-                            family_id=EXCLUDED.family_id, unit_price_fcfa=EXCLUDED.unit_price_fcfa,
+                            program_id=EXCLUDED.program_id, unit_price_fcfa=EXCLUDED.unit_price_fcfa,
                             updated_at=NOW(), updated_by=EXCLUDED.updated_by
                     `, [id, name, unit, familyId, price, req.clinicalActor.id]);
                 } else {
                     await client.query(`
-                        INSERT INTO inventory_products (id, name, unit, family_id, unit_price_fcfa, updated_at, updated_by)
-                        VALUES ($1, $2, $3, $4, $5, NOW(), $6) ON CONFLICT (id) DO NOTHING
+                        INSERT INTO inventory_products (id, name, unit, program_id, unit_price_fcfa, updated_at, updated_by)
+                        VALUES ($1, $2, $3, (SELECT id FROM inventory_programs WHERE id=$4::bigint), $5, NOW(), $6) ON CONFLICT (id) DO NOTHING
                     `, [id, name, unit, familyId, price, req.clinicalActor.id]);
-                    const existing = (await client.query('SELECT name, unit, family_id, unit_price_fcfa FROM inventory_products WHERE id=$1', [id])).rows[0];
+                    const existing = (await client.query('SELECT name, unit, program_id AS family_id, unit_price_fcfa FROM inventory_products WHERE id=$1', [id])).rows[0];
                     if (existing.name !== name || existing.unit !== unit || Number(existing.family_id) !== Number(familyId) || Number(existing.unit_price_fcfa) !== price) throw Object.assign(new Error('La modification des articles est réservée au District admin.'), { status: 403 });
                 }
                 productCount++;
@@ -263,18 +315,23 @@ function installInventoryApi(app, pool) {
         try {
             await ready;
             const structure = cleanText(req.query.structure, 200);
+            const agent = cleanText(req.query.agent, 120);
+            const validated = req.query.validated === 'true' ? true : req.query.validated === 'false' ? false : null;
             const from = req.query.from ? validDate(req.query.from) : null;
             const to = req.query.to ? validDate(req.query.to) : null;
             if ((req.query.from && !from) || (req.query.to && !to)) return fail(res, 'Date de filtre invalide.');
             const result = await pool.query(`
-                SELECT i.id::text, i.structure, i.inventory_date::text, i.updated_at,
-                       COUNT(l.id)::int AS line_count
+                SELECT i.id::text, i.structure, i.agent, i.validated, i.inventory_date::text, i.updated_at,
+                       COUNT(l.id)::int AS line_count,
+                       COALESCE(SUM(l.quantity * l.unit_price_fcfa), 0)::text AS total_value_fcfa
                 FROM inventories i LEFT JOIN inventory_lines l ON l.inventory_id=i.id
                 WHERE ($1 = '' OR i.structure = $1)
+                  AND ($4 = '' OR i.agent = $4)
+                  AND ($5::boolean IS NULL OR i.validated = $5::boolean)
                   AND ($2::date IS NULL OR i.inventory_date >= $2::date)
                   AND ($3::date IS NULL OR i.inventory_date <= $3::date)
                 GROUP BY i.id ORDER BY i.inventory_date DESC, i.updated_at DESC LIMIT 500
-            `, [structure, from, to]);
+            `, [structure, from, to, agent, validated]);
             res.set('Cache-Control', 'no-store').json({ ok: true, inventories: result.rows });
         } catch (error) {
             console.error('Inventory list:', error.message);
@@ -288,7 +345,7 @@ function installInventoryApi(app, pool) {
         try {
             await ready;
             const [header, lines] = await Promise.all([
-                pool.query('SELECT id::text, structure, inventory_date::text, updated_at FROM inventories WHERE id=$1', [req.params.id]),
+                pool.query('SELECT id::text, structure, agent, validated, inventory_date::text, updated_at FROM inventories WHERE id=$1', [req.params.id]),
                 pool.query('SELECT id::text, product_id::text, product_name, unit, barcode, lot, expiry_date::text, quantity::text, family_id::text, program_name, unit_price_fcfa::text FROM inventory_lines WHERE inventory_id=$1 ORDER BY product_name, lot', [req.params.id])
             ]);
             if (!header.rowCount) return fail(res, 'Inventaire introuvable.', 404);
@@ -310,13 +367,13 @@ function installInventoryApi(app, pool) {
             await ready;
             await client.query('BEGIN');
             const savedHeader = await client.query(`
-                INSERT INTO inventories (id, structure, inventory_date, created_by, updated_at)
-                VALUES ($1,$2,$3,$4,NOW())
+                INSERT INTO inventories (id, structure, inventory_date, created_by, updated_at, agent, validated)
+                VALUES ($1,$2,$3,$4,NOW(),$6,$7)
                 ON CONFLICT (id) DO UPDATE SET structure=EXCLUDED.structure,
-                    inventory_date=EXCLUDED.inventory_date, updated_at=NOW()
+                    inventory_date=EXCLUDED.inventory_date, updated_at=NOW(), agent=EXCLUDED.agent, validated=EXCLUDED.validated
                 WHERE $5::boolean OR inventories.created_by=EXCLUDED.created_by
                 RETURNING id
-            `, [item.id, cleanText(item.structure), item.date, req.clinicalActor.id, req.clinicalActor.role === 'ADMIN']);
+            `, [item.id, cleanText(item.structure), item.date, req.clinicalActor.id, req.clinicalActor.role === 'ADMIN', cleanText(item.agent, 120), item.validated !== false]);
             if (!savedHeader.rowCount) throw Object.assign(new Error('Cet inventaire appartient à un autre compte.'), { status: 403 });
             await client.query('DELETE FROM inventory_lines WHERE inventory_id=$1', [item.id]);
             const lotSetting = (await client.query("SELECT value FROM inventory_settings WHERE key='require_lot_expiry'")).rows[0]?.value === 'true';
