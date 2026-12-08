@@ -7,11 +7,11 @@ const remoteError = message => Object.assign(new Error(message), { status:502 })
 function reader(fetcher = fetch, env = process.env) {
     const jar = new Map();
     let signedIn;
-    async function request(address, init={}) {
+    async function request(address, init={}, timeout=15000) {
         if(new URL(address).origin!==origin)throw remoteError('Adresse PNLS-CI inattendue.');
         const headers = new Headers(init.headers);
         if(jar.size)headers.set('Cookie',[...jar.values()].join('; '));
-        const response=await fetcher(address,{...init,headers,redirect:'manual',signal:AbortSignal.timeout(15000)});
+        const response=await fetcher(address,{...init,headers,redirect:'manual',signal:AbortSignal.timeout(timeout)});
         const raw=response.headers.getSetCookie?.() || response.headers.get('set-cookie')?.split(/,(?=\s*[^=;,\s]+=)/) || [];
         for(const cookie of raw){
             const pair=cookie.split(';')[0].trim();
@@ -52,7 +52,7 @@ function reader(fetcher = fetch, env = process.env) {
         if(!address)throw remoteError('Structure ou période PNLS-CI inconnue.');
         signedIn??=authenticate();
         await signedIn;
-        const response=await request(address);
+        const response=await request(address,{},90000);
         if(!response.ok||!response.headers.get('content-disposition')?.toLowerCase().includes('.xlsx')){
             throw remoteError('PNLS-CI n’a pas fourni de classeur Excel. Vérifiez la connexion et les droits.');
         }
