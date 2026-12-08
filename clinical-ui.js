@@ -828,7 +828,7 @@
    target=state;
    const {mois,annee}=target.context;
    $('clinical-sync-period').textContent=target.structure.nom_entite+' · '+mois+'/'+annee;
-   code.value=/^[0-9]{5}$/.test(target.structure.code_structure||'')?target.structure.code_structure:'';
+   code.value=/^[0-9]{5}$/.test(target.context.code_dhis2||'')?target.context.code_dhis2:'';
    action.value='import-all';
    form.hidden=false;
    updateAction();
