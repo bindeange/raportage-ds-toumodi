@@ -90,7 +90,7 @@ function reader(fetcher = fetch, env = process.env) {
         }
         const previous=await readReport();
         if(previous.imports.length||!['missing','never'].includes(previous.row.status)){
-            throw Object.assign(new Error('Un rapport existe déjà sur Bluesquare pour cette période. Consultez-le dans Validation District.'),{status:409});
+            throw Object.assign(new Error('Un rapport existe déjà sur Bluesquare pour cette période. Consultez-le dans Validation District.'),{status:409,remoteExists:true});
         }
         const page=await request(uploadPage);
         const csrf=page.ok&&(await page.text()).match(/<input\b[^>]*\bname=["']csrfmiddlewaretoken["'][^>]*>/i)?.[0]
