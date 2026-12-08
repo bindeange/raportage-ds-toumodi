@@ -55,7 +55,7 @@
   <section id="clinical-tab-lost" role="tabpanel" hidden><div class="section-heading"><h3>Perdus de vue</h3><p>Patients sans traitement en cours (rendez-vous dépassé, aucune nouvelle dispensation depuis). Les décès et les codes AES/Mobile/PrEP sont exclus de cette liste.</p></div><div id="lost-table"></div></section>
   <section id="clinical-tab-errors" role="tabpanel" hidden><div class="section-heading"><h3>Codes en erreur</h3><p>Code attendu : 5 chiffres / 2 caractères / 2 chiffres / 5 chiffres (ex. 22325/56/78/90123), un « e » final pour l’enfant d’une patiente (ex. …/90123e), ou les codes AES / MOBILE / PREP. Ces fiches sont conservées ; seul le format du code est signalé.</p></div><div id="errors-table"></div></section>
   <section id="clinical-tab-pivot" role="tabpanel" hidden><h3>Composer le tableau de file active</h3><p>Combinez les critères en lignes et en colonnes. Seules les combinaisons présentes apparaissent.</p><div class="pivot-controls"><fieldset><legend>Critères en lignes</legend>${Object.entries(F.dimensions).map(([k,l])=>`<label><input type="checkbox" name="pivot-row" value="${k}" ${k==='regime'?'checked':''}>${l}</label>`).join('')}</fieldset><label>Colonnes<select id="pivot-column">${Object.entries(F.dimensions).map(([k,l])=>`<option value="${k}" ${k==='sexe'?'selected':''}>${l}</option>`).join('')}</select></label><label>Population<select id="pivot-population"><option value="active">File active</option><option value="all">Tous les patients connus</option>${d?'':'<option value="monthly">Fiches du mois</option>'}</select></label><label>Tranche d’âge<select id="pivot-age"><option value="">Toutes</option><optgroup label="Grandes classes">${F.ageClassLabels.map(l=>`<option>${esc(l)}</option>`).join('')}</optgroup><optgroup label="Tranches de 5 ans">${[...F.ageBandLabels,F.ageMissing].map(l=>`<option>${esc(l)}</option>`).join('')}</optgroup></select></label><label>Sexe<select id="pivot-sex"><option value="">Tous</option><option>Masculin</option><option>Féminin</option><option>Non renseigné</option></select></label></div><div class="table-scroll" id="pivot-table" aria-live="polite"></div></section>
-  ${d?'':`<section id="clinical-tab-summary" role="tabpanel" hidden><h3>Synthèse mensuelle</h3><div class="table-scroll">${window.renderClinicalSummary?renderClinicalSummary(state.summary):''}</div><h3>Fiches à compléter</h3>${table(['Code patient','Points à compléter','Action'],state.issues.map(x=>`<tr><td>${esc(x.row.patient_code)}</td><td>${esc(x.reasons.join(' ; '))}</td><td>${editButton(x.row.patient_code)}</td></tr>`).join('')||'<tr><td colspan="3">Aucune fiche signalée.</td></tr>')}<button id="clinical-validate" class="primary-action" ${!state.rows.length||state.issues.length?'disabled':''}>Valider la file active du mois</button><p class="muted">Toute modification remet le rapport en brouillon.</p></section>`}
+  ${d?'':`<section id="clinical-tab-summary" role="tabpanel" hidden><h3>Synthèse mensuelle</h3><div class="table-scroll">${window.renderClinicalSummary?renderClinicalSummary(state.summary):''}</div><h3>Fiches à compléter</h3>${table(['Code patient','Points à compléter','Action'],state.issues.map(x=>`<tr><td>${esc(x.row.patient_code)}</td><td>${esc(x.reasons.join(' ; '))}</td><td>${editButton(x.row.patient_code)}</td></tr>`).join('')||'<tr><td colspan="3">Aucune fiche signalée.</td></tr>')}<button id="clinical-validate" class="primary-action" ${!state.rows.length||state.pnls_review?.length?'disabled':''}>Valider la file active du mois</button><p class="muted">Les informations manquantes restent visibles après validation.</p></section>`}
   <dialog id="import-dialog"><div class="section-heading"><h2>Importer un tableau de dispensation</h2><button type="button" id="import-close">Fermer</button></div><p>Pour les structures à file active élevée : téléchargez un tableau, complétez-le hors ligne, puis importez-le. Chaque ligne met à jour un patient déjà connu (même code) ou crée une nouvelle inclusion (code inconnu). Une cellule laissée vide ne modifie pas l'information déjà enregistrée pour ce patient. La colonne « Periode » du fichier n'est pas utilisée : l'import se fait dans la période actuellement sélectionnée. Les codes AES, MOBILE et PREP peuvent se répéter.</p><div class="import-downloads"><button type="button" id="import-template">Télécharger le modèle vierge</button><button type="button" id="import-export">Télécharger la liste actuelle (modifiable)</button></div><label>Fichier à importer (.xlsx)<input type="file" id="import-file" accept=".xlsx"></label><div class="form-actions"><button type="button" id="import-analyze" class="primary-action">Analyser le fichier</button></div><div id="import-summary" aria-live="polite"></div><p id="import-error" class="portal-error" role="alert"></p></dialog>
   <dialog id="patient-dialog"><form id="patient-form"><div class="section-heading"><h2 id="patient-title"></h2><button type="button" id="patient-close">Fermer</button></div><p id="patient-context"></p><div id="patient-fields" class="patient-fields"></div><p id="patient-error" class="portal-error" role="alert"></p><div class="form-actions"><button type="button" id="patient-cancel">Annuler</button><button type="submit" id="patient-save" class="primary-action">Enregistrer</button></div></form></dialog>
   <dialog id="recode-dialog"><form id="recode-form"><div class="section-heading"><h2>Corriger le code patient</h2><button type="button" id="recode-close">Fermer</button></div><p id="recode-context"></p><label>Nouveau code<input id="recode-new" type="text" maxlength="150" required placeholder="22325/56/78/90123"></label><p class="muted">Le code est corrigé sur tout l’historique de la structure (tous les mois), pas seulement le mois en cours.</p><p id="recode-error" class="portal-error" role="alert"></p><div class="form-actions"><button type="button" id="recode-cancel">Annuler</button><button type="submit" class="primary-action">Enregistrer</button></div></form></dialog>`;
@@ -336,7 +336,7 @@
   host.innerHTML=`
    <h4>${last?'Dernier registre enregistré':'Dispensations enregistrées'} · ${esc(last?.mois??current.context.mois)}/${esc(last?.annee??current.context.annee)}</h4>
    ${last?'<button type="button" id="arv-disp-open-period">Ouvrir ce mois</button>':''}
-   <p>${pending?'Import Bluesquare en attente de validation.':'Les dates les plus récentes sont affichées en premier.'}</p>
+   <p>${pending?(current.status==='VALIDE'&&!last?'Rapport validé. Les fiches à compléter restent modifiables.':'Import Bluesquare en attente de validation.'):'Les dates les plus récentes sont affichées en premier.'}</p>
    <div class="portal-filters">
     <label>Recherche<input type="search" id="arv-disp-search" placeholder="Code, date ou motif"></label>
     <label>Statut<select id="arv-disp-filter">
@@ -348,11 +348,11 @@
    </div>
    <div id="arv-disp-grid"></div>
    <div class="pagination"><button id="arv-disp-prev" type="button">Précédent</button><span id="arv-disp-page"></span><button id="arv-disp-next" type="button">Suivant</button></div>
-   ${editableNow?'<button type="button" class="primary-action" id="arv-disp-validate">Valider le registre corrigé</button>':''}
+   ${editableNow?'<button type="button" class="primary-action" id="arv-disp-validate">Valider ou actualiser le registre</button>':''}
    <button type="button" id="arv-validation-export">Télécharger le rapport de validation Excel</button>
    ${editableNow?`<form id="arv-validation-import" class="portal-filters">
     <label>Rapport corrigé (.xlsx)<input id="arv-validation-file" type="file" accept=".xlsx" required></label>
-    <label><input id="arv-validation-on-import" type="checkbox"> Valider si toutes les fiches sont corrigées</label>
+    <label><input id="arv-validation-on-import" type="checkbox"> Valider le registre après l’import</label>
     <button type="submit">Importer les corrections</button>
    </form>`:''}
    <p id="arv-disp-feedback" role="status"></p>
@@ -443,21 +443,20 @@
      validate:$('arv-validation-on-import').checked,file_base64:await fileToBase64($('arv-validation-file').files[0])});
     await refresh('arv');
     const notice=$('arv-disp-feedback');
-    if(notice)notice.textContent=result.validated?'Corrections importées. Registre validé dans le portail.':
+    if(notice)notice.textContent=result.validated?'Corrections importées. Registre validé. '+result.remaining+' fiche(s) restent à compléter.':
      result.checked+' fiche(s) vérifiée(s). '+result.remaining+' à corriger. Le rapport reste en attente.';
    }catch(error){feedback.textContent=error.message;}
    finally{submit.disabled=false;}
   };
   const validate=$('arv-disp-validate');
   if(validate){
-   validate.disabled=rows.some(row=>row.problem);
-   if(validate.disabled)feedback.textContent='Corrigez les fiches signalées avant de valider le registre.';
+   if(rows.some(row=>row.problem))feedback.textContent='Vous pouvez valider maintenant et compléter les fiches signalées plus tard.';
    validate.onclick=async()=>{
     validate.disabled=true;
     try{
-     await api('pnls/review',{...current.context,revision:current.revision,action:'validate'});
+     const result=await api('pnls/review',{...current.context,revision:current.revision,action:'validate'});
      await refresh('arv');
-     if($('arv-disp-feedback'))$('arv-disp-feedback').textContent='Registre validé.';
+     if($('arv-disp-feedback'))$('arv-disp-feedback').textContent='Registre validé. '+result.remaining+' fiche(s) restent à compléter.';
     }catch(error){feedback.textContent=error.message;validate.disabled=false;}
    };
   }
@@ -791,10 +790,10 @@
    code.disabled=!exporting;
    code.required=exporting;
    const missingStructure=['import','export'].includes(action.value)&&target?.district;
-   submit.disabled=busy||missingStructure||(exporting&&(!target?.rows.length||target.issues.length>0));
+   submit.disabled=busy||missingStructure||(exporting&&(!target?.rows.length||!!target.pnls_review?.length&&target.status!=='VALIDE'));
    submit.textContent=action.value==='export-all'?'Envoyer les rapports validés':exporting?'Valider et envoyer':'Importer en brouillon';
    status.textContent=missingStructure?'Sélectionnez une structure dans la File active pour cette action.'
-    :exporting&&submit.disabled?'Le rapport doit contenir des fiches complètes avant l’export.':'';
+    :exporting&&submit.disabled?'Validez le registre importé dans Dispensations ARV avant l’envoi.':'';
    results.replaceChildren();
    transfer.hidden=true;
   };
@@ -877,7 +876,7 @@
    }catch(error){status.textContent=error.message;if(exporting)transfer.hidden=false;}
    finally{
     busy=close.disabled=action.disabled=false;
-    submit.disabled=!target||(!all&&!sendAll&&target.district)||(exporting&&(!target.rows.length||target.issues.length>0));
+    submit.disabled=!target||(!all&&!sendAll&&target.district)||(exporting&&(!target.rows.length||!!target.pnls_review?.length&&target.status!=='VALIDE'));
    }
   };
  }
