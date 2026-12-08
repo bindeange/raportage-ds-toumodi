@@ -47,7 +47,7 @@ function reader(fetcher = fetch, env = process.env) {
             throw remoteError('Le serveur PNLS-CI demande une étape de connexion supplémentaire.');
         }
     }
-    return async function download(id,month,year){
+    async function download(id,month,year){
         const address=url(id,month,year);
         if(!address)throw remoteError('Structure ou période PNLS-CI inconnue.');
         signedIn??=authenticate();
@@ -67,5 +67,68 @@ function reader(fetcher = fetch, env = process.env) {
         if(buffer[0]!==0x50||buffer[1]!==0x4b)throw remoteError('Le fichier PNLS-CI reçu est illisible.');
         return buffer;
     };
+    async function transfer(id, month, year, workbook, filename){
+        if(!url(id,month,year))throw remoteError('Structure ou période Bluesquare inconnue.');
+        signedIn??=authenticate();
+        await signedIn;
+        const period=year+'-'+String(month).padStart(2,'0');
+        const uploadPage=origin+'/active_list/upload/';
+        const validationPage=origin+'/active_list/validation/';
+        async function json(address,init){
+            const response=await request(address,init);
+            if(!response.ok||!response.headers.get('content-type')?.includes('application/json')){
+                throw remoteError('Bluesquare a refusé la demande. Vérifiez les droits du compte.');
+            }
+            return response.json();
+        }
+        async function readReport(){
+            const data=await json(origin+'/active_list/validation_detail_api/'+id+'/'+period+'/');
+            if(String(data?.org_unit?.id)!==id||data.month!==period||!data.row||!Array.isArray(data.imports)){
+                throw remoteError('Bluesquare n’a pas confirmé la structure et la période.');
+            }
+            return data;
+        }
+        const previous=await readReport();
+        if(previous.imports.length||!['missing','never'].includes(previous.row.status)){
+            throw Object.assign(new Error('Un rapport existe déjà sur Bluesquare pour cette période. Consultez-le dans Validation District.'),{status:409});
+        }
+        const page=await request(uploadPage);
+        const csrf=page.ok&&(await page.text()).match(/<input\b[^>]*\bname=["']csrfmiddlewaretoken["'][^>]*>/i)?.[0]
+            ?.match(/\bvalue=["']([a-z0-9]+)["']/i)?.[1];
+        if(!csrf)throw remoteError('Le compte Bluesquare du serveur doit avoir accès au formulaire de dépôt.');
+        const form=new FormData();
+        form.set('csrfmiddlewaretoken',csrf);
+        form.set('org_unit_id',id);
+        form.set('period',period);
+        form.set('bypass','');
+        form.set('file',new Blob([workbook],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),filename);
+        try{
+            const uploaded=await json(uploadPage,{method:'POST',body:form,headers:{Origin:origin,Referer:uploadPage,'X-Requested-With':'XMLHttpRequest'}});
+            if(typeof uploaded?.message!=='string'||!uploaded.message.trim())throw remoteError('Dépôt non confirmé.');
+        }catch{
+            throw remoteError('Dépôt non confirmé par Bluesquare. Vérifiez l’historique avant de réessayer.');
+        }
+        try{
+            const received=await readReport();
+            if(received.imports.length!==1||received.imports[0].source!=='Excel')return {status:'check_remote'};
+            if(received.row.status==='validated')return {status:'validated'};
+            const csrfCookie=jar.get('csrftoken')?.slice('csrftoken='.length);
+            if(received.can_validate!==true||!csrfCookie||!['pending','new_data'].includes(received.row.status)){
+                return {status:'submitted'};
+            }
+            const approval=await request(origin+'/active_list/validation_submit_api/',{
+                method:'POST',
+                headers:{'Content-Type':'application/json','X-CSRFToken':csrfCookie,Origin:origin,Referer:validationPage},
+                body:JSON.stringify({org_unit_id:Number(id),level:'DISTRICT',month:period,status:'OK',comment:''})
+            });
+            if(!approval.ok)return {status:'submitted'};
+            const verified=await readReport();
+            return {status:verified.row.status==='validated'?'validated':'submitted'};
+        }catch{
+            return {status:'check_remote'};
+        }
+    }
+    download.transfer=transfer;
+    return download;
 }
 module.exports={reader};
