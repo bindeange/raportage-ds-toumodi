@@ -597,7 +597,8 @@
     <p id="clinical-sync-period"></p>
     <form id="clinical-sync-form">
      <label>Action<select id="clinical-sync-action">
-      <option value="import">Importer les dispensations de Bluesquare</option>
+      <option value="import-all">Importer toutes les structures du district</option>
+      <option value="import">Importer la structure sélectionnée</option>
       <option value="export">Valider et envoyer les dispensations vers Bluesquare</option>
      </select></label>
      <label id="clinical-sync-code-label" hidden>Code ETS sur Bluesquare
@@ -606,6 +607,7 @@
      <button type="submit" id="clinical-sync-submit">Continuer</button>
     </form>
     <p id="clinical-sync-status" role="status"></p>
+    <div id="clinical-sync-results"></div>
     <div id="clinical-sync-access" hidden>
      <a href="https://dashboard.render.com/" target="_blank" rel="noopener noreferrer">Configurer les accès Bluesquare sur Render</a>
     </div>
@@ -618,15 +620,42 @@
   const dialog=$('clinical-sync-dialog'), form=$('clinical-sync-form'), action=$('clinical-sync-action');
   const code=$('clinical-sync-code'), submit=$('clinical-sync-submit'), close=$('clinical-sync-close');
   const status=$('clinical-sync-status'), access=$('clinical-sync-access'), transfer=$('clinical-sync-transfer');
+  const results=$('clinical-sync-results');
   let target,busy=false;
+  function showSyncResults(rows,month,year){
+   const labels={
+    imported:'Importée et validée',existing:'Rapport déjà enregistré',
+    not_transmitted:'Aucun rapport transmis',unmapped:'Correspondance Bluesquare manquante',
+    error:'Import impossible'
+   };
+   results.innerHTML=rows.map(row=>{
+    const name=esc(row.structure);
+    const label=esc(labels[row.status]||row.status);
+    if(row.status!=='needs_correction')return `<p><strong>${name}</strong> · ${label}${row.count?' · '+esc(row.count)+' fiche(s)':''}${row.message?' · '+esc(row.message):''}</p>`;
+    const url=window.PnlsDownloads.url(row.pnls_id,month,year);
+    const reasons=new Map();
+    for(const error of row.errors)reasons.set(error.reason,(reasons.get(error.reason)||0)+1);
+    const breakdown=[...reasons].sort((a,b)=>b[1]-a[1]).map(([reason,count])=>
+     `<li>${count} · ${esc(reason)}</li>`).join('');
+    return `<details ${rows.length===1?'open':''}><summary><strong>${name}</strong> · ${row.errors.length} fiche(s) à corriger</summary>
+     <p>Corrigez le registre sur Bluesquare, puis relancez l’import. Les numéros correspondent aux lignes du classeur.</p>
+     ${url?`<p><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">Télécharger le registre source sur Bluesquare</a></p>`:''}
+     <ul>${breakdown}</ul>
+     ${errorTable(row.errors)}
+    </details>`;
+   }).join('');
+  }
   const updateAction=()=>{
    const exporting=action.value==='export';
    $('clinical-sync-code-label').hidden=!exporting;
    code.disabled=!exporting;
    code.required=exporting;
-   submit.disabled=busy||(exporting&&(!target?.rows.length||target.issues.length>0));
+   const missingStructure=action.value!=='import-all'&&target?.district;
+   submit.disabled=busy||missingStructure||(exporting&&(!target?.rows.length||target.issues.length>0));
    submit.textContent=exporting?'Valider et envoyer':'Importer et valider';
-   status.textContent=exporting&&submit.disabled?'Le rapport doit contenir des fiches complètes avant l’export.':'';
+   status.textContent=missingStructure?'Sélectionnez une structure dans la File active pour cette action.'
+    :exporting&&submit.disabled?'Le rapport doit contenir des fiches complètes avant l’export.':'';
+   results.replaceChildren();
    transfer.hidden=true;
   };
   action.onchange=updateAction;
@@ -637,19 +666,20 @@
    form.hidden=true;
    $('clinical-sync-period').textContent='';
    dialog.showModal();
-   if(!state||state.district){status.textContent='Sélectionnez une structure et un mois dans la File active.';return;}
+   if(!state){status.textContent='Sélectionnez un mois dans la File active et attendez le chargement.';return;}
    target=state;
    const {mois,annee}=target.context;
    $('clinical-sync-period').textContent=target.structure.nom_entite+' · '+mois+'/'+annee;
    code.value=/^[0-9]{5}$/.test(target.structure.code_structure||'')?target.structure.code_structure:'';
-   action.value=target.rows.length?'export':'import';
+   action.value='import-all';
    form.hidden=false;
    updateAction();
   };
   form.onsubmit=async event=>{
    event.preventDefault();
    if(busy||!target||submit.disabled)return;
-   const exporting=action.value==='export', context=target.context;
+   const exporting=action.value==='export', all=action.value==='import-all', context=target.context;
+   results.replaceChildren();
    busy=submit.disabled=close.disabled=action.disabled=true;
    access.hidden=transfer.hidden=true;
    status.textContent='Vérification des accès Bluesquare…';
@@ -662,15 +692,18 @@
     }
     if(!exporting){
      status.textContent='Import des dispensations et validation du rapport…';
-     const result=await api('pnls/sync-month',context);
-     if(result.status==='imported'){
-      await refresh('arv');
+     const {mois,annee}=context;
+     const result=await api('pnls/sync-month',all?{mois,annee}:context);
+     const rows=all?result.results:[{...result,structure:target.structure.nom_entite}];
+     const imported=rows.filter(row=>row.status==='imported').length;
+     if(imported){
+      await refresh(all?undefined:'arv');
       target=state;
-      status.textContent=result.count+' fiche(s) importée(s) et validée(s).';
-     }else status.textContent={
-      existing:'Un rapport existe déjà pour cette structure et ce mois. Cliquez sur « Voir la dispensation » pour le consulter.',
-      not_transmitted:'Aucune dispensation transmise sur Bluesquare pour ce mois.'
-     }[result.status]||result.message||'Import impossible.';
+     }
+     const blocked=rows.filter(row=>row.status==='needs_correction').length;
+     status.textContent=imported+' structure(s) importée(s) et validée(s) sur '+rows.length+'.'+
+      (blocked?' Ouvrez le détail des '+blocked+' structure(s) à corriger ci-dessous.':'');
+     showSyncResults(rows,mois,annee);
      return;
     }
     if($('arv-quick-rows')?.querySelector('[data-pending]')){
@@ -695,7 +728,7 @@
    }catch(error){status.textContent=error.message;if(exporting)transfer.hidden=false;}
    finally{
     busy=close.disabled=action.disabled=false;
-    submit.disabled=!target||(exporting&&(!target.rows.length||target.issues.length>0));
+    submit.disabled=!target||(!all&&target.district)||(exporting&&(!target.rows.length||target.issues.length>0));
    }
   };
  }

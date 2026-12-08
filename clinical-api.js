@@ -420,12 +420,18 @@ function evaluateImport(rawRows,known,monthlyRows,opts,m,y,origin){
    }
   }
   let count=0;
-  await mutate({...req,body:{code_dhis2:key,mois:m,annee:y,revision:0}},(target,records)=>{
-   const {ready,errors}=evaluateImport(parsed.rows,model.snapshot(records,m,y),[],opts,m,y,'submitted');
-   if(errors.length||!ready.length)throw fail(errors.length+' fiche(s) PNLS-CI à corriger avant import.',409);
-   target.rows_json=ready.map(({row})=>({...row,code_dhis2:key,mois:m,annee:y,updated_at:new Date().toISOString()}));
-   target.status='VALIDE';count=ready.length;
-  });
+  try{
+   await mutate({...req,body:{code_dhis2:key,mois:m,annee:y,revision:0}},(target,records)=>{
+    const {ready,errors}=evaluateImport(parsed.rows,model.snapshot(records,m,y),[],opts,m,y,'submitted');
+    if(errors.length)throw Object.assign(fail('Le registre contient des fiches à corriger.',409),{importErrors:errors});
+    if(!ready.length)throw fail('Aucune fiche à importer dans ce registre.',409);
+    target.rows_json=ready.map(({row})=>({...row,code_dhis2:key,mois:m,annee:y,updated_at:new Date().toISOString()}));
+    target.status='VALIDE';count=ready.length;
+   });
+  }catch(error){
+   if(!error.importErrors)throw error;
+   return {status:'needs_correction',errors:error.importErrors,pnls_id:id};
+  }
   return {status:'imported',count};
  }
  // Triggered only by the explicit ARV entry point and by the district synchronization button.
