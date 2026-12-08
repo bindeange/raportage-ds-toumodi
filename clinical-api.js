@@ -340,6 +340,11 @@ function evaluateImport(rawRows,known,monthlyRows,opts,m,y,origin){
   if(others.length)throw fail('Cet identifiant PNLS-CI est déjà rattaché à un autre code DHIS2.',409);
   return id;
  }
+ app.get('/api/clinical/pnls/access',route(async(req,res)=>{
+  if(req.clinicalActor.role!=='ADMIN')throw fail('Accès district requis.',403);
+  res.json({ok:true,configured:Boolean(process.env.PNLS_SESSION_COOKIE?.trim()||
+   (process.env.PNLS_USERNAME?.trim()&&process.env.PNLS_PASSWORD))});
+ }));
  app.get('/api/clinical/pnls/links',route(async(req,res)=>{
   const actor=req.clinicalActor;
   if(actor.role!=='ADMIN')throw fail('Accès district requis.',403);
