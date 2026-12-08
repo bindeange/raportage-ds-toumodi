@@ -735,7 +735,7 @@
     <p id="clinical-sync-period"></p>
     <form id="clinical-sync-form">
      <label>Action<select id="clinical-sync-action">
-      <option value="import-all">Importer toutes les structures du district</option>
+      <option value="import-all">Synchroniser toutes les structures du district</option>
       <option value="import">Importer la structure sélectionnée</option>
       <option value="export">Valider et envoyer la structure sélectionnée</option>
       <option value="export-all">Envoyer les rapports déjà validés du district</option>
@@ -784,7 +784,7 @@
     not_transmitted:'Aucun rapport transmis',unmapped:'Correspondance Bluesquare manquante',
     validated:'Déposé et validé sur Bluesquare',submitted:'Déposé, validation District à confirmer',
     check_remote:'Dépôt à vérifier sur Bluesquare',remote_existing:'Rapport déjà présent sur Bluesquare',
-    error:'Opération impossible'
+    no_local_report:'Aucun rapport local validé pour ce mois',error:'Opération impossible'
    };
    results.innerHTML=rows.map(row=>{
     const name=esc(row.structure);
@@ -810,7 +810,7 @@
    code.required=exporting;
    const missingStructure=['import','export'].includes(action.value)&&target?.district;
    submit.disabled=busy||missingStructure||(exporting&&(!target?.rows.length||!!target.pnls_review?.length&&target.status!=='VALIDE'));
-   submit.textContent=action.value==='export-all'?'Envoyer les rapports validés':exporting?'Valider et envoyer':'Importer en brouillon';
+   submit.textContent=action.value==='export-all'?'Envoyer les rapports validés':exporting?'Valider et envoyer':action.value==='import-all'?'Récupérer et envoyer les rapports':'Importer en brouillon';
    status.textContent=missingStructure?'Sélectionnez une structure dans la File active pour cette action.'
     :exporting&&submit.disabled?'Validez le registre importé dans Dispensations ARV avant l’envoi.':'';
 
@@ -856,6 +856,29 @@
      showSyncResults(rows,mois,annee);
      dialog.close();
      transfer.hidden=false;
+     return;
+    }
+    if(all){
+     const {mois,annee}=context;
+     const period={mois,annee},rows=[];
+     status.textContent='Récupération des dispensations du district…';
+     try{
+      const {results}=await api('pnls/sync-month',period);
+      rows.push(...results.map(row=>({...row,structure:row.structure+' · Import'})));
+     }catch(error){rows.push({structure:'Import du district',status:'error',message:error.message});}
+     showSyncResults(rows,mois,annee);
+     status.textContent='Envoi des rapports locaux validés absents sur Bluesquare…';
+     try{
+      const {results}=await api('pnls/transfer-validated',period);
+      rows.push(...results.map(row=>({...row,structure:row.structure+' · Envoi'})));
+      if(!results.length)rows.push({structure:'Envoi du district',status:'no_local_report'});
+     }catch(error){rows.push({structure:'Envoi du district',status:'error',message:error.message});}
+     showSyncResults(rows,mois,annee);
+     if(rows.some(row=>row.status==='pending_review'||row.status==='imported')){
+      await refresh();
+      target=state;
+     }
+     dialog.close();
      return;
     }
     if(!exporting){
