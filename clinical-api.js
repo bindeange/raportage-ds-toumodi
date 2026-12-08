@@ -266,7 +266,7 @@ app.post('/api/clinical/recode',route(async(req,res)=>{
   await c.query('COMMIT');res.json({ok:true,months_updated:touched});
  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
 }));
-app.post('/api/clinical/validate',route(async(req,res)=>{const out=await mutate(req,async(t,_rs,_s,m,y)=>{if(!t.rows_json.length)throw fail('Aucun patient enregistré.');if(t.rows_json.some(r=>model.issues(r,m,y).length))throw fail('Corrigez les fiches signalées avant validation.');t.status='VALIDE';});res.json({ok:true,...out});}));
+app.post('/api/clinical/validate',route(async(req,res)=>{const out=await mutate(req,async(t,_rs,_s,m,y)=>{if(!t.rows_json.length)throw fail('Aucun patient enregistré.');t.status='VALIDE';});res.json({ok:true,...out});}));
 function evaluateImport(rawRows,known,monthlyRows,opts,m,y,origin,{review=false}={}){
   const byCode=new Map(known.map(r=>[String(r.patient_code),r])),monthlySet=new Set(monthlyRows.map(r=>r.patient_code));
   const seen=new Set(),ready=[],errors=[];
@@ -284,7 +284,7 @@ function evaluateImport(rawRows,known,monthlyRows,opts,m,y,origin,{review=false}
    if(remote&&isNew&&!fields.isSpecialCode(code))values.file_active='1';
    let row;try{row=fields.normalize(values,baseline,opts,m,y,isNew&&!remote);}catch(e){errors.push({excelRow,code,reason:e.message});continue;}
    if(remote&&(fields.truth(row.deces)||fields.truth(row.arret_tarv)||fields.truth(row.perdu_vue)||fields.truth(row.cas_aes)||fields.truth(row.patient_mobile)))row.file_active='0';
-   if(isNew||remote){const issues=model.issues(row,m,y);if(issues.length){errors.push({excelRow,code,reason:issues.join(' ; ')});continue;}}
+   if(isNew||remote){const issues=model.issues(row,m,y);if(issues.length){errors.push({excelRow,code,reason:issues.join(' ; ')});if(!review)continue;}}
    ready.push({code,row,excelRow});
   }
   return {ready,errors};
@@ -303,7 +303,7 @@ function evaluateImport(rawRows,known,monthlyRows,opts,m,y,origin,{review=false}
     AND item.record_data->>'patient_code'=ANY($4::text[])
    ORDER BY item.record_data->>'patient_code',r.annee,r.mois`,
    [structure.code_dhis2,y,m,draft.map(line=>String(line.raw.patient_code??'').trim()).filter(Boolean)])).rows;
-  return buildPnlsReview(draft,model.snapshot(records,m,y),opts,m,y,later);
+  return buildPnlsReview(draft,model.snapshot(records,m===1?12:m-1,m===1?y-1:y),opts,m,y,later);
  }
  function buildPnlsReview(draft,known,opts,m,y,later=[]){
   const history=new Map(known.map(row=>[String(row.patient_code),row]));
@@ -410,7 +410,7 @@ function evaluateImport(rawRows,known,monthlyRows,opts,m,y,origin,{review=false}
   const action=req.body.action;
   if(!['edit','workbook','validate'].includes(action))throw fail('Action de correction inconnue.');
   const opts=(await pool.query('SELECT payload FROM clinical_options WHERE id=1')).rows[0]?.payload||{};
-  let imported;
+  let result;
   const workbook=action==='workbook'?await readValidationWorkbook(req.body.file_base64,await scope(req),...period(req.body),Number(req.body.revision)):null;
   const out=await mutate(req,async(target,records,structure,m,y,client)=>{
    const draft=target.pnls_review;
@@ -423,7 +423,6 @@ function evaluateImport(rawRows,known,monthlyRows,opts,m,y,origin,{review=false}
      if(!Object.hasOwn(fields.fields,key)||typeof value!=='string'||value.length>500)throw fail('Correction invalide.');
      line.raw[key]=value.trim();
     }
-    return;
    }
    if(workbook){
     const before=await reviewData(client,structure,draft,records,opts,m,y);
@@ -437,17 +436,14 @@ function evaluateImport(rawRows,known,monthlyRows,opts,m,y,origin,{review=false}
     }
    }
    const pending=await reviewData(client,structure,draft,records,opts,m,y);
-   if(workbook){
-    imported={checked:workbook.size,remaining:pending.errors.length,validated:false};
-    if(req.body.validate!==true||pending.errors.length||!pending.ready.length)return;
-    imported.validated=true;
-   }
-   if(pending.errors.length||!pending.ready.length)throw fail('Corrigez les fiches signalées avant validation.',409);
+   const validated=target.status==='VALIDE'||action==='validate'||(workbook&&req.body.validate===true);
+   result={checked:workbook?.size,remaining:pending.errors.length,validated:Boolean(validated)};
+   if(!validated)return;
    target.rows_json=pending.ready.map(({row})=>({...row,code_dhis2:structure.code_dhis2,mois:m,annee:y,updated_at:new Date().toISOString()}));
-   target.pnls_review=null;
+   if(!pending.errors.length)target.pnls_review=null;
    target.status='VALIDE';
   },{review:true});
-  res.json({ok:true,...out,...imported});
+  res.json({ok:true,...out,...result});
  }));
  const { pnlsPeriod }=require('./pnls-transfer');
  const currentPeriod=()=>new Date().toISOString().slice(0,7);
@@ -546,6 +542,9 @@ function evaluateImport(rawRows,known,monthlyRows,opts,m,y,origin,{review=false}
   res.json({ok:true,id});
  }));
  async function transferValidated(structure,report,code,m,y,reader){
+  if(report.pnls_review?.length>report.rows_json.length){
+   throw fail('Certaines lignes ne peuvent pas être rattachées ou lues. Le registre complet est conservé dans le portail. Corrigez ces lignes avant l’envoi à Bluesquare.',409);
+  }
   const id=await pnlsIdByDhis2(structure.code_dhis2);
   if(!id)throw fail('Renseignez la correspondance Bluesquare dans Options.',409);
   const workbook=await importer.buildWorkbook({structure,mois:m,annee:y,rows:report.rows_json,mode:'pnls',pnlsCode:code});
@@ -568,7 +567,7 @@ function evaluateImport(rawRows,known,monthlyRows,opts,m,y,origin,{review=false}
      return {structure:name,status:'error',message:'Code ETS manquant ou code DHIS2 ambigu. Vérifiez la structure.'};
     }
     try{
-     const {rows:[report]}=await pool.query(`SELECT rows_json FROM clinical_reports WHERE code_dhis2=$1 AND mois=$2 AND annee=$3
+     const {rows:[report]}=await pool.query(`SELECT rows_json,pnls_review FROM clinical_reports WHERE code_dhis2=$1 AND mois=$2 AND annee=$3
       AND status='VALIDE' AND revision=$4`,[dhis,m,y,saved.get(dhis).revision]);
      if(!report)return {structure:name,status:'error',message:'Le rapport a changé depuis le lancement.'};
      return {structure:name,...await transferValidated(structure,report,code,m,y,reader)};
@@ -587,7 +586,7 @@ function evaluateImport(rawRows,known,monthlyRows,opts,m,y,origin,{review=false}
   const [m,y]=period(req.body),structure=await scope(req);
   const code=String(req.body.code_ets||'').trim();
   if(!/^\d{5}$/.test(code))throw fail('Renseignez le code ETS à cinq chiffres.');
-  const {rows:[report]}=await pool.query('SELECT status,revision,rows_json FROM clinical_reports WHERE code_dhis2=$1 AND mois=$2 AND annee=$3',[structure.code_dhis2,m,y]);
+  const {rows:[report]}=await pool.query('SELECT status,revision,rows_json,pnls_review FROM clinical_reports WHERE code_dhis2=$1 AND mois=$2 AND annee=$3',[structure.code_dhis2,m,y]);
   if(report?.status!=='VALIDE'||!report.rows_json.length||report.revision!==Number(req.body.revision)){
    throw fail('Le rapport validé a changé. Actualisez la File active avant de le transférer.',409);
   }
