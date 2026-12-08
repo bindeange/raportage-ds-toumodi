@@ -349,6 +349,12 @@
    <div id="arv-disp-grid"></div>
    <div class="pagination"><button id="arv-disp-prev" type="button">Précédent</button><span id="arv-disp-page"></span><button id="arv-disp-next" type="button">Suivant</button></div>
    ${editableNow?'<button type="button" class="primary-action" id="arv-disp-validate">Valider le registre corrigé</button>':''}
+   <button type="button" id="arv-validation-export">Télécharger le rapport de validation Excel</button>
+   ${editableNow?`<form id="arv-validation-import" class="portal-filters">
+    <label>Rapport corrigé (.xlsx)<input id="arv-validation-file" type="file" accept=".xlsx" required></label>
+    <label><input id="arv-validation-on-import" type="checkbox"> Valider si toutes les fiches sont corrigées</label>
+    <button type="submit">Importer les corrections</button>
+   </form>`:''}
    <p id="arv-disp-feedback" role="status"></p>
    <dialog id="arv-disp-edit"><form id="arv-disp-edit-form">
     <h4>Corriger la fiche importée</h4><p id="arv-disp-edit-info"></p>
@@ -418,6 +424,29 @@
     }
    }catch(error){$('arv-disp-edit-status').textContent=error.message;}
    finally{save.disabled=false;}
+  };
+  $('arv-validation-export').onclick=async()=>{
+   const month=last?.mois??current.context.mois, year=last?.annee??current.context.annee;
+   const params=new URLSearchParams({code_dhis2:current.context.code_dhis2,mois:month,annee:year});
+   const site=current.structure.nom_entite.replace(/[^a-z0-9]+/gi,'-');
+   try{await downloadFile('pnls/validation-report?'+params,'Validation-'+site+'-'+year+'-'+String(month).padStart(2,'0')+'.xlsx');}
+   catch(error){feedback.textContent=error.message;}
+  };
+  const importForm=$('arv-validation-import');
+  if(importForm)importForm.onsubmit=async event=>{
+   event.preventDefault();
+   const submit=event.submitter;
+   submit.disabled=true;
+   feedback.textContent='Vérification du rapport corrigé…';
+   try{
+    const result=await api('pnls/review',{...current.context,revision:current.revision,action:'workbook',
+     validate:$('arv-validation-on-import').checked,file_base64:await fileToBase64($('arv-validation-file').files[0])});
+    await refresh('arv');
+    const notice=$('arv-disp-feedback');
+    if(notice)notice.textContent=result.validated?'Corrections importées. Registre validé dans le portail.':
+     result.checked+' fiche(s) vérifiée(s). '+result.remaining+' à corriger. Le rapport reste en attente.';
+   }catch(error){feedback.textContent=error.message;}
+   finally{submit.disabled=false;}
   };
   const validate=$('arv-disp-validate');
   if(validate){
@@ -707,7 +736,8 @@
      <label>Action<select id="clinical-sync-action">
       <option value="import-all">Importer toutes les structures du district</option>
       <option value="import">Importer la structure sélectionnée</option>
-      <option value="export">Valider et envoyer les dispensations vers Bluesquare</option>
+      <option value="export">Valider et envoyer la structure sélectionnée</option>
+      <option value="export-all">Envoyer les rapports déjà validés du district</option>
      </select></label>
      <label id="clinical-sync-code-label" hidden>Code ETS sur Bluesquare
       <input id="clinical-sync-code" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" disabled>
@@ -734,7 +764,9 @@
    const labels={
     imported:'Importée et validée',pending_review:'Importée en attente de validation',existing:'Rapport déjà enregistré',
     not_transmitted:'Aucun rapport transmis',unmapped:'Correspondance Bluesquare manquante',
-    error:'Import impossible'
+    validated:'Déposé et validé sur Bluesquare',submitted:'Déposé, validation District à confirmer',
+    check_remote:'Dépôt à vérifier sur Bluesquare',remote_existing:'Rapport déjà présent sur Bluesquare',
+    error:'Opération impossible'
    };
    results.innerHTML=rows.map(row=>{
     const name=esc(row.structure);
@@ -758,9 +790,9 @@
    $('clinical-sync-code-label').hidden=!exporting;
    code.disabled=!exporting;
    code.required=exporting;
-   const missingStructure=action.value!=='import-all'&&target?.district;
+   const missingStructure=['import','export'].includes(action.value)&&target?.district;
    submit.disabled=busy||missingStructure||(exporting&&(!target?.rows.length||target.issues.length>0));
-   submit.textContent=exporting?'Valider et envoyer':'Importer en brouillon';
+   submit.textContent=action.value==='export-all'?'Envoyer les rapports validés':exporting?'Valider et envoyer':'Importer en brouillon';
    status.textContent=missingStructure?'Sélectionnez une structure dans la File active pour cette action.'
     :exporting&&submit.disabled?'Le rapport doit contenir des fiches complètes avant l’export.':'';
    results.replaceChildren();
@@ -786,7 +818,7 @@
   form.onsubmit=async event=>{
    event.preventDefault();
    if(busy||!target||submit.disabled)return;
-   const exporting=action.value==='export', all=action.value==='import-all', context=target.context;
+   const exporting=action.value==='export', all=action.value==='import-all', sendAll=action.value==='export-all', context=target.context;
    results.replaceChildren();
    busy=submit.disabled=close.disabled=action.disabled=true;
    access.hidden=transfer.hidden=true;
@@ -796,6 +828,15 @@
     if(!configured){
      status.textContent='Renseignez vos accès Bluesquare dans les variables PNLS_USERNAME et PNLS_PASSWORD de Render, puis relancez la synchronisation.';
      access.hidden=false;
+     return;
+    }
+    if(sendAll){
+     const {mois,annee}=context;
+     status.textContent='Vérification et envoi des rapports validés…';
+     const {results:rows}=await api('pnls/transfer-validated',{mois,annee});
+     status.textContent=rows.length?rows.length+' rapport(s) validé(s) examiné(s).':'Aucun rapport validé pour ce mois.';
+     showSyncResults(rows,mois,annee);
+     transfer.hidden=false;
      return;
     }
     if(!exporting){
@@ -836,7 +877,7 @@
    }catch(error){status.textContent=error.message;if(exporting)transfer.hidden=false;}
    finally{
     busy=close.disabled=action.disabled=false;
-    submit.disabled=!target||(!all&&target.district)||(exporting&&(!target.rows.length||target.issues.length>0));
+    submit.disabled=!target||(!all&&!sendAll&&target.district)||(exporting&&(!target.rows.length||target.issues.length>0));
    }
   };
  }
