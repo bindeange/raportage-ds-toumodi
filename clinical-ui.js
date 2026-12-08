@@ -726,6 +726,8 @@
  function mountClinicalSync(){
   const host=$('pnls-online');
   host.innerHTML=`
+   <button type="button" id="clinical-district-report">Télécharger le rapport Excel du district</button>
+   <p id="clinical-district-report-status" role="status"></p>
    <button type="button" id="clinical-sync-open" class="primary-action">Synchroniser la file active</button>
    <dialog id="clinical-sync-dialog" aria-labelledby="clinical-sync-title">
     <form method="dialog"><button type="submit" id="clinical-sync-close">Fermer</button></form>
@@ -744,7 +746,7 @@
      <button type="submit" id="clinical-sync-submit">Continuer</button>
     </form>
     <p id="clinical-sync-status" role="status"></p>
-    <div id="clinical-sync-results"></div>
+
     <div id="clinical-sync-access" hidden>
      <a href="https://dashboard.render.com/" target="_blank" rel="noopener noreferrer">Configurer les accès Bluesquare sur Render</a>
     </div>
@@ -752,14 +754,31 @@
      <a href="https://fileactive-pnlsci.bluesquare.org/active_list/imports_list/" target="_blank" rel="noopener noreferrer">Vérifier l’historique des imports</a>
      <a href="https://fileactive-pnlsci.bluesquare.org/active_list/validation/" target="_blank" rel="noopener noreferrer">Consulter la validation District</a>
     </div>
-   </dialog>`;
+   </dialog>
+   <section id="clinical-sync-report" hidden aria-label="Rapport de synchronisation">
+    <h3>Rapport de synchronisation</h3>
+    <p id="clinical-sync-report-period"></p><div id="clinical-sync-results"></div>
+   </section>`;
   mountPnlsOptions(host);
+  $('clinical-district-report').onclick=async()=>{
+   const button=$('clinical-district-report'),status=$('clinical-district-report-status');
+   const mois=Number($('clinical-month').value),annee=Number($('clinical-year').value);
+   const params=new URLSearchParams({mois,annee});
+   button.disabled=true;status.textContent='Préparation du rapport Excel…';
+   try{
+    await downloadFile('pnls/validation-report-district?'+params,'Validation-District-Toumodi-'+annee+'-'+String(mois).padStart(2,'0')+'.xlsx');
+    status.textContent='Rapport Excel prêt.';
+   }catch(error){status.textContent=error.message;}
+   finally{button.disabled=false;}
+  };
   const dialog=$('clinical-sync-dialog'), form=$('clinical-sync-form'), action=$('clinical-sync-action');
   const code=$('clinical-sync-code'), submit=$('clinical-sync-submit'), close=$('clinical-sync-close');
   const status=$('clinical-sync-status'), access=$('clinical-sync-access'), transfer=$('clinical-sync-transfer');
   const results=$('clinical-sync-results');
   let target,busy=false;
   function showSyncResults(rows,month,year){
+   $('clinical-sync-report').hidden=false;
+   $('clinical-sync-report-period').textContent=month+'/'+year+' · '+rows.length+' résultat(s)';
    const labels={
     imported:'Importée et validée',pending_review:'Importée en attente de validation',existing:'Rapport déjà enregistré',
     not_transmitted:'Aucun rapport transmis',unmapped:'Correspondance Bluesquare manquante',
@@ -794,7 +813,7 @@
    submit.textContent=action.value==='export-all'?'Envoyer les rapports validés':exporting?'Valider et envoyer':'Importer en brouillon';
    status.textContent=missingStructure?'Sélectionnez une structure dans la File active pour cette action.'
     :exporting&&submit.disabled?'Validez le registre importé dans Dispensations ARV avant l’envoi.':'';
-   results.replaceChildren();
+
    transfer.hidden=true;
   };
   action.onchange=updateAction;
@@ -818,7 +837,7 @@
    event.preventDefault();
    if(busy||!target||submit.disabled)return;
    const exporting=action.value==='export', all=action.value==='import-all', sendAll=action.value==='export-all', context=target.context;
-   results.replaceChildren();
+
    busy=submit.disabled=close.disabled=action.disabled=true;
    access.hidden=transfer.hidden=true;
    status.textContent='Vérification des accès Bluesquare…';
@@ -835,6 +854,7 @@
      const {results:rows}=await api('pnls/transfer-validated',{mois,annee});
      status.textContent=rows.length?rows.length+' rapport(s) validé(s) examiné(s).':'Aucun rapport validé pour ce mois.';
      showSyncResults(rows,mois,annee);
+     dialog.close();
      transfer.hidden=false;
      return;
     }
@@ -852,6 +872,7 @@
      status.textContent=imported+' structure(s) importée(s) en attente de validation sur '+rows.length+'.'+
       (blocked?' Ouvrez le détail des '+blocked+' structure(s) à corriger ci-dessous.':'');
      showSyncResults(rows,mois,annee);
+     dialog.close();
      return;
     }
     if($('arv-quick-rows')?.querySelector('[data-pending]')){
@@ -873,6 +894,7 @@
      submitted:'Rapport déposé sur Bluesquare. La validation District reste à confirmer.',
      check_remote:'Dépôt accepté. Vérifiez le statut dans Validation District avant de réessayer.'
     }[remoteStatus]||'Vérifiez le résultat sur Bluesquare.';
+    showSyncResults([{structure:target.structure.nom_entite,status:remoteStatus}],context.mois,context.annee);
    }catch(error){status.textContent=error.message;if(exporting)transfer.hidden=false;}
    finally{
     busy=close.disabled=action.disabled=false;

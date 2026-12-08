@@ -337,6 +337,46 @@ function evaluateImport(rawRows,known,monthlyRows,opts,m,y,origin,{review=false}
  function validationProblems(row,m,y){
   return [...model.issues(row,m,y),...(!fields.codeFormatOk(row.patient_code)?['Format du code patient invalide.']:[])].join(' · ');
  }
+ app.get('/api/clinical/pnls/validation-report-district',route(async(req,res)=>{
+  const actor=req.clinicalActor;
+  if(actor.role!=='ADMIN')throw fail('Accès district requis.',403);
+  const [m,y]=period(req.query),structures=await listStructures(actor);
+  const opts=(await pool.query('SELECT payload FROM clinical_options WHERE id=1')).rows[0]?.payload||{};
+  const book=new(require('exceljs').Workbook)();
+  const prefix=['Structure','Code DHIS2'];
+  const overview=validationSheet(book,'Structures',[...prefix,'Période','État','Fiches','Fiches à compléter','Perdus de vue']);
+  const sheet=validationSheet(book,'Dispensation',[...prefix,...validationHeaders]);
+  const patients=validationSheet(book,'Patients',[...prefix,'Code patient','Informations manquantes ou à corriger','Dernière dispensation','Régime']);
+  const lost=validationSheet(book,'Perdus de vue',[...prefix,'Code patient','Informations manquantes ou à corriger','Dernière dispensation','Retard (jours)']);
+  const ref=refDateFor(m,y),month=periodKey(m,y);
+  for(const structure of structures){
+   const identity=[structure.nom_entite,structure.code_dhis2||''];
+   if(!structure.code_dhis2){overview.addRow([...identity,month,'Code DHIS2 manquant',0,0,0]);continue;}
+   const records=await reports(pool,structure,m,y);
+   const target=records.find(row=>row.mois===m&&row.annee===y);
+   const entries=target?.pnls_review
+    ? (await reviewData(pool,structure,target.pnls_review,records,opts,m,y)).entries
+    : (target?.rows_json||[]).map((values,index)=>({excelRow:index+1,values,problem:validationProblems(values,m,y)}));
+   for(const {excelRow,values,problem} of entries){
+    sheet.addRow([...identity,excelRow,problem,...validationFields.map(key=>values[key]??null)]);
+   }
+   let lostCount=0;
+   for(const patient of model.snapshot(records,m,y)){
+    const details=validationProblems(patient,m,y);
+    patients.addRow([...identity,patient.patient_code,details,patient.derniere_dispensation,patient.regime]);
+    if(fields.overdue(patient,ref)&&!model.truth(patient.deces)){
+     lostCount++;
+     const due=model.due(patient);
+     lost.addRow([...identity,patient.patient_code,details,patient.derniere_dispensation,
+      due?Math.max(0,Math.round((Date.parse(ref)-Date.parse(due))/864e5)):null]);
+    }
+   }
+   overview.addRow([...identity,month,target?.status||'NON SAISI',entries.length,entries.filter(row=>row.problem).length,lostCount]);
+  }
+  res.type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.attachment('Validation-District-Toumodi-'+month+'.xlsx');
+  res.send(Buffer.from(await book.xlsx.writeBuffer()));
+ }));
  app.get('/api/clinical/pnls/validation-report',route(async(req,res)=>{
   const structure=await scope(req),[m,y]=period(req.query);
   const records=await reports(pool,structure,m,y), target=records.find(row=>row.mois===m&&row.annee===y);
@@ -595,7 +635,9 @@ function evaluateImport(rawRows,known,monthlyRows,opts,m,y,origin,{review=false}
  }));
  async function syncPnlsStructure(req,structure,m,y,download,opts){
   const stored=await reports(pool,structure,m,y);
-  if(stored.some(r=>r.mois===m&&r.annee===y))return {status:'existing'};
+  const local=stored.find(r=>r.mois===m&&r.annee===y);
+  if(local)return {status:'existing',message:local.pnls_review?.length?
+   'Un registre est déjà disponible dans Dispensations ARV.':'Un rapport local existe pour ce mois.'};
   const key=structure.code_dhis2;
   const id=await pnlsIdByDhis2(key);
   if(!id)return {status:'unmapped',message:'Aucune correspondance PNLS-CI pour le code DHIS2 '+key+'.'};
@@ -613,7 +655,9 @@ function evaluateImport(rawRows,known,monthlyRows,opts,m,y,origin,{review=false}
    const code=String(metadata?.code_ets??'').trim(), p=metadata?.periode;
    const month=p instanceof Date?p.toISOString().slice(0,7):String(p??'').trim();
    if(!code||!codes.includes(code)||!periods.includes(month)){
-    throw fail('Le fichier PNLS-CI ne correspond pas au code établissement et au mois attendus.',409);
+    throw fail(!codes.includes(code)
+      ? 'Code ETS du registre incompatible avec le code enregistré pour cette structure. Vérifiez le rattachement dans Options.'
+      : 'La période inscrite dans le registre Bluesquare diffère du mois sélectionné.',409);
    }
   }
   let review;
