@@ -80,9 +80,9 @@ module.exports=function installClinical(app,pool,databaseUrl,legacyTables){
  function refDateFor(m,y){const monthEnd=new Date(Date.UTC(y,m,0)).toISOString().slice(0,10),today=new Date().toISOString().slice(0,10);return today<monthEnd?today:monthEnd;}
  app.post('/api/clinical/base',route(async(req,res)=>{
   if(req.clinicalActor.role!=='ADMIN')throw fail('Accès réservé au district.',403);
-  const [m,y]=period(req.body),ref=refDateFor(m,y);
+  const [m,y]=req.body.export&&req.body.full===true?[12,2100]:period(req.body),ref=refDateFor(m,y);
   const structures=(await listStructures(req.clinicalActor)).filter(s=>s.code_dhis2);
-  const {rows: history}=await pool.query(`SELECT code_dhis2,mois,annee,revision,rows_json FROM clinical_reports
+  const {rows: history}=await pool.query(`SELECT code_dhis2,mois,annee,revision,rows_json,pnls_review FROM clinical_reports
    WHERE code_dhis2=ANY($1::text[]) AND (annee,mois)<=($2,$3) ORDER BY annee,mois`,[structures.map(s=>s.code_dhis2),y,m]);
   const byStructure=new Map(structures.map(s=>[s.code_dhis2,[]]));
   for(const record of history)byStructure.get(record.code_dhis2).push(record);
@@ -90,7 +90,18 @@ module.exports=function installClinical(app,pool,databaseUrl,legacyTables){
   const rows=structures.flatMap(s=>{
    const records=byStructure.get(s.code_dhis2),target=records.find(r=>Number(r.mois)===m&&Number(r.annee)===y);
    const monthly=new Set((target?.rows_json||[]).map(r=>r.patient_code));
-   return model.snapshot(records,m,y)
+   const snapshot=model.snapshot(records,m,y);
+   if(req.body.full===true&&req.body.export){
+    const known=new Set(snapshot.map(row=>row.patient_code));
+    for(const record of [...records].reverse())for(const item of record.pnls_review||[]){
+     const code=String(item.raw.patient_code??'').trim();
+     if(code&&!known.has(code)&&!fields.isSpecialCode(code)){
+      known.add(code);
+      snapshot.push({...item.raw,patient_code:code,mois:record.mois,annee:record.annee});
+     }
+    }
+   }
+   return snapshot
     .map(r=>({...r,structure:s.nom_entite,code_dhis2:s.code_dhis2,revision:target?.revision||0,
       monthly:monthly.has(r.patient_code),status:fields.status(r,ref)}))
     .sort((a,b)=>String(a.patient_code).localeCompare(String(b.patient_code),'fr'));
@@ -101,12 +112,12 @@ module.exports=function installClinical(app,pool,databaseUrl,legacyTables){
   const selected=rows.filter(r=>(!structure||r.code_dhis2===structure)&&(!status||r.status===status)
     &&(!needle||[r.structure,r.status,...keys.map(k=>r[k])].some(v=>String(v??'').toLocaleLowerCase('fr').includes(needle))));
   const book=new (require('exceljs').Workbook)(),sheet=book.addWorksheet('File active',{views:[{state:'frozen',ySplit:1}]});
-  sheet.addRow(['Structure','Statut',...keys.map(k=>fields.fields[k][0])]);
-  for(const r of selected)sheet.addRow([r.structure,r.status,...keys.map(k=>r[k]??'')]);
-  sheet.autoFilter={from:{row:1,column:1},to:{row:selected.length+1,column:keys.length+2}};
+  sheet.addRow(['Structure','Code DHIS2','Code d’origine','Code corrigé','Statut','Mois','Année',...keys.filter(k=>k!=='patient_code').map(k=>fields.fields[k][0])]);
+  for(const r of selected)sheet.addRow([r.structure,r.code_dhis2,r.patient_code,'',r.status,r.mois??'',r.annee??'',...keys.filter(k=>k!=='patient_code').map(k=>r[k]??'')]);
+  sheet.autoFilter={from:{row:1,column:1},to:{row:selected.length+1,column:keys.length+6}};
   sheet.getRow(1).font={bold:true};
   sheet.columns.forEach((column,i)=>{column.width=i<3?28:23;});
-  res.attachment(`file-active-${y}-${String(m).padStart(2,'0')}.xlsx`)
+  res.attachment(req.body.full===true?'base-file-active-district.xlsx':`file-active-${y}-${String(m).padStart(2,'0')}.xlsx`)
    .type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').send(Buffer.from(await book.xlsx.writeBuffer()));
  }));
  // Vue combinée district : fusionne tous les patients de toutes les structures rattachées, par code (hors AES/MOBILE).
@@ -241,6 +252,78 @@ module.exports=function installClinical(app,pool,databaseUrl,legacyTables){
  }));
  // Correction du code patient (district uniquement) : renomme le code sur TOUTES les fiches mensuelles
 // existantes de la structure (historique compris), pas seulement le mois en cours.
+app.post('/api/clinical/base/recode-workbook',route(async(req,res)=>{
+ if(req.clinicalActor.role!=='ADMIN')throw fail('Accès réservé au district.',403);
+ const buffer=Buffer.from(String(req.body.file_base64||''),'base64');
+ if(!buffer.length||buffer.length>8*1024*1024)throw fail('Classeur manquant ou trop volumineux (8 Mo maximum).');
+ const book=new (require('exceljs').Workbook)();
+ try{await book.xlsx.load(buffer);}catch{throw fail('Le classeur Excel est illisible.');}
+ const sheet=book.getWorksheet('File active');
+ const headers=['Structure','Code DHIS2','Code d’origine','Code corrigé'];
+ if(!sheet||headers.some((label,i)=>sheet.getRow(1).getCell(i+1).value!==label)){
+  throw fail('Téléchargez un nouveau classeur de la base et conservez ses en-têtes.');
+ }
+ const groups=new Map(),errors=[];
+ const allowed=new Set((await listStructures(req.clinicalActor)).map(s=>s.code_dhis2));
+ sheet.eachRow((row,line)=>{
+  if(line===1)return;
+  const value=row.getCell(4).value;
+  if(value==null||value==='')return;
+  const code=String(row.getCell(2).value??'').trim(),from=String(row.getCell(3).value??'').trim();
+  const to=typeof value==='string'?value.trim():'';
+  if(typeof value==='string'&&(!to||to===from))return;
+  if(!code||!allowed.has(code)||!from||fields.isSpecialCode(from)||fields.isSpecialCode(to)||!fields.codeFormatOk(to)){
+   errors.push({line,message:'Structure ou code patient invalide.'});return;
+  }
+  if(!groups.has(code))groups.set(code,[]);
+  groups.get(code).push({line,from,to});
+ });
+ if(!groups.size&&!errors.length)throw fail('Renseignez la colonne « Code corrigé ».');
+ const commit=req.body.commit===true,client=await pool.connect();
+ let changes=0,months=0;
+ try{
+  await client.query('BEGIN');
+  for(const code of [...groups.keys()].sort()){
+   await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',[code]);
+   const {rows:history}=await client.query('SELECT mois,annee,rows_json,pnls_review FROM clinical_reports WHERE code_dhis2=$1',[code]);
+   const originals=new Set(history.flatMap(row=>[
+    ...row.rows_json.map(patient=>patient.patient_code),
+    ...(row.pnls_review||[]).map(item=>String(item.raw.patient_code??'').trim())
+   ]));
+   const replacements=new Map(),used=new Set();
+   for(const {line,from,to} of groups.get(code)){
+    if(!originals.has(from)||originals.has(to)||replacements.has(from)||used.has(to)){
+     errors.push({line,message:'Code d’origine introuvable, code corrigé déjà utilisé ou correction en double.'});continue;
+    }
+    replacements.set(from,to);used.add(to);changes++;
+   }
+   if(!commit||errors.length)continue;
+   for(const report of history){
+    let touched=false;
+    const rows=report.rows_json.map(patient=>{
+     const next=replacements.get(patient.patient_code);
+     if(!next)return patient;
+     touched=true;
+     return {...patient,patient_code:next,code_ok:'1',updated_at:new Date().toISOString()};
+    });
+    const draft=report.pnls_review?.map(item=>{
+     const next=replacements.get(String(item.raw.patient_code??'').trim());
+     if(!next)return item;
+     touched=true;
+     return {...item,raw:{...item.raw,patient_code:next}};
+    });
+    if(!touched)continue;
+    await client.query('UPDATE clinical_reports SET rows_json=$1,pnls_review=$2,revision=revision+1,updated_at=now() WHERE code_dhis2=$3 AND mois=$4 AND annee=$5',
+     [JSON.stringify(rows),draft?JSON.stringify(draft):null,code,report.mois,report.annee]);
+    months++;
+   }
+  }
+  const applied=commit&&!errors.length;
+  await client.query(applied?'COMMIT':'ROLLBACK');
+  res.json({ok:true,applied,changes,months:applied?months:0,errors});
+ }catch(error){await client.query('ROLLBACK');throw error;}
+ finally{client.release();}
+}));
 app.post('/api/clinical/recode',route(async(req,res)=>{
  if(req.clinicalActor.role!=='ADMIN')throw fail('Accès réservé au district.',403);
  const s=await scope(req),oldCode=String(req.body.old_code||'').trim(),newCodeRaw=String(req.body.new_code||'').trim();
