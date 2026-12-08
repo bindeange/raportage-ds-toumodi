@@ -47,7 +47,7 @@
               :[['arv','Dispensations ARV'],['appointments','Rendez-vous'],['patients','Patients'],['lost','Perdus de vue'],['errors','Codes en erreur'],['pivot','Tableau croisé'],['summary','Synthèse et validation']];
   if(actorRef?.role==='ADMIN')tabs.push(['base','Base']);
   const actions=d?'':`<button id="clinical-new" class="primary-action">+ Nouvelle inclusion</button><button type="button" id="clinical-aes">+ AES</button><button type="button" id="clinical-mobile">+ Mobile</button><button type="button" id="clinical-prep">+ PrEP</button><button type="button" id="clinical-import-open">Importer un tableau</button>`;
-  $('clinical-result').innerHTML=`<div class="section-heading"><div><h3>${esc(state.structure.nom_entite)}</h3><p>${esc(state.status)} · ${state.context.mois}/${state.context.annee}${d?' · Vue combinée : un même code vu dans plusieurs structures n’apparaît qu’une fois, à sa structure la plus récente.':''}</p></div>${actions}${!d&&state.rows.length?'<button type="button" id="clinical-view-dispensation">Voir la dispensation</button>':''}</div><p id="clinical-notice" role="status"></p><div class="portal-kpis">${kpis.map(([n,l])=>`<article><strong>${n}</strong><span>${l}</span></article>`).join('')}</div>
+  $('clinical-result').innerHTML=`<div class="section-heading"><div><h3>${esc(state.structure.nom_entite)}</h3><p>${esc(state.status)} · ${state.context.mois}/${state.context.annee}${d?' · Vue combinée : un même code vu dans plusieurs structures n’apparaît qu’une fois, à sa structure la plus récente.':''}</p></div>${actions}${!d&&(state.rows.length||state.pnls_review?.length||state.last_dispensation)?'<button type="button" id="clinical-view-dispensation">Voir la dispensation</button>':''}</div><p id="clinical-notice" role="status"></p><div class="portal-kpis">${kpis.map(([n,l])=>`<article><strong>${n}</strong><span>${l}</span></article>`).join('')}</div>
   <div class="clinical-tabs" role="tablist" aria-label="File active">${tabs.map(([k,l],i)=>`<button role="tab" aria-selected="${i===(d?0:1)}" data-tab="${k}">${l}</button>`).join('')}</div>
   ${d?'':arvSection()}
   ${d?'':`<section id="clinical-tab-appointments" role="tabpanel"><div class="section-heading"><h3>Rendez-vous du mois</h3><label>Afficher<select id="appointment-filter"><option value="">Tous</option><option>Attendu</option><option>Servi</option></select></label></div><div id="appointment-table"></div></section>`}
@@ -70,7 +70,7 @@
   result.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{result.querySelectorAll('[data-tab]').forEach(x=>x.setAttribute('aria-selected',String(x===b)));tabs.forEach(([k])=>{const el=$('clinical-tab-'+k);if(el)el.hidden=k!==b.dataset.tab;});if(b.dataset.tab==='base'&&!baseOpened){baseOpened=true;openBase(baseView);}});
   if($('clinical-view-dispensation'))$('clinical-view-dispensation').onclick=()=>{
    result.querySelector('[data-tab="arv"]').click();
-   $('arv-received').scrollIntoView({block:'start'});
+   $('arv-dispensation').scrollIntoView({block:'start'});
   };
   if(!d){mountArv();$('clinical-new').onclick=()=>edit(null);$('clinical-aes').onclick=()=>edit(null,'AES');$('clinical-mobile').onclick=()=>edit(null,'MOBILE');$('clinical-prep').onclick=()=>edit(null,'PREP');$('clinical-import-open').onclick=openImport;$('appointment-filter').onchange=appointments;appointments();}
   $('clinical-search').oninput=()=>{page=0;patientList();};$('patients-prev').onclick=()=>{page--;patientList();};$('patients-next').onclick=()=>{page++;patientList();};
@@ -113,8 +113,8 @@
    </form>
    <p id="arv-quick-status" role="status"></p>
    <div class="table-scroll"><table><thead><tr><th>Code patient</th><th>Traitement</th><th>Statuts</th><th>Jour</th><th>Jours dispensés</th><th>Comprimés</th><th>Action</th></tr></thead><tbody id="arv-quick-rows"></tbody></table></div>
-   <h4>Patients reçus pendant le mois</h4><div id="arv-received"></div>
-   <h4>Actualisation des fiches</h4><div id="arv-updates"></div>
+   <section id="arv-dispensation"></section>
+
 
    <p id="arv-validation-status" role="status"></p>
   </section>`;
@@ -227,7 +227,7 @@
   const ctx=current.context;
   const needsCheck=actorRef?.role==='ADMIN'&&current.status==='NON SAISI';
   $('arv-pnls-check').hidden=!needsCheck;
-  form.querySelector('button').disabled=current.status==='VALIDE';
+  form.querySelector('button').disabled=current.status==='VALIDE'||!!current.pnls_review?.length;
   if(current.status==='VALIDE')feedback.textContent='Le rapport du mois est déjà validé.';
   let revision=current.revision, saving=false, saved=false;
   const pending=new Set();
@@ -318,19 +318,127 @@
    input.value='';suggestions.replaceChildren();input.focus();
   };
  }
+ function mountDispensationTable(current){
+  const last=current.last_dispensation;
+  const staged=current.pnls_review?.length?current.pnls_review:last?.pending;
+  const pending=!!staged?.length, editableNow=pending&&!last;
+  const rows=pending?staged:(last?.rows||current.rows).map((values,index)=>({
+   excelRow:index+1,values,recovered:[],problem:[
+    ...(!last?((current.issues||[]).find(item=>item.row?.patient_code===values.patient_code)?.reasons||[]):[]),
+    ...(!F.codeFormatOk(values.patient_code)?['Format du code patient invalide.']:[])
+   ].join(' · ')
+  }));
+  const keys=Object.keys(F.fields).filter(key=>rows.some(row=>row.values[key]!=null&&row.values[key]!==''));
+  const primary=['patient_code','derniere_dispensation','jours_dispenses','comprimes_dispenses','regime'];
+  const columns=[...primary,...keys.filter(key=>!primary.includes(key))];
+  const editable=new Set([...columns,'sexe','age','poids','type_vih','ligne_therapeutique']);
+  const host=$('arv-dispensation');
+  host.innerHTML=`
+   <h4>${last?'Dernier registre enregistré':'Dispensations enregistrées'} · ${esc(last?.mois??current.context.mois)}/${esc(last?.annee??current.context.annee)}</h4>
+   ${last?'<button type="button" id="arv-disp-open-period">Ouvrir ce mois</button>':''}
+   <p>${pending?'Import Bluesquare en attente de validation.':'Les dates les plus récentes sont affichées en premier.'}</p>
+   <div class="portal-filters">
+    <label>Recherche<input type="search" id="arv-disp-search" placeholder="Code, date ou motif"></label>
+    <label>Statut<select id="arv-disp-filter">
+     <option value="">Toutes les fiches</option><option value="error">À corriger</option>
+     <option value="recovered">Complétées depuis l’historique</option><option value="ready">Sans erreur</option>
+    </select></label>
+    <label>Motif<select id="arv-disp-problem"><option value="">Tous les motifs</option>
+    ${[...new Set(rows.map(row=>row.problem).filter(Boolean))].sort().map(problem=>`<option>${esc(problem)}</option>`).join('')}</select></label>
+   </div>
+   <div id="arv-disp-grid"></div>
+   <div class="pagination"><button id="arv-disp-prev" type="button">Précédent</button><span id="arv-disp-page"></span><button id="arv-disp-next" type="button">Suivant</button></div>
+   ${editableNow?'<button type="button" class="primary-action" id="arv-disp-validate">Valider le registre corrigé</button>':''}
+   <p id="arv-disp-feedback" role="status"></p>
+   <dialog id="arv-disp-edit"><form id="arv-disp-edit-form">
+    <h4>Corriger la fiche importée</h4><p id="arv-disp-edit-info"></p>
+    <div class="patient-fields" id="arv-disp-edit-fields"></div>
+    <p id="arv-disp-edit-status" role="status"></p>
+    <button type="button" id="arv-disp-edit-close">Fermer</button>
+    <button type="submit" id="arv-disp-edit-save">Enregistrer la correction</button>
+   </form></dialog>`;
+  const grid=$('arv-disp-grid'),search=$('arv-disp-search'),filter=$('arv-disp-filter'),feedback=$('arv-disp-feedback');
+  const prev=$('arv-disp-prev'),next=$('arv-disp-next'),dialog=$('arv-disp-edit'),problemFilter=$('arv-disp-problem');
+  if(last)$('arv-disp-open-period').onclick=()=>{
+   $('clinical-month').value=last.mois;
+   $('clinical-year').value=last.annee;
+   refresh('arv');
+  };
+  const colors={error:'#9f1239',recovered:'#1d4ed8',ready:'#166534'};
+  const category=row=>row.problem?'error':row.recovered.length?'recovered':'ready';
+  const captions={error:'À corriger',recovered:'Complétée depuis l’historique',ready:'Sans erreur'};
+  const sorted=[...rows].sort((a,b)=>String(b.values.derniere_dispensation||'').localeCompare(String(a.values.derniere_dispensation||''))||a.excelRow-b.excelRow);
+  let index=0,editing;
+  function paint(){
+   const term=search.value.trim().toLowerCase();
+   const visible=sorted.filter(row=>(!filter.value||category(row)===filter.value)&&(!problemFilter.value||row.problem===problemFilter.value)&&
+    (!term||[row.problem,...Object.values(row.values)].some(value=>String(value??'').toLowerCase().includes(term))));
+   const pages=Math.max(1,Math.ceil(visible.length/25));
+   index=Math.min(index,pages-1);
+   const body=visible.slice(index*25,(index+1)*25).map(row=>{
+    const flag=category(row);
+    return `<tr>${pending?`<td>${row.excelRow}</td>`:''}
+     <td><strong style="color:${colors[flag]}">${captions[flag]}</strong>${row.problem?`<div>${esc(row.problem)}</div>`:''}</td>
+     ${columns.map(key=>`<td ${row.recovered.includes(key)?'style="color:#1d4ed8" title="Valeur reprise de l’historique"':''}>${esc(row.values[key]??'—')}</td>`).join('')}
+     ${editableNow?`<td><button type="button" data-disp-line="${row.excelRow}">Corriger</button></td>`:''}</tr>`;
+   }).join('');
+   grid.innerHTML=body?table([...(pending?['Ligne Excel']:[]),'Contrôle',...columns.map(key=>esc(F.fields[key]?.[0]||key)),...(editableNow?['Action']:[])],body):'<p>Aucune dispensation pour ce filtre.</p>';
+   $('arv-disp-page').textContent=(index+1)+' / '+pages+' · '+visible.length+' fiche(s)';
+   prev.disabled=index===0;next.disabled=index+1>=pages;
+   grid.querySelectorAll('[data-disp-line]').forEach(button=>button.onclick=()=>{
+    editing=rows.find(row=>row.excelRow===Number(button.dataset.dispLine));
+    $('arv-disp-edit-info').textContent='Ligne '+editing.excelRow+(editing.problem?' · '+editing.problem:'');
+    $('arv-disp-edit-status').textContent='';
+    $('arv-disp-edit-fields').innerHTML=[...editable].map(key=>
+     `<label>${esc(F.fields[key]?.[0]||key)}<input name="${esc(key)}" maxlength="500" value="${esc(editing.values[key]??'')}"></label>`
+    ).join('');
+    dialog.showModal();
+   });
+  }
+  search.oninput=filter.onchange=problemFilter.onchange=()=>{index=0;paint();};
+  prev.onclick=()=>{index--;paint();};next.onclick=()=>{index++;paint();};
+  $('arv-disp-edit-close').onclick=()=>dialog.close();
+  $('arv-disp-edit-form').onsubmit=async event=>{
+   event.preventDefault();
+   const save=$('arv-disp-edit-save');
+   const values=Object.fromEntries([...new FormData(event.currentTarget)].filter(([key,value])=>value!==String(editing.values[key]??'')));
+   if(!Object.keys(values).length){dialog.close();return;}
+   save.disabled=true;
+   try{
+    await api('pnls/review',{...current.context,revision:current.revision,action:'edit',excelRow:editing.excelRow,values});
+    dialog.close();
+    const filters=[search.value,filter.value,problemFilter.value];
+    await refresh('arv');
+    const newSearch=$('arv-disp-search');
+    if(newSearch){
+     newSearch.value=filters[0];
+     $('arv-disp-filter').value=filters[1];
+     $('arv-disp-problem').value=filters[2];
+     newSearch.oninput();
+    }
+   }catch(error){$('arv-disp-edit-status').textContent=error.message;}
+   finally{save.disabled=false;}
+  };
+  const validate=$('arv-disp-validate');
+  if(validate){
+   validate.disabled=rows.some(row=>row.problem);
+   if(validate.disabled)feedback.textContent='Corrigez les fiches signalées avant de valider le registre.';
+   validate.onclick=async()=>{
+    validate.disabled=true;
+    try{
+     await api('pnls/review',{...current.context,revision:current.revision,action:'validate'});
+     await refresh('arv');
+     if($('arv-disp-feedback'))$('arv-disp-feedback').textContent='Registre validé.';
+    }catch(error){feedback.textContent=error.message;validate.disabled=false;}
+   };
+  }
+  paint();
+ }
  function mountArv(){
   const current=state, ctx=current.context;
   mountOnvd(current);
   mountQuickDispensation(current);
-  const prefix=ctx.annee+'-'+String(ctx.mois).padStart(2,'0')+'-';
-  const received=current.rows.filter(r=>String(r.derniere_dispensation||'').startsWith(prefix));
-  const category=r=>F.isSpecialCode(r.patient_code)?F.status(r):'Suivi individuel';
-  $('arv-received').innerHTML=table(['Code patient','Catégorie','Date de dispensation','Jours','Comprimés'],received.map(r=>
-   `<tr><td>${esc(r.patient_code)}</td><td>${esc(category(r))}</td><td>${esc(r.derniere_dispensation)}</td><td>${esc(r.jours_dispenses)}</td><td>${esc(r.comprimes_dispenses??'—')}</td></tr>`).join('')||'<tr><td colspan="5">Aucune dispensation enregistrée pour le mois.</td></tr>');
-  const validated=current.status==='VALIDE';
-  $('arv-updates').innerHTML=validated
-   ?table(['Code patient','Catégorie','Dernière dispensation'],current.rows.map(r=>`<tr><td>${esc(r.patient_code)}</td><td>${esc(category(r))}</td><td>${esc(r.derniere_dispensation)}</td></tr>`).join('')||'<tr><td colspan="3">Aucune fiche.</td></tr>')
-   :`<p>${current.rows.length} fiche(s) en attente de validation du rapport.${current.issues.length?' '+current.issues.length+' fiche(s) à compléter dans « Synthèse et validation ».':''}</p>`;
+  mountDispensationTable(current);
   const form=$('arv-search'), input=$('arv-code'), card=$('arv-card'), notice=$('arv-search-status');
   let lookup=0;
   input.oninput=()=>{lookup++;card.replaceChildren();notice.textContent='';};
@@ -624,21 +732,21 @@
   let target,busy=false;
   function showSyncResults(rows,month,year){
    const labels={
-    imported:'Importée et validée',existing:'Rapport déjà enregistré',
+    imported:'Importée et validée',pending_review:'Importée en attente de validation',existing:'Rapport déjà enregistré',
     not_transmitted:'Aucun rapport transmis',unmapped:'Correspondance Bluesquare manquante',
     error:'Import impossible'
    };
    results.innerHTML=rows.map(row=>{
     const name=esc(row.structure);
     const label=esc(labels[row.status]||row.status);
-    if(row.status!=='needs_correction')return `<p><strong>${name}</strong> · ${label}${row.count?' · '+esc(row.count)+' fiche(s)':''}${row.message?' · '+esc(row.message):''}</p>`;
+    if(row.status!=='pending_review'||!row.errors?.length)return `<p><strong>${name}</strong> · ${label}${row.count?' · '+esc(row.count)+' fiche(s)':''}${row.message?' · '+esc(row.message):''}</p>`;
     const url=window.PnlsDownloads.url(row.pnls_id,month,year);
     const reasons=new Map();
     for(const error of row.errors)reasons.set(error.reason,(reasons.get(error.reason)||0)+1);
     const breakdown=[...reasons].sort((a,b)=>b[1]-a[1]).map(([reason,count])=>
      `<li>${count} · ${esc(reason)}</li>`).join('');
     return `<details ${rows.length===1?'open':''}><summary><strong>${name}</strong> · ${row.errors.length} fiche(s) à corriger</summary>
-     <p>Corrigez le registre sur Bluesquare, puis relancez l’import. Les numéros correspondent aux lignes du classeur.</p>
+     <p>Ouvrez la structure dans Dispensations ARV pour corriger les fiches importées. Les numéros correspondent aux lignes du classeur.</p>
      ${url?`<p><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">Télécharger le registre source sur Bluesquare</a></p>`:''}
      <ul>${breakdown}</ul>
      ${errorTable(row.errors)}
@@ -652,7 +760,7 @@
    code.required=exporting;
    const missingStructure=action.value!=='import-all'&&target?.district;
    submit.disabled=busy||missingStructure||(exporting&&(!target?.rows.length||target.issues.length>0));
-   submit.textContent=exporting?'Valider et envoyer':'Importer et valider';
+   submit.textContent=exporting?'Valider et envoyer':'Importer en brouillon';
    status.textContent=missingStructure?'Sélectionnez une structure dans la File active pour cette action.'
     :exporting&&submit.disabled?'Le rapport doit contenir des fiches complètes avant l’export.':'';
    results.replaceChildren();
@@ -691,17 +799,17 @@
      return;
     }
     if(!exporting){
-     status.textContent='Import des dispensations et validation du rapport…';
+     status.textContent='Import des dispensations en attente de validation…';
      const {mois,annee}=context;
      const result=await api('pnls/sync-month',all?{mois,annee}:context);
      const rows=all?result.results:[{...result,structure:target.structure.nom_entite}];
-     const imported=rows.filter(row=>row.status==='imported').length;
+     const imported=rows.filter(row=>['pending_review','imported'].includes(row.status)).length;
      if(imported){
       await refresh(all?undefined:'arv');
       target=state;
      }
-     const blocked=rows.filter(row=>row.status==='needs_correction').length;
-     status.textContent=imported+' structure(s) importée(s) et validée(s) sur '+rows.length+'.'+
+     const blocked=rows.filter(row=>row.status==='pending_review'&&row.errors?.length).length;
+     status.textContent=imported+' structure(s) importée(s) en attente de validation sur '+rows.length+'.'+
       (blocked?' Ouvrez le détail des '+blocked+' structure(s) à corriger ci-dessous.':'');
      showSyncResults(rows,mois,annee);
      return;
