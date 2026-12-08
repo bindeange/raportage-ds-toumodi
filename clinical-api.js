@@ -381,6 +381,21 @@ function evaluateImport(rawRows,known,monthlyRows,opts,m,y,origin){
   }
   res.json({ok:true,id});
  }));
+ app.post('/api/clinical/pnls/transfer',route(async(req,res)=>{
+  if(req.clinicalActor.role!=='ADMIN')throw fail('Accès district requis.',403);
+  const [m,y]=period(req.body),structure=await scope(req);
+  const id=await pnlsIdByDhis2(structure.code_dhis2);
+  if(!id)throw fail('Renseignez la correspondance Bluesquare dans Options.',409);
+  const code=String(req.body.code_ets||'').trim();
+  if(!/^\d{5}$/.test(code))throw fail('Renseignez le code ETS à cinq chiffres.');
+  const {rows:[report]}=await pool.query('SELECT status,revision,rows_json FROM clinical_reports WHERE code_dhis2=$1 AND mois=$2 AND annee=$3',[structure.code_dhis2,m,y]);
+  if(report?.status!=='VALIDE'||!report.rows_json.length||report.revision!==Number(req.body.revision)){
+   throw fail('Le rapport validé a changé. Actualisez la File active avant de le transférer.',409);
+  }
+  const workbook=await importer.buildWorkbook({structure,mois:m,annee:y,rows:report.rows_json,mode:'pnls',pnlsCode:code});
+  const result=await pnlsReader().transfer(id,m,y,workbook,'PNLS-'+code+'-'+periodKey(m,y)+'.xlsx');
+  res.json({ok:true,...result});
+ }));
  async function syncPnlsStructure(req,structure,m,y,download,opts){
   const stored=await reports(pool,structure,m,y);
   if(stored.some(r=>r.mois===m&&r.annee===y))return {status:'existing'};

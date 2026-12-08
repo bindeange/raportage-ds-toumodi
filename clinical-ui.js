@@ -598,7 +598,7 @@
     <form id="clinical-sync-form">
      <label>Action<select id="clinical-sync-action">
       <option value="import">Importer les dispensations de Bluesquare</option>
-      <option value="export">Valider et exporter les dispensations saisies</option>
+      <option value="export">Valider et envoyer les dispensations vers Bluesquare</option>
      </select></label>
      <label id="clinical-sync-code-label" hidden>Code ETS sur Bluesquare
       <input id="clinical-sync-code" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" disabled>
@@ -611,7 +611,7 @@
     </div>
     <div id="clinical-sync-transfer" hidden>
      <a href="https://fileactive-pnlsci.bluesquare.org/active_list/imports_list/" target="_blank" rel="noopener noreferrer">Vérifier l’historique des imports</a>
-     <a href="https://fileactive-pnlsci.bluesquare.org/active_list/upload/" target="_blank" rel="noopener noreferrer">Déposer le fichier sur Bluesquare</a>
+     <a href="https://fileactive-pnlsci.bluesquare.org/active_list/validation/" target="_blank" rel="noopener noreferrer">Consulter la validation District</a>
     </div>
    </dialog>`;
   mountPnlsOptions(host);
@@ -625,7 +625,7 @@
    code.disabled=!exporting;
    code.required=exporting;
    submit.disabled=busy||(exporting&&(!target?.rows.length||target.issues.length>0));
-   submit.textContent=exporting?'Valider et préparer l’export':'Importer et valider';
+   submit.textContent=exporting?'Valider et envoyer':'Importer et valider';
    status.textContent=exporting&&submit.disabled?'Le rapport doit contenir des fiches complètes avant l’export.':'';
    transfer.hidden=true;
   };
@@ -684,12 +684,15 @@
      target=state;
      if(!target||target.status!=='VALIDE')throw Error('Impossible de relire le rapport validé.');
     }
-    status.textContent='Préparation du fichier de transfert…';
-    await downloadFile('onvd/export','PNLS-'+code.value+'-'+context.annee+'-'+String(context.mois).padStart(2,'0')+'.xlsx',
-     {...context,code_ets:code.value,revision:target.revision});
+    status.textContent='Envoi vers Bluesquare et validation District…';
+    const {status:remoteStatus}=await api('pnls/transfer',{...context,code_ets:code.value,revision:target.revision});
     transfer.hidden=false;
-    status.textContent='Rapport validé dans le portail. Déposez le fichier sur Bluesquare après avoir vérifié l’historique.';
-   }catch(error){status.textContent=error.message;}
+    status.textContent={
+     validated:'Rapport déposé et validé sur Bluesquare.',
+     submitted:'Rapport déposé sur Bluesquare. La validation District reste à confirmer.',
+     check_remote:'Dépôt accepté. Vérifiez le statut dans Validation District avant de réessayer.'
+    }[remoteStatus]||'Vérifiez le résultat sur Bluesquare.';
+   }catch(error){status.textContent=error.message;if(exporting)transfer.hidden=false;}
    finally{
     busy=close.disabled=action.disabled=false;
     submit.disabled=!target||(exporting&&(!target.rows.length||target.issues.length>0));
