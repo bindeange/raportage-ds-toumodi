@@ -726,6 +726,8 @@
  function mountClinicalSync(){
   const host=$('pnls-online');
   host.innerHTML=`
+   <button type="button" id="clinical-validate-drafts">Valider tous les brouillons du mois</button>
+   <p id="clinical-validate-drafts-status" role="status"></p>
    <button type="button" id="clinical-district-report">Télécharger le rapport Excel du district</button>
    <p id="clinical-district-report-status" role="status"></p>
    <button type="button" id="clinical-sync-open" class="primary-action">Synchroniser la file active</button>
@@ -776,6 +778,21 @@
   const status=$('clinical-sync-status'), access=$('clinical-sync-access'), transfer=$('clinical-sync-transfer');
   const results=$('clinical-sync-results');
   let target,busy=false;
+  $('clinical-validate-drafts').onclick=async()=>{
+   const button=$('clinical-validate-drafts'),notice=$('clinical-validate-drafts-status');
+   const mois=Number($('clinical-month').value),annee=Number($('clinical-year').value);
+   if(!window.confirm('Valider tous les brouillons du district pour '+mois+'/'+annee+' ?'))return;
+   button.disabled=true;
+   notice.textContent='Validation des brouillons…';
+   try{
+    const {results:rows}=await api('validate-drafts',{mois,annee});
+    const count=rows.filter(row=>row.status==='validated_local').length;
+    notice.textContent=rows.length?count+' registre(s) validé(s) sur '+rows.length+'.':'Aucun brouillon à valider pour ce mois.';
+    if(rows.length)showSyncResults(rows,mois,annee);
+    if(count)await refresh();
+   }catch(error){notice.textContent=error.message;}
+   finally{button.disabled=false;}
+  };
   function showSyncResults(rows,month,year){
    $('clinical-sync-report').hidden=false;
    $('clinical-sync-report-period').textContent=month+'/'+year+' · '+rows.length+' résultat(s)';
@@ -784,7 +801,7 @@
     not_transmitted:'Aucun rapport transmis',unmapped:'Correspondance Bluesquare manquante',
     validated:'Déposé et validé sur Bluesquare',submitted:'Déposé, validation District à confirmer',
     check_remote:'Dépôt à vérifier sur Bluesquare',remote_existing:'Rapport déjà présent sur Bluesquare',
-    no_local_report:'Aucun rapport local validé pour ce mois',error:'Opération impossible'
+    validated_local:'Validé dans le portail',no_local_report:'Aucun rapport local validé pour ce mois',error:'Opération impossible'
    };
    results.innerHTML=rows.map(row=>{
     const name=esc(row.structure);

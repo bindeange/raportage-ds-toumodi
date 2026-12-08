@@ -446,6 +446,44 @@ function evaluateImport(rawRows,known,monthlyRows,opts,m,y,origin,{review=false}
   if(!rows.size)throw fail('Aucune ligne de correction trouvée.');
   return rows;
  }
+ function validatePnlsDraft(target,pending,structure,m,y){
+   target.rows_json=pending.ready.map(({row})=>({...row,code_dhis2:structure.code_dhis2,mois:m,annee:y,updated_at:new Date().toISOString()}));
+   if(!pending.errors.length)target.pnls_review=null;
+   target.status='VALIDE';
+ }
+ app.post('/api/clinical/validate-drafts',route(async(req,res)=>{
+  const actor=req.clinicalActor;
+  if(actor.role!=='ADMIN')throw fail('Accès district requis.',403);
+  const [m,y]=period(req.body);
+  const structures=await listStructures(actor);
+  const names=new Map(structures.map(site=>[site.code_dhis2,site.nom_entite]));
+  const {rows}=await pool.query(`SELECT code_dhis2,revision FROM clinical_reports
+   WHERE mois=$1 AND annee=$2 AND status='BROUILLON' AND code_dhis2=ANY($3::text[])
+   AND (jsonb_array_length(rows_json)>0 OR pnls_review IS NOT NULL)`,[m,y,[...names.keys()].filter(Boolean)]);
+  const opts=(await pool.query('SELECT payload FROM clinical_options WHERE id=1')).rows[0]?.payload||{};
+  const results=[];
+  for(const row of rows){
+   const structure=names.get(row.code_dhis2);
+   let remaining=0;
+   try{
+    await mutate({...req,body:{...req.body,code_dhis2:row.code_dhis2,revision:row.revision}},async(target,records,site,month,year,client)=>{
+     if(target.status!=='BROUILLON')throw fail('Le statut du registre a changé. Actualisez la page.',409);
+     if(target.pnls_review?.length){
+      const pending=await reviewData(client,site,target.pnls_review,records,opts,month,year);
+      remaining=pending.errors.length;
+      validatePnlsDraft(target,pending,site,month,year);
+     }else{
+      remaining=target.rows_json.filter(item=>model.issues(item,month,year).length).length;
+      target.status='VALIDE';
+     }
+    },{review:true});
+    results.push({structure,status:'validated_local',message:remaining?remaining+' fiche(s) restent à compléter.':''});
+   }catch(error){
+    results.push({structure,status:'error',message:error.status?error.message:'Échec de la validation du registre.'});
+   }
+  }
+  res.json({ok:true,results});
+ }));
  app.post('/api/clinical/pnls/review',route(async(req,res)=>{
   const action=req.body.action;
   if(!['edit','workbook','validate'].includes(action))throw fail('Action de correction inconnue.');
@@ -479,9 +517,7 @@ function evaluateImport(rawRows,known,monthlyRows,opts,m,y,origin,{review=false}
    const validated=target.status==='VALIDE'||action==='validate'||(workbook&&req.body.validate===true);
    result={checked:workbook?.size,remaining:pending.errors.length,validated:Boolean(validated)};
    if(!validated)return;
-   target.rows_json=pending.ready.map(({row})=>({...row,code_dhis2:structure.code_dhis2,mois:m,annee:y,updated_at:new Date().toISOString()}));
-   if(!pending.errors.length)target.pnls_review=null;
-   target.status='VALIDE';
+   validatePnlsDraft(target,pending,structure,m,y);
   },{review:true});
   res.json({ok:true,...out,...result});
  }));
