@@ -602,7 +602,7 @@ function evaluateImport(rawRows,known,monthlyRows,opts,m,y,origin,{review=false}
   for(let index=0;index<candidates.length;index+=3){
    const batch=await Promise.all(candidates.slice(index,index+3).map(async structure=>{
     const name=structure.nom_entite, dhis=structure.code_dhis2;
-    const code=String(structure.code_structure||'').trim();
+    const code=String(dhis).trim();
     if(!/^\d{5}$/.test(code)||candidates.filter(item=>item.code_dhis2===dhis).length!==1){
      return {structure:name,status:'error',message:'Code ETS manquant ou code DHIS2 ambigu. Vérifiez la structure.'};
     }
@@ -624,7 +624,7 @@ function evaluateImport(rawRows,known,monthlyRows,opts,m,y,origin,{review=false}
  app.post('/api/clinical/pnls/transfer',route(async(req,res)=>{
   if(req.clinicalActor.role!=='ADMIN')throw fail('Accès district requis.',403);
   const [m,y]=period(req.body),structure=await scope(req);
-  const code=String(req.body.code_ets||'').trim();
+  const code=String(structure.code_dhis2||'').trim();
   if(!/^\d{5}$/.test(code))throw fail('Renseignez le code ETS à cinq chiffres.');
   const {rows:[report]}=await pool.query('SELECT status,revision,rows_json,pnls_review FROM clinical_reports WHERE code_dhis2=$1 AND mois=$2 AND annee=$3',[structure.code_dhis2,m,y]);
   if(report?.status!=='VALIDE'||!report.rows_json.length||report.revision!==Number(req.body.revision)){
@@ -641,7 +641,9 @@ function evaluateImport(rawRows,known,monthlyRows,opts,m,y,origin,{review=false}
   const key=structure.code_dhis2;
   const id=await pnlsIdByDhis2(key);
   if(!id)return {status:'unmapped',message:'Aucune correspondance PNLS-CI pour le code DHIS2 '+key+'.'};
-  const data=await download(id,m,y);
+  let data;
+  try{data=await download(id,m,y);}
+  catch(error){if(error.status)throw error;throw fail('Téléchargement Bluesquare interrompu ('+(error.name==='TimeoutError'?'délai dépassé':'connexion interrompue')+').',502);}
   let parsed;
   try{parsed=await importer.parseWorkbook(data,{includeMetadata:true});}
   catch{throw fail('Le fichier reçu de PNLS-CI ne correspond pas au modèle de dispensation.',502);}
@@ -661,7 +663,8 @@ function evaluateImport(rawRows,known,monthlyRows,opts,m,y,origin,{review=false}
    }
   }
   let review;
-  await mutate({...req,body:{code_dhis2:key,mois:m,annee:y,revision:0}},(target,records)=>{
+  let stage='préparation du brouillon';
+  try{await mutate({...req,body:{code_dhis2:key,mois:m,annee:y,revision:0}},(target,records)=>{
    target.pnls_review=parsed.rows.map(({excelRow,raw})=>({
     excelRow,raw:Object.fromEntries(Object.entries(raw).map(([field,value])=>[
      field,value instanceof Date?importer.coerceRow({[field]:value},opts).input[field]:value
@@ -669,7 +672,12 @@ function evaluateImport(rawRows,known,monthlyRows,opts,m,y,origin,{review=false}
    }));
    target.status='BROUILLON';
    review=buildPnlsReview(target.pnls_review,model.snapshot(records,m,y),opts,m,y);
-  });
+   stage='enregistrement du brouillon';
+  });}catch(error){
+   if(error.status)throw error;
+   const code=/^[A-Z0-9]{5}$/.test(error.code||'')?' · SQL '+error.code:'';
+   throw fail('Échec pendant '+stage+code+'.',500);
+  }
   return {status:'pending_review',count:parsed.rows.length,errors:review.errors,pnls_id:id};
  }
  // Triggered only by the explicit ARV entry point and by the district synchronization button.
