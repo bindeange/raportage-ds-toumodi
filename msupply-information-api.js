@@ -162,7 +162,7 @@ async function readDistrict(pool, username, password, month) {
   const counted = new Map();
   if (inventory) {
     if (inventory.status !== 'FINALISED' || !inventory.id) throw fail('Le dernier inventaire mSupply est incohérent.', 502);
-    let total, offset = 0;
+    let total, offset = 0, inventoryLineCount = 0, inventoryMatchedLines = 0, inventoryCountedLines = 0;
     do {
       const result = await query(inventoryLinesQuery, { store, id: inventory.id, page: { first: 100, offset } });
       const page = result.stocktakeLines;
@@ -170,11 +170,14 @@ async function readDistrict(pool, username, password, month) {
       if (!Number.isInteger(total) || total < 0 || page?.totalCount !== total ||
           !Array.isArray(page.nodes) || offset + page.nodes.length > total ||
           (!page.nodes.length && offset < total)) throw fail('Le dernier inventaire mSupply est incomplet.', 502);
+      inventoryLineCount += page.nodes.length;
       for (const line of page.nodes) {
         const code = codeOf(line), med = byCode.get(code);
         if (!med || !line.item?.id) continue;
+        inventoryMatchedLines++;
         const units = qtyUnits(line, 'countedNumberOfPacks');
-        if (units == null) throw fail('Quantité d’inventaire mSupply invalide.', 502);
+        if (units == null) continue;
+        inventoryCountedLines++;
         counted.set(med.id, (counted.get(med.id) || 0) + units);
       }
       offset += page.nodes.length;
@@ -182,9 +185,9 @@ async function readDistrict(pool, username, password, month) {
   }
 
   const inbound = await readMovements(query, store, period,
-    ['INBOUND_SHIPMENT', 'INBOUND_SHIPMENT_EXTERNAL'], ['RECEIVED'], 'receivedDatetime');
+    ['INBOUND_SHIPMENT', 'INBOUND_SHIPMENT_EXTERNAL'], ['RECEIVED', 'VERIFIED'], 'receivedDatetime');
   const outbound = await readMovements(query, store, period,
-    ['OUTBOUND_SHIPMENT'], ['RECEIVED'], 'receivedDatetime');
+    ['OUTBOUND_SHIPMENT'], ['RECEIVED', 'VERIFIED'], 'receivedDatetime');
 
   const movementRows = (invoices, inboundMode) => invoices.flatMap(invoice => {
     const structureCode = String(invoice.otherParty?.code || '');
@@ -220,9 +223,22 @@ async function readDistrict(pool, username, password, month) {
     }];
   })).values()].sort((a,b) => a.program.localeCompare(b.program,'fr') || a.name.localeCompare(b.name,'fr'));
 
+  const inboundRows = movementRows(inbound, true);
+  const deliveryRows = movementRows(outbound, false);
   return {
     refreshedAt: new Date().toISOString(), period: month, inventory,
-    stock: stockRows, inbound: movementRows(inbound, true), deliveries: movementRows(outbound, false)
+    diagnostics: {
+      inventoryLineCount: inventory ? inventoryLineCount : 0,
+      inventoryMatchedLines: inventory ? inventoryMatchedLines : 0,
+      inventoryCountedLines: inventory ? inventoryCountedLines : 0,
+      inboundInvoiceCount: inbound.length,
+      inboundMatchedLines: inboundRows.length,
+      outboundInvoiceCount: outbound.length,
+      outboundMatchedLines: deliveryRows.length,
+      managedMedicineCodeCount: byCode.size,
+      managedStructureCount: byStructure.size
+    },
+    stock: stockRows, inbound: inboundRows, deliveries: deliveryRows
   };
 }
 function installMsupplyInformation(app, pool) {
