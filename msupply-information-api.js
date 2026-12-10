@@ -40,7 +40,7 @@ const movementQuery = `query ($store: String!, $page: PaginationInput, $filter: 
       totalCount
       nodes {
         id invoiceNumber otherPartyName status createdDatetime deliveredDatetime receivedDatetime
-        otherParty(storeId: $store) { code }
+        otherParty(storeId: $store) { code name }
         lines {
           totalCount
           nodes {
@@ -111,6 +111,10 @@ async function collectPages(query, variables, field, key, onProgress) {
   return rows;
 }
 function codeOf(line) { return String(line?.itemCode || line?.item?.code || ''); }
+function normaliseStructure(value) {
+  return String(value || '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '')
+    .toLocaleLowerCase('fr').replace(/[^a-z0-9]+/g, ' ').trim().replace(/\\s+/g, ' ');
+}
 function qtyUnits(line, packsField) {
   const packs = line?.[packsField];
   const size = Number(line?.packSize);
@@ -127,7 +131,13 @@ async function readCatalog(pool) {
   ]);
   const byCode = new Map();
   for (const med of meds.rows) for (const code of med.codes || []) if (code) byCode.set(String(code), med);
-  const byStructure = new Map(structures.rows.map(s => [String(s.code), s.name]));
+  const byStructure = new Map();
+  for (const structure of structures.rows) {
+    for (const key of [structure.code, structure.name]) {
+      const normalised = normaliseStructure(key);
+      if (normalised) byStructure.set(normalised, structure.name);
+    }
+  }
   return { byCode, byStructure };
 }
 async function readMovements(query, store, period, type, statuses, dateField) {
@@ -192,7 +202,8 @@ async function readDistrict(pool, username, password, month) {
 
   const movementRows = (invoices, inboundMode) => invoices.flatMap(invoice => {
     const structureCode = String(invoice.otherParty?.code || '');
-    const structureName = byStructure.get(structureCode);
+    const structureName = [invoice.otherParty?.name, invoice.otherPartyName, structureCode]
+      .map(normaliseStructure).map(key => byStructure.get(key)).find(Boolean);
     if (!inboundMode && !structureName) return [];
     if (!Array.isArray(invoice.lines?.nodes) || invoice.lines.nodes.length !== invoice.lines.totalCount) {
       throw fail('Les lignes d’une livraison mSupply sont incomplètes.', 502);
@@ -218,7 +229,7 @@ async function readDistrict(pool, username, password, month) {
   const stockRows = [...new Map([...byCode.entries()].map(([code, med]) => {
     const key = med.id;
     return [key, {
-      code, name: med.name, unit: med.unit || '', program: med.program || 'Non classé',
+      id: med.id, code, name: med.name, unit: med.unit || '', program: med.program || 'Non classé',
       usable: usable.get(key)?.quantity ?? 0,
       counted: counted.has(key) ? counted.get(key) : null
     }];
@@ -226,6 +237,7 @@ async function readDistrict(pool, username, password, month) {
 
   const inboundRows = movementRows(inbound, true);
   const deliveryRows = movementRows(outbound, false);
+  const inventoryRows = inventory ? stockRows.filter(row => row.counted != null) : [];
   return {
     refreshedAt: new Date().toISOString(), period: month, inventory,
     diagnostics: {
@@ -239,7 +251,7 @@ async function readDistrict(pool, username, password, month) {
       managedMedicineCodeCount: byCode.size,
       managedStructureCount: byStructure.size
     },
-    stock: stockRows, inbound: inboundRows, deliveries: deliveryRows
+    stock: stockRows, inventoryLines: inventoryRows, inbound: inboundRows, deliveries: deliveryRows
   };
 }
 function installMsupplyInformation(app, pool) {
