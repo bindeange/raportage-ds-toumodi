@@ -21,18 +21,21 @@
   if(rows.length)render(headers,rows,table);else{const p=document.createElement('p');p.textContent=empty;section.append(p)}
  }
  function renderDistrict(d){
-  const area=el('results');area.replaceChildren();const inv=d.inventory;
-  el('status').textContent='Synchronisé le '+new Date(d.refreshedAt).toLocaleString('fr-FR')+' · '+
+  const area=el('results');area.replaceChildren();const inv=d.inventory,dg=d.diagnostics||{};
+  let summary='Synchronisé le '+new Date(d.refreshedAt).toLocaleString('fr-FR')+' · '+
    (inv?'Dernier inventaire finalisé n° '+inv.stocktakeNumber+' du '+date(inv.stocktakeDate||inv.finalisedDatetime)+'.':'Aucun inventaire finalisé.');
+  if(inv&&dg.inventoryLineCount>0&&dg.inventoryMatchedLines===0)summary+=' Aucune ligne de cet inventaire ne correspond aux codes médicament enregistrés dans le logiciel.';
+  else if(inv&&dg.inventoryMatchedLines>0&&dg.inventoryCountedLines===0)summary+=' Les médicaments correspondent, mais mSupply ne fournit aucune quantité comptée pour cet inventaire.';
+  el('status').textContent=summary;
   block(area,'Stock utilisable à la synchronisation',['Programme','Code','Médicament','Unité','Stock utilisable','Dernier inventaire'],
    (d.stock||[]).map(x=>[x.program,x.code,x.name,x.unit,qty(x.usable),x.counted==null?'—':qty(x.counted)]),
    'Aucun médicament géré par le logiciel trouvé dans le stock mSupply.');
-  block(area,'Approvisionnements reçus et validés au district',['Réception','Fournisseur / origine','Référence','Programme','Code','Médicament','Quantité','Unité'],
-   (d.inbound||[]).map(x=>[new Date(x.receivedAt||x.date).toLocaleString('fr-FR'),x.structure,x.reference,x.program,x.code,x.name,qty(x.quantity),x.unit]),
-   'Aucune réception validée parmi les médicaments gérés pour cette période.');
-  block(area,'Livraisons reçues par les structures',['Structure','Code','Médicament','Programme','Quantité reçue','Livré le','Reçu le','Référence'],
-   (d.deliveries||[]).map(x=>[x.structure,x.code,x.name,x.program,qty(x.quantity),x.date?new Date(x.date).toLocaleString('fr-FR'):'—',x.receivedAt?new Date(x.receivedAt).toLocaleString('fr-FR'):'—',x.reference]),
-   'Aucune livraison reçue par les structures référencées pour cette période.');
+  block(area,'Approvisionnements reçus et validés au district',['Réception','Statut','Fournisseur / origine','Référence','Programme','Code','Médicament','Quantité','Unité'],
+   (d.inbound||[]).map(x=>[new Date(x.receivedAt||x.date).toLocaleString('fr-FR'),x.status,x.structure,x.reference,x.program,x.code,x.name,qty(x.quantity),x.unit]),
+   dg.inboundInvoiceCount>0&&dg.inboundMatchedLines===0?'mSupply a trouvé '+dg.inboundInvoiceCount+' réception(s), mais aucune ligne ne correspond aux codes médicament gérés par le logiciel. Vérifiez code1 à code5.':'Aucune réception validée parmi les médicaments gérés pour cette période.');
+  block(area,'Livraisons reçues par les structures',['Structure','Code','Médicament','Programme','Quantité reçue','Livré le','Reçu le','Statut','Référence'],
+   (d.deliveries||[]).map(x=>[x.structure,x.code,x.name,x.program,qty(x.quantity),x.date?new Date(x.date).toLocaleString('fr-FR'):'—',x.receivedAt?new Date(x.receivedAt).toLocaleString('fr-FR'):'—',x.status,x.reference]),
+   dg.outboundInvoiceCount>0&&dg.outboundMatchedLines===0?'mSupply a trouvé '+dg.outboundInvoiceCount+' livraison(s), mais aucune ne correspond aux codes structures ou médicaments gérés par le logiciel. Vérifiez code_structure et code1 à code5.':'Aucune livraison reçue par les structures référencées pour cette période.');
  }
  window.mountStockInformation=(host,structures,month)=>{
   host.innerHTML=`<h3>Informations mSupply du district</h3><form id="stock-info-form" class="district-filters" autocomplete="off">
