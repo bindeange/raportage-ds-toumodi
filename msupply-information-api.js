@@ -27,13 +27,10 @@ const latestInventoryQuery = `query ($store: String!) {
   }
 }`;
 const inventoryLinesQuery = `query ($store: String!, $id: String!, $page: PaginationInput) {
-  stocktake(storeId: $store, id: $id) {
-    ... on StocktakeNode {
-      status
-      lines(page: $page) {
-        totalCount
-        nodes { id packSize countedNumberOfPacks item { id code name unitName } }
-      }
+  stocktakeLines(storeId: $store, stocktakeId: $id, page: $page) {
+    ... on StocktakeLineConnector {
+      totalCount
+      nodes { id packSize countedNumberOfPacks item { id code name unitName } }
     }
   }
 }`;
@@ -168,10 +165,11 @@ async function readDistrict(pool, username, password, month) {
     let total, offset = 0;
     do {
       const result = await query(inventoryLinesQuery, { store, id: inventory.id, page: { first: 100, offset } });
-      const stocktake = result.stocktake, page = stocktake?.lines;
+      const page = result.stocktakeLines;
       total ??= page?.totalCount;
-      if (stocktake?.status !== 'FINALISED' || !Number.isInteger(total) || page?.totalCount !== total ||
-          !Array.isArray(page.nodes) || (!page.nodes.length && offset < total)) throw fail('Le dernier inventaire mSupply est incomplet.', 502);
+      if (!Number.isInteger(total) || total < 0 || page?.totalCount !== total ||
+          !Array.isArray(page.nodes) || offset + page.nodes.length > total ||
+          (!page.nodes.length && offset < total)) throw fail('Le dernier inventaire mSupply est incomplet.', 502);
       for (const line of page.nodes) {
         const code = codeOf(line), med = byCode.get(code);
         if (!med || !line.item?.id) continue;
