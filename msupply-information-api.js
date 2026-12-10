@@ -126,7 +126,7 @@ async function readCatalog(pool) {
 async function readMovements(query, store, period, type, statuses, dateField) {
   const filter = {
     status: { equalAny: statuses },
-    [dateField]: { afterOrEqualTo: period.start, before: period.end }
+    [dateField]: { afterOrEqualTo: period.start, beforeOrEqualTo: new Date(Date.parse(period.end) - 1).toISOString() }
   };
   const invoices = await collectPages(query, { store, filter, type }, 'invoices', movementQuery);
   return invoices;
@@ -203,12 +203,14 @@ async function readDistrict(pool, username, password, month) {
     });
   });
 
-  const stockRows = [...new Map([...counted.keys(), ...usable.keys()].map(id => {
-    const item = usable.get(id) || [...byCode.values()].find(m => m.id === id);
-    return [id, { code: [...byCode.entries()].find(([,m]) => m.id === id)?.[0] || '',
-      name: item?.name || '', unit: item?.unit || '', program: item?.program || 'Non classé',
-      usable: usable.get(id)?.quantity ?? 0, counted: counted.has(id) ? counted.get(id) : null }];
-  })).values()].sort((a,b)=>a.program.localeCompare(b.program,'fr')||a.name.localeCompare(b.name,'fr'));
+  const stockRows = [...new Map([...byCode.entries()].map(([code, med]) => {
+    const key = med.id;
+    return [key, {
+      code, name: med.name, unit: med.unit || '', program: med.program || 'Non classé',
+      usable: usable.get(key)?.quantity ?? 0,
+      counted: counted.has(key) ? counted.get(key) : null
+    }];
+  })).values()].sort((a,b) => a.program.localeCompare(b.program,'fr') || a.name.localeCompare(b.name,'fr'));
 
   return {
     refreshedAt: new Date().toISOString(), period: month, inventory,
