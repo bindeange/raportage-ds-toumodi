@@ -33,32 +33,25 @@
    'Aucune livraison reçue par les structures référencées pour cette période.');
  }
  window.mountStockInformation=(host,structures,month)=>{
-  host.innerHTML=`<h3>Informations sur les stocks</h3><form id="stock-info-form" class="district-filters" autocomplete="off">
-   <label>Structure <select id="stock-info-structure"></select></label>
+  host.innerHTML=`<h3>Informations mSupply du district</h3><form id="stock-info-form" class="district-filters" autocomplete="off">
+   <label>Périmètre <select id="stock-info-structure"><option value="district">District · magasin mSupply</option></select></label>
    <label>Mois d’activité <input id="stock-info-period" type="month" required></label>
-   <label id="stock-info-user-label" hidden>Identifiant mSupply <input id="stock-info-user" maxlength="200" autocomplete="username"></label>
-   <label id="stock-info-password-label" hidden>Mot de passe mSupply <input id="stock-info-password" type="password" maxlength="512" autocomplete="current-password"></label>
+   <label>Identifiant mSupply <input id="stock-info-user" maxlength="200" autocomplete="username" required></label>
+   <label>Mot de passe mSupply <input id="stock-info-password" type="password" maxlength="512" autocomplete="current-password" required></label>
    <button id="stock-info-refresh" class="primary-action" type="submit">Synchroniser</button></form>
-   <p id="stock-info-status" role="status"></p><div id="stock-info-results"></div><div class="table-scroll"><table id="stock-info-table"></table></div>`;
-  const structure=el('structure'),period=el('period'),status=el('status'),username=el('user'),password=el('password'),button=el('refresh');
-  structure.replaceChildren(...structures.map(s=>new Option(s.nom_entite,s.id)),new Option('District · magasin mSupply','district'));period.value=month;
+   <p id="stock-info-status" role="status"></p><div id="stock-info-results"></div>`;
+  const period=el('period'),status=el('status'),username=el('user'),password=el('password'),button=el('refresh');
+  period.value=month;
   let generation=0;
-  const reset=()=>{generation++;const district=structure.value==='district';el('user-label').hidden=el('password-label').hidden=!district;
-   username.disabled=password.disabled=!district;username.required=password.required=district;password.value='';button.disabled=false;
-   el('table').replaceChildren();el('results').replaceChildren();status.textContent=''};
-  structure.onchange=period.onchange=reset;reset();
-  el('form').onsubmit=async e=>{e.preventDefault();const n=++generation,district=structure.value==='district';if(!period.value){status.textContent='Sélectionnez un mois.';return}
-   button.disabled=true;status.textContent='Synchronisation mSupply…';el('table').replaceChildren();el('results').replaceChildren();
+  period.onchange=()=>{generation++;password.value='';el('results').replaceChildren();status.textContent=''};
+  el('form').onsubmit=async e=>{
+   e.preventDefault();const n=++generation;
+   if(!period.value){status.textContent='Sélectionnez un mois.';return}
+   button.disabled=true;status.textContent='Synchronisation mSupply…';el('results').replaceChildren();
    try{
-    const params=new URLSearchParams({structure:structure.value,month:period.value});
-    const data=district?await request('/district-full',{username:username.value,password:password.value,month:period.value}):await request('?'+params);
+    const data=await request('/district-full',{username:username.value,password:password.value,month:period.value});
     if(n!==generation||!host.isConnected)return;
-    if(district)renderDistrict(data);else{
-     render(['Code','Produit','Programme','Disponible selon le rapport validé','Disponible selon la réquisition mSupply'],
-      data.rows.map(x=>[x.code,x.product,x.programme,x.report?qty(x.report.quantity)+' · '+date(x.report.date):'—',
-       x.requisition?qty(x.requisition.quantity)+' · n° '+x.requisition.number+' · '+date(x.requisition.date)+' · '+(x.requisition.status||''):'—']),el('table'));
-     status.textContent=data.rows.length?'Rapport validé et réquisition mSupply affichés séparément.':'Aucun rapport validé ni réquisition mSupply associée pour ce mois.';
-    }
+    renderDistrict(data);
    }catch(err){if(n===generation)status.textContent=err.message}
    finally{if(n===generation){password.value='';button.disabled=false}}
   };
