@@ -77,7 +77,17 @@ async function graph(query, variables, token, signal) {
   } catch (_) { throw fail('mSupply ne répond pas. Réessayez.', 502); }
   if (!response.ok) throw fail('mSupply ne répond pas (HTTP ' + response.status + ').', 502);
   const data = await response.json().catch(() => null);
-  if (!data || data.errors?.length || !data.data) throw fail('mSupply a refusé une requête de lecture.', 502);
+  if (!data || data.errors?.length || !data.data) {
+    const operation = query.match(/(?:query|mutation)\\s+([A-Za-z0-9_]+)/)?.[1] || 'GraphQL';
+    const detail = Array.isArray(data?.errors)
+      ? data.errors.map(error => String(error?.message || '')).filter(Boolean).join('; ').slice(0, 300)
+      : '';
+    const safeDetail = detail.replace(/(?:password|token|authorization)\\s*[:=]\\s*[^,; ]+/gi, '$1=[masqué]');
+    console.error('mSupply GraphQL refusal:', operation, safeDetail || 'no details');
+    throw fail(safeDetail
+      ? 'mSupply a refusé la requête ' + operation + ' : ' + safeDetail
+      : 'mSupply a refusé la requête ' + operation + '.', 502);
+  }
   return data.data;
 }
 async function connect(username, password) {
