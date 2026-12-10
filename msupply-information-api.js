@@ -45,7 +45,7 @@ const movementQuery = `query ($store: String!, $page: PaginationInput, $filter: 
           totalCount
           nodes {
             id itemCode itemName numberOfPacks packSize shippedNumberOfPacks receivedNumberOfPacks
-            item { code name unitName program { name } }
+            item { code name unitName }
           }
         }
       }
@@ -205,7 +205,7 @@ async function readDistrict(pool, username, password, month) {
         reference: invoice.invoiceNumber ?? '',
         structure: inboundMode ? (invoice.otherPartyName || 'Fournisseur non renseigné') : structureName,
         structureCode: inboundMode ? structureCode : structureCode,
-        code, name: med.name, program: med.program || line.item?.program?.name || 'Non classé',
+        code, name: med.name, program: med.program || 'Non classé',
         unit: med.unit || line.item?.unitName || '', quantity, status: invoice.status
       }];
     });
