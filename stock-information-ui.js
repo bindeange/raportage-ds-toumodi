@@ -27,9 +27,17 @@
   if(inv&&dg.inventoryLineCount>0&&dg.inventoryMatchedLines===0)summary+=' Aucune ligne de cet inventaire ne correspond aux codes médicament enregistrés dans le logiciel.';
   else if(inv&&dg.inventoryMatchedLines>0&&dg.inventoryCountedLines===0)summary+=' Les médicaments correspondent, mais mSupply ne fournit aucune quantité comptée pour cet inventaire.';
   el('status').textContent=summary;
-  block(area,'Stock utilisable à la synchronisation',['Programme','Code','Médicament','Unité','Stock utilisable','Dernier inventaire'],
-   (d.stock||[]).map(x=>[x.program,x.code,x.name,x.unit,qty(x.usable),x.counted==null?'—':qty(x.counted)]),
+  block(area,'Stock utilisable à la synchronisation',['Programme','Code','Médicament','Unité','Stock utilisable'],
+   (d.stock||[]).map(x=>[x.program,x.code,x.name,x.unit,qty(x.usable)]),
    'Aucun médicament géré par le logiciel trouvé dans le stock mSupply.');
+  const inventoryTitle=inv?'Dernier inventaire finalisé n° '+inv.stocktakeNumber+' · '+date(inv.stocktakeDate||inv.finalisedDatetime):'Dernier inventaire finalisé';
+  const inventoryEmpty=!inv?'Aucun inventaire finalisé trouvé dans mSupply.':
+   dg.inventoryLineCount===0?'L’inventaire finalisé ne contient pas de lignes.':
+   dg.inventoryMatchedLines===0?'L’inventaire existe, mais ses codes médicament ne correspondent pas aux médicaments du logiciel (code1 à code5).':
+   'Aucune quantité comptée exploitable n’a été trouvée dans cet inventaire.';
+  block(area,inventoryTitle,['Programme','Code','Médicament','Quantité comptée','Unité'],
+   (d.inventoryLines||[]).map(x=>[x.program,x.code,x.name,qty(x.counted),x.unit]),
+   inventoryEmpty);
   block(area,'Approvisionnements reçus et validés au district',['Réception','Statut','Fournisseur / origine','Référence','Programme','Code','Médicament','Quantité','Unité'],
    (d.inbound||[]).map(x=>[new Date(x.receivedAt||x.date).toLocaleString('fr-FR'),x.status,x.structure,x.reference,x.program,x.code,x.name,qty(x.quantity),x.unit]),
    dg.inboundInvoiceCount>0&&dg.inboundMatchedLines===0?'mSupply a trouvé '+dg.inboundInvoiceCount+' réception(s), mais aucune ligne ne correspond aux codes médicament gérés par le logiciel. Vérifiez code1 à code5.':'Aucune réception validée parmi les médicaments gérés pour cette période.');
