@@ -5,8 +5,10 @@
  async function request(path,data){
   const headers={Authorization:'Bearer '+window.clinicalToken},options={headers};
   if(data){headers['Content-Type']='application/json';options.method='POST';options.body=JSON.stringify(data)}
-  const r=await fetch('/api/stock-information'+path,options);if(r.status===401)window.sessionExpired?.();
-  const d=await r.json();if(!r.ok||!d.ok)throw Error(d.error||'Chargement des informations mSupply impossible.');return d;
+  const r=await fetch('/api/stock-information'+path,options);
+  const d=await r.json();
+  if(r.status===401&&/^(Connexion requise|Session invalide|Session expirée)\\./.test(d.error||''))window.sessionExpired?.();
+  if(!r.ok||!d.ok)throw Error(d.error||'Chargement des informations mSupply impossible.');return d;
  }
  function render(headers,rows,table){
   table.replaceChildren();const head=table.createTHead().insertRow();
