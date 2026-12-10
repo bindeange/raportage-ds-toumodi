@@ -112,8 +112,8 @@ async function collectPages(query, variables, field, key, onProgress) {
 }
 function codeOf(line) { return String(line?.itemCode || line?.item?.code || ''); }
 function normaliseStructure(value) {
-  return String(value || '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '')
-    .toLocaleLowerCase('fr').replace(/[^a-z0-9]+/g, ' ').trim().replace(/\\s+/g, ' ');
+  return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLocaleLowerCase('fr').replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
 }
 function qtyUnits(line, packsField) {
   const packs = line?.[packsField];
@@ -127,7 +127,7 @@ async function readCatalog(pool) {
       FROM medicaments m LEFT JOIN familles f ON f.id=m.famille_id
       WHERE COALESCE(m.dci,'')<>''`),
     pool.query(`SELECT id::text, nom_entite AS name, code_structure AS code
-      FROM entites WHERE COALESCE(code_structure,'')<>'' AND role='USER'`)
+      FROM entites WHERE role='USER'`)
   ]);
   const byCode = new Map();
   for (const med of meds.rows) for (const code of med.codes || []) if (code) byCode.set(String(code), med);
