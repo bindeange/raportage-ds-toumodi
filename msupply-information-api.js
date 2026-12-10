@@ -160,9 +160,10 @@ async function readDistrict(pool, username, password, month) {
   if (!Array.isArray(stocktakes?.nodes)) throw fail('La liste des inventaires mSupply est indisponible.', 502);
   const inventory = stocktakes.nodes[0] || null;
   const counted = new Map();
+  let inventoryLineCount = 0, inventoryMatchedLines = 0, inventoryCountedLines = 0;
   if (inventory) {
     if (inventory.status !== 'FINALISED' || !inventory.id) throw fail('Le dernier inventaire mSupply est incohérent.', 502);
-    let total, offset = 0, inventoryLineCount = 0, inventoryMatchedLines = 0, inventoryCountedLines = 0;
+    let total, offset = 0;
     do {
       const result = await query(inventoryLinesQuery, { store, id: inventory.id, page: { first: 100, offset } });
       const page = result.stocktakeLines;
