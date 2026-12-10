@@ -1,0 +1,234 @@
+'use strict';
+
+// Read-only mSupply extracts for the District "Informations" page.
+// mSupply may return the full store catalogue; only codes and structures present
+// in the Rapportage database are returned to the browser.
+const endpoint = 'https://ci-web.msupply.org/graphql';
+const defaultStore = '51D5E6E0858F994EAC2EA2BA9CF50574';
+
+const loginQuery = `query ($username: String!, $password: String!) {
+  authToken(username: $username, password: $password) {
+    ... on AuthToken { token user { stores { nodes { id } } } }
+  }
+}`;
+const stockQuery = `query ($store: String!, $page: PaginationInput) {
+  stockLines(storeId: $store, page: $page, sort: [{key: itemCode, desc: false}]) {
+    ... on StockLineConnector {
+      totalCount
+      nodes { id packSize availableNumberOfPacks totalNumberOfPacks expiryDate onHold item { id code name unitName } }
+    }
+  }
+}`;
+const latestInventoryQuery = `query ($store: String!) {
+  stocktakes(storeId: $store, page: {first: 1},
+    filter: {status: {equalTo: FINALISED}},
+    sort: [{key: finalisedDatetime, desc: true}, {key: stocktakeNumber, desc: true}]) {
+    ... on StocktakeConnector { nodes { id stocktakeNumber finalisedDatetime stocktakeDate status } }
+  }
+}`;
+const inventoryLinesQuery = `query ($store: String!, $id: String!, $page: PaginationInput) {
+  stocktake(storeId: $store, id: $id) {
+    ... on StocktakeNode {
+      status
+      lines(page: $page) {
+        totalCount
+        nodes { id packSize countedNumberOfPacks item { id code name unitName } }
+      }
+    }
+  }
+}`;
+const movementQuery = `query ($store: String!, $page: PaginationInput, $filter: InvoiceFilterInput, $type: [InvoiceTypeInput!]) {
+  invoices(storeId: $store, page: $page, filter: $filter, type: $type) {
+    ... on InvoiceConnector {
+      totalCount
+      nodes {
+        id invoiceNumber otherPartyName status createdDatetime deliveredDatetime receivedDatetime
+        otherParty(storeId: $store) { code }
+        lines {
+          totalCount
+          nodes {
+            id itemCode itemName numberOfPacks packSize shippedNumberOfPacks receivedNumberOfPacks
+            item { code name unitName program { name } }
+          }
+        }
+      }
+    }
+  }
+}`;
+
+function fail(message, status = 400) { return Object.assign(new Error(message), { status }); }
+function bounds(month) {
+  if (typeof month !== 'string' || !/^20\d{2}-(0[1-9]|1[0-2])$/.test(month)) throw fail('Sélectionnez un mois valide.');
+  const [year, m] = month.split('-').map(Number);
+  return { start: month + '-01T00:00:00.000Z', end: new Date(Date.UTC(year, m, 1)).toISOString() };
+}
+function credentials(body) {
+  const { username, password } = body || {};
+  if (typeof username !== 'string' || !username.trim() || username.length > 200 ||
+      typeof password !== 'string' || !password || password.length > 512) throw fail('Saisissez vos accès mSupply.');
+  return [username.trim(), password];
+}
+async function graph(query, variables, token, signal) {
+  let response;
+  try {
+    response = await fetch(endpoint, { method: 'POST', redirect: 'error', signal,
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+      body: JSON.stringify({ query, variables }) });
+  } catch (_) { throw fail('mSupply ne répond pas. Réessayez.', 502); }
+  if (!response.ok) throw fail('mSupply ne répond pas (HTTP ' + response.status + ').', 502);
+  const data = await response.json().catch(() => null);
+  if (!data || data.errors?.length || !data.data) throw fail('mSupply a refusé une requête de lecture.', 502);
+  return data.data;
+}
+async function connect(username, password) {
+  const store = process.env.MSUPPLY_STORE_ID || defaultStore;
+  const signal = AbortSignal.timeout(75000);
+  const { authToken } = await graph(loginQuery, { username, password }, null, signal);
+  if (!authToken?.token) throw fail('Identifiants mSupply refusés.', 401);
+  if (!authToken.user?.stores?.nodes?.some(s => s.id === store)) throw fail('Ce compte n’a pas accès au magasin du district.', 403);
+  return { store, signal, query: (q, v) => graph(q, v, authToken.token, signal) };
+}
+async function collectPages(query, variables, field, key, onProgress) {
+  const rows = [];
+  let total;
+  do {
+    const data = await query(key, { ...variables, page: { first: 100, offset: rows.length } });
+    const page = data[field];
+    total ??= page?.totalCount;
+    if (!Number.isInteger(total) || total < 0 || page?.totalCount !== total ||
+        !Array.isArray(page.nodes) || rows.length + page.nodes.length > total ||
+        (!page.nodes.length && rows.length < total)) throw fail('mSupply a renvoyé une liste incomplète. Relancez la synchronisation.', 502);
+    rows.push(...page.nodes);
+    onProgress?.(rows.length, total);
+  } while (rows.length < total);
+  return rows;
+}
+function codeOf(line) { return String(line?.itemCode || line?.item?.code || ''); }
+function qtyUnits(line, packsField) {
+  const packs = line?.[packsField];
+  const size = Number(line?.packSize);
+  return Number.isFinite(packs) && Number.isFinite(size) && packs >= 0 && size > 0 ? packs * size : null;
+}
+async function readCatalog(pool) {
+  const [meds, structures] = await Promise.all([
+    pool.query(`SELECT m.id::text AS id, m.dci AS name, m.unite_comptage AS unit,
+        f.nom_famille AS program, ARRAY_REMOVE(ARRAY[m.code1,m.code2,m.code3,m.code4,m.code5], NULL) AS codes
+      FROM medicaments m LEFT JOIN familles f ON f.id=m.famille_id
+      WHERE COALESCE(m.dci,'')<>''`),
+    pool.query(`SELECT id::text, nom_entite AS name, code_structure AS code
+      FROM entites WHERE COALESCE(code_structure,'')<>'' AND role='USER'`)
+  ]);
+  const byCode = new Map();
+  for (const med of meds.rows) for (const code of med.codes || []) if (code) byCode.set(String(code), med);
+  const byStructure = new Map(structures.rows.map(s => [String(s.code), s.name]));
+  return { byCode, byStructure };
+}
+async function readMovements(query, store, period, type, statuses, dateField) {
+  const filter = {
+    status: { equalAny: statuses },
+    [dateField]: { afterOrEqualTo: period.start, beforeOrEqualTo: new Date(Date.parse(period.end) - 1).toISOString() }
+  };
+  const invoices = await collectPages(query, { store, filter, type }, 'invoices', movementQuery);
+  return invoices;
+}
+async function readDistrict(pool, username, password, month) {
+  const period = bounds(month);
+  const { byCode, byStructure } = await readCatalog(pool);
+  const { store, query } = await connect(username, password);
+  const today = new Date().toISOString().slice(0, 10);
+
+  const rawStock = await collectPages(query, { store }, 'stockLines', stockQuery);
+  const usable = new Map();
+  for (const line of rawStock) {
+    const code = codeOf(line), med = byCode.get(code);
+    if (!med || !line.item?.id || !line.id || line.onHold || (line.expiryDate && line.expiryDate < today)) continue;
+    const units = qtyUnits(line, 'availableNumberOfPacks');
+    if (units == null) throw fail('Quantité ou conditionnement de stock mSupply invalide.', 502);
+    const row = usable.get(med.id) || { id: med.id, code, name: med.name, unit: med.unit || line.item.unitName || '', program: med.program || 'Non classé', quantity: 0 };
+    row.quantity += units;
+    usable.set(med.id, row);
+  }
+
+  const { stocktakes } = await query(latestInventoryQuery, { store });
+  if (!Array.isArray(stocktakes?.nodes)) throw fail('La liste des inventaires mSupply est indisponible.', 502);
+  const inventory = stocktakes.nodes[0] || null;
+  const counted = new Map();
+  if (inventory) {
+    if (inventory.status !== 'FINALISED' || !inventory.id) throw fail('Le dernier inventaire mSupply est incohérent.', 502);
+    let total, offset = 0;
+    do {
+      const result = await query(inventoryLinesQuery, { store, id: inventory.id, page: { first: 100, offset } });
+      const stocktake = result.stocktake, page = stocktake?.lines;
+      total ??= page?.totalCount;
+      if (stocktake?.status !== 'FINALISED' || !Number.isInteger(total) || page?.totalCount !== total ||
+          !Array.isArray(page.nodes) || (!page.nodes.length && offset < total)) throw fail('Le dernier inventaire mSupply est incomplet.', 502);
+      for (const line of page.nodes) {
+        const code = codeOf(line), med = byCode.get(code);
+        if (!med || !line.item?.id) continue;
+        const units = qtyUnits(line, 'countedNumberOfPacks');
+        if (units == null) throw fail('Quantité d’inventaire mSupply invalide.', 502);
+        counted.set(med.id, (counted.get(med.id) || 0) + units);
+      }
+      offset += page.nodes.length;
+    } while (offset < total);
+  }
+
+  const inbound = await readMovements(query, store, period,
+    ['INBOUND_SHIPMENT', 'INBOUND_SHIPMENT_EXTERNAL'], ['RECEIVED'], 'receivedDatetime');
+  const outbound = await readMovements(query, store, period,
+    ['OUTBOUND_SHIPMENT'], ['RECEIVED'], 'receivedDatetime');
+
+  const movementRows = (invoices, inboundMode) => invoices.flatMap(invoice => {
+    const structureCode = String(invoice.otherParty?.code || '');
+    const structureName = byStructure.get(structureCode);
+    if (!inboundMode && !structureName) return [];
+    if (!Array.isArray(invoice.lines?.nodes) || invoice.lines.nodes.length !== invoice.lines.totalCount) {
+      throw fail('Les lignes d’une livraison mSupply sont incomplètes.', 502);
+    }
+    return invoice.lines.nodes.flatMap(line => {
+      const code = codeOf(line), med = byCode.get(code);
+      if (!med) return [];
+      const quantity = qtyUnits(line, inboundMode ? 'numberOfPacks' : 'receivedNumberOfPacks') ??
+        qtyUnits(line, 'shippedNumberOfPacks') ?? qtyUnits(line, 'numberOfPacks');
+      if (quantity == null) throw fail('Quantité d’une livraison mSupply invalide.', 502);
+      return [{
+        date: inboundMode ? invoice.receivedDatetime : invoice.deliveredDatetime,
+        receivedAt: inboundMode ? invoice.receivedDatetime : invoice.receivedDatetime,
+        reference: invoice.invoiceNumber ?? '',
+        structure: inboundMode ? (invoice.otherPartyName || 'Fournisseur non renseigné') : structureName,
+        structureCode: inboundMode ? structureCode : structureCode,
+        code, name: med.name, program: med.program || line.item?.program?.name || 'Non classé',
+        unit: med.unit || line.item?.unitName || '', quantity, status: invoice.status
+      }];
+    });
+  });
+
+  const stockRows = [...new Map([...byCode.entries()].map(([code, med]) => {
+    const key = med.id;
+    return [key, {
+      code, name: med.name, unit: med.unit || '', program: med.program || 'Non classé',
+      usable: usable.get(key)?.quantity ?? 0,
+      counted: counted.has(key) ? counted.get(key) : null
+    }];
+  })).values()].sort((a,b) => a.program.localeCompare(b.program,'fr') || a.name.localeCompare(b.name,'fr'));
+
+  return {
+    refreshedAt: new Date().toISOString(), period: month, inventory,
+    stock: stockRows, inbound: movementRows(inbound, true), deliveries: movementRows(outbound, false)
+  };
+}
+function installMsupplyInformation(app, pool) {
+  app.post('/api/stock-information/district-full', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (req.clinicalActor?.role !== 'ADMIN') return res.status(403).json({ ok: false, error: 'Accès réservé au District.' });
+    try {
+      const [username, password] = credentials(req.body);
+      const data = await readDistrict(pool, username, password, req.body?.month);
+      res.json({ ok: true, ...data });
+    } catch (err) {
+      if (!err.status) console.error('Informations mSupply : erreur de lecture', err.code || 'inconnue');
+      res.status(err.status || 500).json({ ok: false, error: err.status ? err.message : 'Lecture mSupply impossible.' });
+    }
+  });
+}
+module.exports = { installMsupplyInformation, readDistrict };
