@@ -121,6 +121,7 @@ const clinical=require('./clinical-api')(app,pool,DATABASE_URL,Object.keys(NEON_
 require('./inventory-api').installInventoryApi(app, pool);
 const deliveryImport = require('./delivery-import');
 require('./requisitions-api').installRequisitions(app, pool);
+require('./msupply-information-api').installMsupplyInformation(app, pool);
 
 function normalizeRecord(table, record) {
     const normalized = { ...record };
