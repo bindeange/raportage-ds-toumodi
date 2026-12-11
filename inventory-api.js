@@ -56,6 +56,7 @@ function installInventoryApi(app, pool) {
         ALTER TABLE inventory_products ADD COLUMN IF NOT EXISTS family_id BIGINT;
         ALTER TABLE inventory_products ADD COLUMN IF NOT EXISTS unit_price_fcfa NUMERIC(14,2) NOT NULL DEFAULT 0;
         ALTER TABLE inventory_products ADD COLUMN IF NOT EXISTS source_medicament_id BIGINT;
+        ALTER TABLE inventory_products ADD COLUMN IF NOT EXISTS mois_conditionnement NUMERIC(6,2) NOT NULL DEFAULT 1;
         CREATE UNIQUE INDEX IF NOT EXISTS inventory_products_source_idx ON inventory_products(source_medicament_id);
         CREATE INDEX IF NOT EXISTS inventory_lines_inventory_idx ON inventory_lines(inventory_id);
         ALTER TABLE inventory_lines ADD COLUMN IF NOT EXISTS family_id BIGINT;
@@ -170,17 +171,39 @@ function installInventoryApi(app, pool) {
         try {
             await ready;
             const result = await pool.query(`
+                WITH latest_inventory_per_structure AS (
+                    SELECT DISTINCT ON (LOWER(BTRIM(i.structure)))
+                           i.id, i.inventory_date
+                    FROM inventories i
+                    WHERE i.validated = TRUE
+                    ORDER BY LOWER(BTRIM(i.structure)), i.inventory_date DESC, i.updated_at DESC, i.id DESC
+                )
                 SELECT p.id::text, p.name, p.unit, p.program_id::text AS family_id, p.program_id::text AS program_id,
                        COALESCE(ip.name, 'Non renseigné') AS program_name,
                        p.unit_price_fcfa::text,
+                       p.mois_conditionnement::text AS mois_conditionnement,
+                       COALESCE(m.cmm_theorique, 0)::text AS cmm_theorique,
+                       st.stock_disponible::text AS stock_disponible,
+                       st.date_inventaire::text AS date_inventaire,
+                       st.lignes_inventaire AS lignes_inventaire,
+                       st.peremption_proche::text AS peremption_proche,
                        COALESCE(array_agg(b.barcode ORDER BY b.barcode)
                            FILTER (WHERE b.barcode IS NOT NULL), ARRAY[]::text[]) AS barcodes,
                        COALESCE(jsonb_agg(jsonb_build_object('code',b.barcode,'factor',b.factor::text,'label',b.label,'type',b.barcode_type,'lot_number',b.lot_number,'expiry_date',b.expiry_date::text) ORDER BY b.barcode)
                            FILTER (WHERE b.barcode IS NOT NULL), '[]'::jsonb) AS barcode_details
                 FROM inventory_products p
                 LEFT JOIN inventory_programs ip ON ip.id = p.program_id
+                LEFT JOIN medicaments m ON m.id = p.source_medicament_id
+                LEFT JOIN LATERAL (
+                    SELECT SUM(CASE WHEN il.expiry_date IS NULL OR il.expiry_date >= CURRENT_DATE THEN il.quantity ELSE 0 END) AS stock_disponible,
+                           MAX(li.inventory_date) AS date_inventaire,
+                           COUNT(il.id) AS lignes_inventaire,
+                           MIN(il.expiry_date) FILTER (WHERE il.quantity > 0) AS peremption_proche
+                    FROM latest_inventory_per_structure li
+                    JOIN inventory_lines il ON il.inventory_id = li.id AND il.product_id = p.id
+                ) st ON TRUE
                 LEFT JOIN inventory_barcodes b ON b.product_id = p.id
-                GROUP BY p.id, ip.name
+                GROUP BY p.id, ip.name, m.cmm_theorique, st.stock_disponible, st.date_inventaire, st.lignes_inventaire, st.peremption_proche
                 ORDER BY ip.name, p.name
             `);
             res.set('Cache-Control', 'no-store').json({ ok: true, products: result.rows });
@@ -209,24 +232,25 @@ function installInventoryApi(app, pool) {
                 const unit = cleanText(item?.unit, 80);
                 const familyId = (item?.program_id ?? item?.family_id) ? Number(item.program_id ?? item.family_id) : null;
                 const price = Number(item?.unit_price_fcfa ?? 0);
+                const conditionMonths = item?.mois_conditionnement == null ? null : Number(item.mois_conditionnement);
                 const barcodes = [...new Set((Array.isArray(item?.barcodes) ? item.barcodes : [])
                     .map(code => cleanText(code, 120)).filter(Boolean))];
-                if (!validId(id) || !name || (familyId !== null && (!Number.isInteger(familyId) || familyId < 1)) || !Number.isFinite(price) || price < 0 || barcodes.length > 300) throw Object.assign(new Error('Produit ou code-barres invalide.'), { status: 400 });
+                if (!validId(id) || !name || (familyId !== null && (!Number.isInteger(familyId) || familyId < 1)) || !Number.isFinite(price) || price < 0 || (conditionMonths !== null && (!Number.isFinite(conditionMonths) || conditionMonths <= 0 || conditionMonths > 120)) || barcodes.length > 300) throw Object.assign(new Error('Produit ou code-barres invalide.'), { status: 400 });
                 if (isAdmin) {
                     await client.query(`
-                        INSERT INTO inventory_products (id, name, unit, program_id, unit_price_fcfa, updated_at, updated_by)
-                        VALUES ($1, $2, $3, (SELECT id FROM inventory_programs WHERE id=$4::bigint), $5, NOW(), $6)
+                        INSERT INTO inventory_products (id, name, unit, program_id, unit_price_fcfa, mois_conditionnement, updated_at, updated_by)
+                        VALUES ($1, $2, $3, (SELECT id FROM inventory_programs WHERE id=$4::bigint), $5, $6, NOW(), $7)
                         ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, unit=EXCLUDED.unit,
                             program_id=EXCLUDED.program_id, unit_price_fcfa=EXCLUDED.unit_price_fcfa,
-                            updated_at=NOW(), updated_by=EXCLUDED.updated_by
-                    `, [id, name, unit, familyId, price, req.clinicalActor.id]);
+                            mois_conditionnement=EXCLUDED.mois_conditionnement, updated_at=NOW(), updated_by=EXCLUDED.updated_by
+                    `, [id, name, unit, familyId, price, conditionMonths ?? 1, req.clinicalActor.id]);
                 } else {
                     await client.query(`
                         INSERT INTO inventory_products (id, name, unit, program_id, unit_price_fcfa, updated_at, updated_by)
                         VALUES ($1, $2, $3, (SELECT id FROM inventory_programs WHERE id=$4::bigint), $5, NOW(), $6) ON CONFLICT (id) DO NOTHING
                     `, [id, name, unit, familyId, price, req.clinicalActor.id]);
-                    const existing = (await client.query('SELECT name, unit, program_id AS family_id, unit_price_fcfa FROM inventory_products WHERE id=$1', [id])).rows[0];
-                    if (existing.name !== name || existing.unit !== unit || Number(existing.family_id) !== Number(familyId) || Number(existing.unit_price_fcfa) !== price) throw Object.assign(new Error('La modification des articles est réservée au District admin.'), { status: 403 });
+                    const existing = (await client.query('SELECT name, unit, program_id AS family_id, unit_price_fcfa, mois_conditionnement FROM inventory_products WHERE id=$1', [id])).rows[0];
+                    if (existing.name !== name || existing.unit !== unit || Number(existing.family_id) !== Number(familyId) || Number(existing.unit_price_fcfa) !== price || (conditionMonths !== null && Number(existing.mois_conditionnement) !== conditionMonths)) throw Object.assign(new Error('La modification des articles est réservée au District admin.'), { status: 403 });
                 }
                 productCount++;
                 const hasBarcodeDetails = Array.isArray(item.barcode_details);
