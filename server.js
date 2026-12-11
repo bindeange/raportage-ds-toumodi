@@ -257,8 +257,24 @@ app.post('/api/sync/bulk-upsert', async (req, res) => {
             if (table === 'livraisons_district') await deliveryImport.reconcileLocal(client, batch);
             imported += await upsertRecordBatch(client, table, batch);
         }
+        let cmmDistrictRecalculated = 0;
+        if (table === 'cmm_structures' && records.length) {
+            await client.query("SELECT pg_advisory_xact_lock(hashtext('cmm-district-aggregate'))");
+            const result = await client.query(`
+                UPDATE medicaments AS m
+                SET cmm_theorique = COALESCE((
+                    SELECT SUM(cs.valeur_cmm_theorique)
+                    FROM cmm_structures AS cs
+                    JOIN entites AS e
+                      ON e.code_structure = cs.code_structure
+                     AND e.role = 'USER'
+                    WHERE cs.medicament_id = m.id
+                ), 0)
+            `);
+            cmmDistrictRecalculated = result.rowCount;
+        }
         await client.query('COMMIT');
-        res.json({ ok: true, table, imported });
+        res.json({ ok: true, table, imported, ...(table === 'cmm_structures' ? { cmmDistrictRecalculated } : {}) });
     } catch (err) {
         await client.query('ROLLBACK').catch(() => {});
         console.error(`Erreur bulk ${table}:`, err.message);
