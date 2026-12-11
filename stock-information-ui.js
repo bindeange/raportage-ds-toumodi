@@ -10,10 +10,30 @@
   if(r.status===401&&/^(Connexion requise|Session invalide|Session expirée)\./.test(d.error||''))window.sessionExpired?.();
   if(!r.ok||!d.ok)throw Error(d.error||'Chargement des informations mSupply impossible.');return d;
  }
+ const toneCss={red:'background:#fde2e2;color:#9b1c1c',orange:'background:#ffedd5;color:#9a3412',yellow:'background:#fef3c7;color:#854d0e',green:'background:#dcfce7;color:#166534',blue:'background:#dbeafe;color:#1e40af',gray:'background:#e5e7eb;color:#374151',purple:'background:#f3e8ff;color:#6b21a8'};
+ function stockStatus(x){
+  const stock=Number(x.usable||0),cmm=Number(x.cmm||0),condition=Number(x.conditioningMonths||1),cover=x.coverageMonths==null?null:Number(x.coverageMonths);
+  let label,color;
+  if(stock<=0){label='Rupture';color='red'}
+  else if(cmm<=0){label='Stock dormant · CMM nulle';color='gray'}
+  else if(cover<=2){label='Commande urgente · risque de rupture';color='orange'}
+  else if(cover<4){label='Sous-stock';color='yellow'}
+  else if(cover>4){label='Surstock';color='blue'}
+  else{label='Stock équilibré';color='green'}
+  const result=[{label,color}];
+  if(stock>0&&x.nearestExpiry){
+   const months=(Date.parse(String(x.nearestExpiry).slice(0,10)+'T00:00:00Z')-Date.now())/(86400000*30.4375);
+   if(months<=Math.max(condition,cover||0))result.push({label:'Risque de péremption · '+date(x.nearestExpiry),color:'purple'});
+  }
+  return result;
+ }
  function render(headers,rows,table){
   table.replaceChildren();const head=table.createTHead().insertRow();
   headers.forEach(label=>{const th=document.createElement('th');th.scope='col';th.textContent=label;head.append(th)});
-  const body=table.createTBody();rows.forEach(values=>{const tr=body.insertRow();values.forEach(v=>tr.insertCell().textContent=v??'—')});
+  const body=table.createTBody();rows.forEach(values=>{const tr=body.insertRow();values.forEach(v=>{const td=tr.insertCell();
+   if(Array.isArray(v)){v.forEach(item=>{const badge=document.createElement('span');badge.textContent=item.label;badge.style.cssText='display:inline-block;margin:2px;padding:4px 7px;border-radius:999px;font-size:12px;font-weight:700;'+(toneCss[item.color]||toneCss.gray);td.append(badge)})}
+   else td.textContent=v??'—';
+  })});
  }
  function block(container,title,headers,rows,empty){
   const section=document.createElement('section'),h=document.createElement('h4'),wrap=document.createElement('div'),table=document.createElement('table');
@@ -27,17 +47,17 @@
   if(inv&&dg.inventoryLineCount>0&&dg.inventoryMatchedLines===0)summary+=' Aucune ligne de cet inventaire ne correspond aux codes médicament enregistrés dans le logiciel.';
   else if(inv&&dg.inventoryMatchedLines>0&&dg.inventoryCountedLines===0)summary+=' Les médicaments correspondent, mais mSupply ne fournit aucune quantité comptée pour cet inventaire.';
   el('status').textContent=summary;
-  block(area,'Stock utilisable à la synchronisation',['Programme','Code','Médicament','Unité','Stock utilisable'],
-   (d.stock||[]).map(x=>[x.program,x.code,x.name,x.unit,qty(x.usable)]),
+  const stocks=d.stock||[];
+  const alertCounts={Rupture:0,Urgent:0,Sous:0,Sur:0,Dormant:0,Peremption:0};
+  for(const x of stocks)for(const s of stockStatus(x)){if(s.label==='Rupture')alertCounts.Rupture++;if(s.label.startsWith('Commande urgente'))alertCounts.Urgent++;if(s.label==='Sous-stock')alertCounts.Sous++;if(s.label==='Surstock')alertCounts.Sur++;if(s.label.startsWith('Stock dormant'))alertCounts.Dormant++;if(s.label.startsWith('Risque de péremption'))alertCounts.Peremption++;}
+  const summary=document.createElement('p');summary.setAttribute('role','status');summary.style.cssText='padding:10px;border-radius:8px;background:#f3f4f6';
+  const summaryText=[];
+  for(const [key,label] of [['Rupture','Ruptures'],['Urgent','Commandes urgentes'],['Sous','Sous-stocks'],['Sur','Surstocks'],['Dormant','Stocks dormants'],['Peremption','Risques de péremption']])if(alertCounts[key])summaryText.push(label+': '+alertCounts[key]);
+  summary.textContent=summaryText.length?'Alertes du stock mSupply : '+summaryText.join(' · '):'Aucune alerte de stock calculée.';
+  area.append(summary);
+  block(area,'État des stocks utilisables à la synchronisation',['Programme','Code','Médicament','Unité','Conditionnement (mois)','CMM','Stock utilisable (SDU)','MSD (mois)','Interprétation','Dernier inventaire'],
+   stocks.map(x=>[x.program,x.code,x.name,x.unit,qty(x.conditioningMonths),qty(x.cmm),qty(x.usable),x.coverageMonths==null?'CMM nulle':qty(x.coverageMonths),stockStatus(x),x.counted==null?'—':qty(x.counted)]),
    'Aucun médicament géré par le logiciel trouvé dans le stock mSupply.');
-  const inventoryTitle=inv?'Dernier inventaire finalisé n° '+inv.stocktakeNumber+' · '+date(inv.stocktakeDate||inv.finalisedDatetime):'Dernier inventaire finalisé';
-  const inventoryEmpty=!inv?'Aucun inventaire finalisé trouvé dans mSupply.':
-   dg.inventoryLineCount===0?'L’inventaire finalisé ne contient pas de lignes.':
-   dg.inventoryMatchedLines===0?'L’inventaire existe, mais ses codes médicament ne correspondent pas aux médicaments du logiciel (code1 à code5).':
-   'Aucune quantité comptée exploitable n’a été trouvée dans cet inventaire.';
-  block(area,inventoryTitle,['Programme','Code','Médicament','Quantité comptée','Unité'],
-   (d.inventoryLines||[]).map(x=>[x.program,x.code,x.name,qty(x.counted),x.unit]),
-   inventoryEmpty);
   block(area,'Approvisionnements reçus et validés au district',['Réception','Statut','Fournisseur / origine','Référence','Programme','Code','Médicament','Quantité','Unité'],
    (d.inbound||[]).map(x=>[new Date(x.receivedAt||x.date).toLocaleString('fr-FR'),x.status,x.structure,x.reference,x.program,x.code,x.name,qty(x.quantity),x.unit]),
    dg.inboundInvoiceCount>0&&dg.inboundMatchedLines===0?'mSupply a trouvé '+dg.inboundInvoiceCount+' réception(s), mais aucune ligne ne correspond aux codes médicament gérés par le logiciel. Vérifiez code1 à code5.':'Aucune réception validée parmi les médicaments gérés pour cette période.');
