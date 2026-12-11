@@ -42,10 +42,18 @@
   if(rows.length)render(headers,rows,table);else{const p=document.createElement('p');p.textContent=empty;section.append(p)}
  }
  function downloadStockTable(data){
-  const inv=data.inventory||{},rows=[['Programme','Code','Médicament','Unité','Conditionnement (mois)','CMM','SDU utilisable','MSD (mois)','Interprétation','DLC la plus proche','Inventaire compté','Date inventaire','Date synchronisation']];
-  for(const x of data.stock||[])rows.push([x.program,x.code,x.name,x.unit,x.conditioningMonths,x.cmm==null?'':x.cmm,x.usable,x.coverageMonths==null?'':x.coverageMonths,stockStatus(x).map(s=>s.label).join(' / '),x.nearestExpiry,x.counted,inv.stocktakeDate||inv.finalisedDatetime,data.refreshedAt]);
-  const csv='\ufeff'+rows.map(row=>row.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(';')).join('\r\n');
-  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));a.download='mSupply-stocks-'+String(data.period||new Date().toISOString().slice(0,7))+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  const wb=XLSX.utils.book_new(),stock=(data.stock||[]).map(x=>({
+   'Programme':x.program,'Code':x.code,'Médicament':x.name,'Unité':x.unit,
+   'Conditionnement (mois)':x.conditioningMonths,'CMM':x.cmm==null?'':x.cmm,
+   'SDU utilisable':x.usable,'MSD (mois)':x.coverageMonths==null?'':x.coverageMonths,
+   'Interprétation':stockStatus(x).map(s=>s.label).join(' / '),'DLC la plus proche':x.nearestExpiry||'','Inventaire compté':x.counted??''
+  }));
+  const inventory=(data.inventoryLines||[]).map(x=>({'Programme':x.program,'Code':x.code,'Médicament':x.name,'Unité':x.unit,'Quantité comptée':x.counted??'','Numéro inventaire':data.inventory?.stocktakeNumber||'','Date inventaire':data.inventory?.stocktakeDate||data.inventory?.finalisedDatetime||''}));
+  const inbound=(data.inbound||[]).map(x=>({'Date réception':x.receivedAt||x.date,'Origine':x.structure,'Référence':x.reference,'Programme':x.program,'Code':x.code,'Médicament':x.name,'Quantité':x.quantity,'Unité':x.unit,'Statut':x.status}));
+  const deliveries=(data.deliveries||[]).map(x=>({'Structure':x.structure,'Code structure':x.structureCode,'Programme':x.program,'Code médicament':x.code,'Médicament':x.name,'Quantité reçue':x.quantity,'Livré le':x.date,'Reçu le':x.receivedAt,'Référence':x.reference,'Statut':x.status}));
+  const add=(name,rows)=>XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(rows.length?rows:[{'Information':'Aucune donnée'}]),name);
+  add('Stocks interprétés',stock);add('Dernier inventaire',inventory);add('Réceptions district',inbound);add('Livraisons structures',deliveries);
+  XLSX.writeFile(wb,'mSupply-stocks-'+String(data.period||new Date().toISOString().slice(0,7))+'.xlsx');
  }
  function renderDistrict(d){
   const area=el('results');area.replaceChildren();const inv=d.inventory,dg=d.diagnostics||{};
@@ -66,6 +74,9 @@
   block(area,'État des stocks utilisables à la synchronisation',['Programme','Code','Médicament','Unité','Conditionnement (mois)','CMM','Stock utilisable (SDU)','MSD (mois)','Interprétation','Dernier inventaire'],
    stocks.map(x=>[x.program,x.code,x.name,x.unit,qty(x.conditioningMonths),x.cmm==null?'Manquante':qty(x.cmm),qty(x.usable),x.coverageMonths==null?(x.cmm==null?'CMM manquante':'CMM nulle'):qty(x.coverageMonths),stockStatus(x),x.counted==null?'—':qty(x.counted)]),
    'Aucun médicament géré par le logiciel trouvé dans le stock mSupply.');
+  block(area,'Dernier inventaire validé' + (inv?' · n° '+inv.stocktakeNumber+' du '+date(inv.stocktakeDate||inv.finalisedDatetime):''),['Programme','Code','Médicament','Unité','Quantité comptée'],
+   (d.inventoryLines||[]).map(x=>[x.program,x.code,x.name,x.unit,qty(x.counted)]),
+   'Aucune ligne comptée dans le dernier inventaire validé.');
   block(area,'Approvisionnements reçus et validés au district',['Réception','Statut','Fournisseur / origine','Référence','Programme','Code','Médicament','Quantité','Unité'],
    (d.inbound||[]).map(x=>[new Date(x.receivedAt||x.date).toLocaleString('fr-FR'),x.status,x.structure,x.reference,x.program,x.code,x.name,qty(x.quantity),x.unit]),
    dg.inboundInvoiceCount>0&&dg.inboundMatchedLines===0?'mSupply a trouvé '+dg.inboundInvoiceCount+' réception(s), mais aucune ligne ne correspond aux codes médicament gérés par le logiciel. Vérifiez code1 à code5.':'Aucune réception validée parmi les médicaments gérés pour cette période.');
