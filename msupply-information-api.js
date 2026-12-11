@@ -123,11 +123,18 @@ function qtyUnits(line, packsField) {
 async function readCatalog(pool) {
   const [meds, structures] = await Promise.all([
     pool.query(`SELECT m.id::text AS id, m.dci AS name, m.unite_comptage AS unit,
-        f.nom_famille AS program, COALESCE(m.cmm_theorique,0)::numeric AS cmm,
+        f.nom_famille AS program,
+        COALESCE(cmm_import.total, m.cmm_theorique)::numeric AS cmm,
         COALESCE(ip.mois_conditionnement,1)::numeric AS conditioning_months,
         ARRAY_REMOVE(ARRAY[m.code1,m.code2,m.code3,m.code4,m.code5], NULL) AS codes
       FROM medicaments m LEFT JOIN familles f ON f.id=m.famille_id
       LEFT JOIN inventory_products ip ON ip.source_medicament_id=m.id
+      LEFT JOIN LATERAL (
+        SELECT SUM(cs.valeur_cmm_theorique)::numeric AS total
+        FROM cmm_structures cs
+        JOIN entites e ON e.code_structure=cs.code_structure AND e.role='USER'
+        WHERE cs.medicament_id=m.id
+      ) cmm_import ON TRUE
       WHERE COALESCE(m.dci,'')<>''`),
     pool.query(`SELECT id::text, nom_entite AS name, code_structure AS code
       FROM entites WHERE role='USER'`)
@@ -164,7 +171,7 @@ async function readDistrict(pool, username, password, month) {
     if (!med || !line.item?.id || !line.id || line.onHold || (line.expiryDate && line.expiryDate < today)) continue;
     const units = qtyUnits(line, 'availableNumberOfPacks');
     if (units == null) throw fail('Quantité ou conditionnement de stock mSupply invalide.', 502);
-    const row = usable.get(med.id) || { id: med.id, code, name: med.name, unit: med.unit || line.item.unitName || '', program: med.program || 'Non classé', cmm: Number(med.cmm || 0), conditioningMonths: Number(med.conditioning_months || 1), quantity: 0, nearestExpiry: null };
+    const row = usable.get(med.id) || { id: med.id, code, name: med.name, unit: med.unit || line.item.unitName || '', program: med.program || 'Non classé', cmm: med.cmm == null ? null : Number(med.cmm), conditioningMonths: Number(med.conditioning_months || 1), quantity: 0, nearestExpiry: null };
     row.quantity += units;
     if (units > 0 && line.expiryDate && (!row.nearestExpiry || line.expiryDate < row.nearestExpiry)) row.nearestExpiry = line.expiryDate;
     usable.set(med.id, row);
@@ -235,9 +242,9 @@ async function readDistrict(pool, username, password, month) {
     return [key, {
       id: med.id, code, name: med.name, unit: med.unit || '', program: med.program || 'Non classé',
       usable: usable.get(key)?.quantity ?? 0,
-      cmm: Number(med.cmm || 0),
+      cmm: med.cmm == null ? null : Number(med.cmm),
       conditioningMonths: Number(med.conditioning_months || 1),
-      coverageMonths: Number(med.cmm || 0) > 0 ? (usable.get(key)?.quantity ?? 0) / Number(med.cmm) : null,
+      coverageMonths: med.cmm != null && Number(med.cmm) > 0 ? (usable.get(key)?.quantity ?? 0) / Number(med.cmm) : null,
       nearestExpiry: usable.get(key)?.nearestExpiry ?? null,
       counted: counted.has(key) ? counted.get(key) : null
     }];
