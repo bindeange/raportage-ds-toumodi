@@ -182,7 +182,7 @@ function installInventoryApi(app, pool) {
                        COALESCE(ip.name, 'Non renseigné') AS program_name,
                        p.unit_price_fcfa::text,
                        p.mois_conditionnement::text AS mois_conditionnement,
-                       COALESCE(cmm_source.total, m.cmm_theorique, 0)::text AS cmm_theorique,
+                       CASE WHEN cmm_source.total IS NOT NULL THEN cmm_source.total WHEN COALESCE(m.cmm_theorique,0)<>0 THEN m.cmm_theorique ELSE NULL END::text AS cmm_theorique,
                        st.stock_disponible::text AS stock_disponible,
                        st.date_inventaire::text AS date_inventaire,
                        st.lignes_inventaire AS lignes_inventaire,
