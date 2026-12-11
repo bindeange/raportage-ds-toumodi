@@ -12,9 +12,10 @@
  }
  const toneCss={red:'background:#fde2e2;color:#9b1c1c',orange:'background:#ffedd5;color:#9a3412',yellow:'background:#fef3c7;color:#854d0e',green:'background:#dcfce7;color:#166534',blue:'background:#dbeafe;color:#1e40af',gray:'background:#e5e7eb;color:#374151',purple:'background:#f3e8ff;color:#6b21a8'};
  function stockStatus(x){
-  const stock=Number(x.usable||0),cmm=Number(x.cmm||0),condition=Number(x.conditioningMonths||1),cover=x.coverageMonths==null?null:Number(x.coverageMonths);
+  const stock=Number(x.usable||0),cmm=x.cmm==null?null:Number(x.cmm),condition=Number(x.conditioningMonths||1),cover=x.coverageMonths==null?null:Number(x.coverageMonths);
   let label,color;
   if(stock<=0){label='Rupture';color='red'}
+  else if(cmm==null){label='CMM manquante';color='gray'}
   else if(cmm<=0){label='Stock dormant · CMM nulle';color='gray'}
   else if(cover<=2){label='Commande urgente · risque de rupture';color='orange'}
   else if(cover<4){label='Sous-stock';color='yellow'}
@@ -40,6 +41,12 @@
   section.className='stock-info-block';h.textContent=title;wrap.className='table-scroll';wrap.append(table);section.append(h,wrap);container.append(section);
   if(rows.length)render(headers,rows,table);else{const p=document.createElement('p');p.textContent=empty;section.append(p)}
  }
+ function downloadStockTable(data){
+  const inv=data.inventory||{},rows=[['Programme','Code','Médicament','Unité','Conditionnement (mois)','CMM','SDU utilisable','MSD (mois)','Interprétation','DLC la plus proche','Inventaire compté','Date inventaire','Date synchronisation']];
+  for(const x of data.stock||[])rows.push([x.program,x.code,x.name,x.unit,x.conditioningMonths,x.cmm==null?'':x.cmm,x.usable,x.coverageMonths==null?'':x.coverageMonths,stockStatus(x).map(s=>s.label).join(' / '),x.nearestExpiry,x.counted,inv.stocktakeDate||inv.finalisedDatetime,data.refreshedAt]);
+  const csv='\ufeff'+rows.map(row=>row.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(';')).join('\r\n');
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));a.download='mSupply-stocks-'+String(data.period||new Date().toISOString().slice(0,7))+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+ }
  function renderDistrict(d){
   const area=el('results');area.replaceChildren();const inv=d.inventory,dg=d.diagnostics||{};
   let summary='Synchronisé le '+new Date(d.refreshedAt).toLocaleString('fr-FR')+' · '+
@@ -48,15 +55,16 @@
   else if(inv&&dg.inventoryMatchedLines>0&&dg.inventoryCountedLines===0)summary+=' Les médicaments correspondent, mais mSupply ne fournit aucune quantité comptée pour cet inventaire.';
   el('status').textContent=summary;
   const stocks=d.stock||[];
-  const alertCounts={Rupture:0,Urgent:0,Sous:0,Sur:0,Dormant:0,Peremption:0};
-  for(const x of stocks)for(const s of stockStatus(x)){if(s.label==='Rupture')alertCounts.Rupture++;if(s.label.startsWith('Commande urgente'))alertCounts.Urgent++;if(s.label==='Sous-stock')alertCounts.Sous++;if(s.label==='Surstock')alertCounts.Sur++;if(s.label.startsWith('Stock dormant'))alertCounts.Dormant++;if(s.label.startsWith('Risque de péremption'))alertCounts.Peremption++;}
+  const alertCounts={Rupture:0,Urgent:0,Sous:0,Sur:0,Dormant:0,Peremption:0,CMMManquante:0};
+  for(const x of stocks)for(const s of stockStatus(x)){if(s.label==='Rupture')alertCounts.Rupture++;if(s.label==='CMM manquante')alertCounts.CMMManquante++;if(s.label.startsWith('Commande urgente'))alertCounts.Urgent++;if(s.label==='Sous-stock')alertCounts.Sous++;if(s.label==='Surstock')alertCounts.Sur++;if(s.label.startsWith('Stock dormant'))alertCounts.Dormant++;if(s.label.startsWith('Risque de péremption'))alertCounts.Peremption++;}
   const alertsSummary=document.createElement('p');alertsSummary.setAttribute('role','status');alertsSummary.style.cssText='padding:10px;border-radius:8px;background:#f3f4f6';
   const summaryText=[];
-  for(const [key,label] of [['Rupture','Ruptures'],['Urgent','Commandes urgentes'],['Sous','Sous-stocks'],['Sur','Surstocks'],['Dormant','Stocks dormants'],['Peremption','Risques de péremption']])if(alertCounts[key])summaryText.push(label+': '+alertCounts[key]);
+  for(const [key,label] of [['Rupture','Ruptures'],['Urgent','Commandes urgentes'],['Sous','Sous-stocks'],['Sur','Surstocks'],['Dormant','Stocks dormants'],['Peremption','Risques de péremption'],['CMMManquante','CMM manquantes']])if(alertCounts[key])summaryText.push(label+': '+alertCounts[key]);
   alertsSummary.textContent=(summaryText.length?'Alertes du stock mSupply : '+summaryText.join(' · '):'Aucune alerte de stock calculée.')+' MSD = stock utilisable ÷ CMM ; urgence à 2 mois ou moins, sous-stock sous 4 mois, surstock au-dessus de 4 mois. Le risque de péremption tient compte de la DLC proche et de la durée de conditionnement indivisible.';
   area.append(alertsSummary);
+  const exportButton=document.createElement('button');exportButton.type='button';exportButton.className='primary-action';exportButton.textContent='Télécharger le tableau des stocks (.csv)';exportButton.addEventListener('click',()=>downloadStockTable(d));area.append(exportButton);
   block(area,'État des stocks utilisables à la synchronisation',['Programme','Code','Médicament','Unité','Conditionnement (mois)','CMM','Stock utilisable (SDU)','MSD (mois)','Interprétation','Dernier inventaire'],
-   stocks.map(x=>[x.program,x.code,x.name,x.unit,qty(x.conditioningMonths),qty(x.cmm),qty(x.usable),x.coverageMonths==null?'CMM nulle':qty(x.coverageMonths),stockStatus(x),x.counted==null?'—':qty(x.counted)]),
+   stocks.map(x=>[x.program,x.code,x.name,x.unit,qty(x.conditioningMonths),x.cmm==null?'Manquante':qty(x.cmm),qty(x.usable),x.coverageMonths==null?(x.cmm==null?'CMM manquante':'CMM nulle'):qty(x.coverageMonths),stockStatus(x),x.counted==null?'—':qty(x.counted)]),
    'Aucun médicament géré par le logiciel trouvé dans le stock mSupply.');
   block(area,'Approvisionnements reçus et validés au district',['Réception','Statut','Fournisseur / origine','Référence','Programme','Code','Médicament','Quantité','Unité'],
    (d.inbound||[]).map(x=>[new Date(x.receivedAt||x.date).toLocaleString('fr-FR'),x.status,x.structure,x.reference,x.program,x.code,x.name,qty(x.quantity),x.unit]),
