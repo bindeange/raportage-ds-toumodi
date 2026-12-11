@@ -182,7 +182,7 @@ function installInventoryApi(app, pool) {
                        COALESCE(ip.name, 'Non renseigné') AS program_name,
                        p.unit_price_fcfa::text,
                        p.mois_conditionnement::text AS mois_conditionnement,
-                       COALESCE(m.cmm_theorique, 0)::text AS cmm_theorique,
+                       COALESCE(cmm_source.total, m.cmm_theorique, 0)::text AS cmm_theorique,
                        st.stock_disponible::text AS stock_disponible,
                        st.date_inventaire::text AS date_inventaire,
                        st.lignes_inventaire AS lignes_inventaire,
@@ -195,6 +195,12 @@ function installInventoryApi(app, pool) {
                 LEFT JOIN inventory_programs ip ON ip.id = p.program_id
                 LEFT JOIN medicaments m ON m.id = p.source_medicament_id
                 LEFT JOIN LATERAL (
+                    SELECT SUM(cs.valeur_cmm_theorique)::numeric AS total
+                    FROM cmm_structures cs
+                    JOIN entites e ON e.code_structure=cs.code_structure AND e.role='USER'
+                    WHERE cs.medicament_id=m.id
+                ) cmm_source ON TRUE
+                LEFT JOIN LATERAL (
                     SELECT SUM(CASE WHEN il.expiry_date IS NULL OR il.expiry_date >= CURRENT_DATE THEN il.quantity ELSE 0 END) AS stock_disponible,
                            MAX(li.inventory_date) AS date_inventaire,
                            COUNT(il.id) AS lignes_inventaire,
@@ -203,7 +209,7 @@ function installInventoryApi(app, pool) {
                     JOIN inventory_lines il ON il.inventory_id = li.id AND il.product_id = p.id
                 ) st ON TRUE
                 LEFT JOIN inventory_barcodes b ON b.product_id = p.id
-                GROUP BY p.id, ip.name, m.cmm_theorique, st.stock_disponible, st.date_inventaire, st.lignes_inventaire, st.peremption_proche
+                GROUP BY p.id, ip.name, m.cmm_theorique, cmm_source.total, st.stock_disponible, st.date_inventaire, st.lignes_inventaire, st.peremption_proche
                 ORDER BY ip.name, p.name
             `);
             res.set('Cache-Control', 'no-store').json({ ok: true, products: result.rows });
