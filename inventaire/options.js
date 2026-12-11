@@ -60,21 +60,49 @@ function parseCodes(text){const out=[];for(const raw of String(text).split(/[\n\
  if(t==='COLIS'||t==='PACK'){const f=Number(String(p[3]||'1').replace(',','.'));if(!(f>0))throw Error('Facteur invalide pour le code '+p[0]+'.');out.push({code:p[0],type:'PACK',label:p[2]||'',factor:f})}
  else if(t==='LOT'){if(p[3]&&!/^\d{4}-\d{2}-\d{2}$/.test(p[3]))throw Error('DLC au format AAAA-MM-JJ pour le code '+p[0]+'.');out.push({code:p[0],type:'LOT',label:p[2]||'',factor:1,lot_number:p[2]||'',expiry_date:p[3]||null})}
  else out.push({code:p[0],type:'PRODUCT',label:'',factor:1})}return out}
+const toneStyle={red:'background:#fde2e2;color:#9b1c1c',orange:'background:#ffedd5;color:#9a3412',yellow:'background:#fef3c7;color:#854d0e',green:'background:#dcfce7;color:#166534',blue:'background:#dbeafe;color:#1e40af',gray:'background:#e5e7eb;color:#374151',purple:'background:#f3e8ff;color:#6b21a8'};
+function stockStatus(p){
+ const lines=Number(p.lignes_inventaire||0),stock=Number(p.stock_disponible||0),cmm=Number(p.cmm_theorique||0),condition=Number(p.mois_conditionnement||1);
+ if(!lines)return {cover:null,labels:[{text:'Inventaire validé manquant',tone:'gray'}],main:'Inventaire manquant',stock:null};
+ let main,tone;
+ const cover=cmm>0?stock/cmm:null;
+ if(stock<=0){main='Rupture';tone='red'}
+ else if(cmm<=0){main='Stock dormant (CMM nulle)';tone='gray'}
+ else if(cover<=2){main='Commande urgente · risque de rupture';tone='orange'}
+ else if(cover<4){main='Sous-stock';tone='yellow'}
+ else if(cover>4){main='Surstock';tone='blue'}
+ else{main='Stock équilibré';tone='green'}
+ const labels=[{text:main,tone}];
+ const expiry=String(p.peremption_proche||'').slice(0,10);
+ if(stock>0&&expiry){
+  const until=(Date.parse(expiry+'T00:00:00Z')-Date.now())/(86400000*30.4375);
+  if(until<=Math.max(condition,cover||0))labels.push({text:'Risque de péremption · lot '+expiry,tone:'purple'});
+ }
+ return {cover,labels,main,stock};
+}
+const badge=x=>`<span style="display:inline-block;margin:2px;padding:4px 7px;border-radius:999px;font-size:12px;font-weight:700;${toneStyle[x.tone]||toneStyle.gray}">${esc(x.text)}</span>`;
+function renderStockAlerts(){
+ const el=$('stock-alerts');if(!el)return;
+ const counts={Rupture:0,Urgent:0,Sous:0,Sur:0,Dormant:0,Peremption:0};
+ for(const p of products){const s=stockStatus(p);for(const x of s.labels){if(x.text==='Rupture')counts.Rupture++;if(x.text.startsWith('Commande urgente'))counts.Urgent++;if(x.text==='Sous-stock')counts.Sous++;if(x.text==='Surstock')counts.Sur++;if(x.text.startsWith('Stock dormant'))counts.Dormant++;if(x.text.startsWith('Risque de péremption'))counts.Peremption++;}}
+ const parts=[];if(counts.Rupture)parts.push(badge({text:`Rupture : ${counts.Rupture}`,tone:'red'}));if(counts.Urgent)parts.push(badge({text:`Commandes urgentes : ${counts.Urgent}`,tone:'orange'}));if(counts.Sous)parts.push(badge({text:`Sous-stocks : ${counts.Sous}`,tone:'yellow'}));if(counts.Sur)parts.push(badge({text:`Surstocks : ${counts.Sur}`,tone:'blue'}));if(counts.Dormant)parts.push(badge({text:`Stocks dormants : ${counts.Dormant}`,tone:'gray'}));if(counts.Peremption)parts.push(badge({text:`Risques de péremption : ${counts.Peremption}`,tone:'purple'}));
+ el.innerHTML=parts.length?'<strong>Alertes calculées sur le dernier inventaire validé :</strong> '+parts.join(' '):'Aucune alerte calculable. Vérifiez le dernier inventaire validé et les CMM.';
+}
 window.renderProducts=()=>{const pid=$('art-prog').value,q=$('art-q').value.toLowerCase();
  const l=products.filter(p=>(!pid||p.program_id===pid)&&(p.name+' '+(p.barcodes||[]).join(' ')).toLowerCase().includes(q));
- $('art-body').innerHTML=l.slice(0,300).map(p=>`<tr><td>${esc(p.program_name)}</td><td>${esc(p.name)}</td><td>${esc(p.unit)}</td><td>${Number(p.unit_price_fcfa||0).toLocaleString('fr-FR')}</td><td>${(p.barcode_details||[]).map(codeLabel).join('<br>')}</td><td><button onclick="editProduct('${p.id}')">Modifier</button></td></tr>`).join('')||'<tr><td colspan="6" class="mu">Aucun article.</td></tr>';
- $('art-count').textContent=l.length+' article(s)'+(l.length>300?' · 300 premiers affichés, utilisez la recherche':'')};
-function openForm(p){editing=p?p.id:crypto.randomUUID();$('art-title').textContent=p?'Modifier l’article':'Nouvel article';$('f-name').value=p?.name||'';$('f-prog').value=p?.program_id||'';$('f-unit').value=p?.unit||'';$('f-price').value=p?Number(p.unit_price_fcfa||0):'';$('f-codes').value=p?(p.barcode_details||[]).map(codeLine).join('\n'):'';$('art-form').hidden=false;$('f-name').focus()}
+ $('art-body').innerHTML=l.slice(0,300).map(p=>{const s=stockStatus(p);return `<tr><td>${esc(p.program_name)}</td><td>${esc(p.name)}</td><td>${Number(p.mois_conditionnement||1).toLocaleString('fr-FR')} mois</td><td>${Number(p.cmm_theorique||0).toLocaleString('fr-FR',{maximumFractionDigits:2})}</td><td>${s.stock===null?'—':Number(s.stock).toLocaleString('fr-FR',{maximumFractionDigits:2})}</td><td>${s.cover===null?'—':s.cover.toLocaleString('fr-FR',{maximumFractionDigits:1})}</td><td>${s.labels.map(badge).join(' ')}</td><td>${esc(p.unit)}</td><td>${Number(p.unit_price_fcfa||0).toLocaleString('fr-FR')}</td><td>${(p.barcode_details||[]).map(codeLabel).join('<br>')}</td><td><button onclick="editProduct('${p.id}')">Modifier</button></td></tr>`}).join('')||'<tr><td colspan="11" class="mu">Aucun article.</td></tr>';
+ renderStockAlerts();$('art-count').textContent=l.length+' article(s)'+(l.length>300?' · 300 premiers affichés, utilisez la recherche':'')};
+function openForm(p){editing=p?p.id:crypto.randomUUID();$('art-title').textContent=p?'Modifier l’article':'Nouvel article';$('f-name').value=p?.name||'';$('f-prog').value=p?.program_id||'';$('f-unit').value=p?.unit||'';$('f-price').value=p?Number(p.unit_price_fcfa||0):'';$('f-condition-months').value=p?Number(p.mois_conditionnement||1):1;$('f-codes').value=p?(p.barcode_details||[]).map(codeLine).join('\n'):'';$('art-form').hidden=false;$('f-name').focus()}
 window.newProduct=()=>openForm(null);window.editProduct=id=>openForm(products.find(p=>p.id===id));
-window.saveProduct=e=>{e.preventDefault();run(async()=>{const details=parseCodes($('f-codes').value);if(!details.length)throw Error('Saisissez au moins un code-barres.');
- const r=await api('/barcodes/sync','POST',{replace_barcodes:true,items:[{id:editing,name:$('f-name').value.trim(),unit:$('f-unit').value.trim(),program_id:$('f-prog').value||null,unit_price_fcfa:Number($('f-price').value||0),barcodes:[...new Set(details.map(x=>x.code))],barcode_details:details}]});
+window.saveProduct=e=>{e.preventDefault();run(async()=>{const details=parseCodes($('f-codes').value),months=Number($('f-condition-months').value);if(!details.length)throw Error('Saisissez au moins un code-barres.');if(!Number.isFinite(months)||months<=0||months>120)throw Error('Le conditionnement doit être compris entre 0,01 et 120 mois.');
+ const r=await api('/barcodes/sync','POST',{replace_barcodes:true,items:[{id:editing,name:$('f-name').value.trim(),unit:$('f-unit').value.trim(),program_id:$('f-prog').value||null,unit_price_fcfa:Number($('f-price').value||0),mois_conditionnement:months,barcodes:[...new Set(details.map(x=>x.code))],barcode_details:details}]});
  if((r.conflicts||[]).length)throw Error('Code déjà lié à un autre article : '+r.conflicts.map(c=>c.barcode+' → '+c.linked_product_name).join(' ; '));
- $('art-form').hidden=true;msg('Article enregistré : il sera disponible sur les mobiles à leur prochaine synchronisation.');await refresh()})();return false};
+ $('art-form').hidden=true;msg('Article enregistré : le conditionnement et les alertes seront disponibles après actualisation.');await refresh()})();return false};
 
 /* Excel */
 window.exportXlsx=()=>{const wb=XLSX.utils.book_new(),A=[],C=[],L=[];
  for(const p of products){const prim=(p.barcode_details||[]).find(d=>typeOf(d)==='PRODUCT')||(p.barcode_details||[])[0];if(!prim)continue;
-  A.push({code:prim.code,designation:p.name,programme:p.program_id?p.program_name:'',unite:p.unit,prix_fcfa:Number(p.unit_price_fcfa||0)});
+  A.push({code:prim.code,designation:p.name,programme:p.program_id?p.program_name:'',unite:p.unit,prix_fcfa:Number(p.unit_price_fcfa||0),mois_conditionnement:Number(p.mois_conditionnement||1)});
   for(const d of p.barcode_details||[]){if(d===prim)continue;if(typeOf(d)==='LOT')L.push({code_article:prim.code,code_lot:d.code,lot:d.lot_number||'',peremption:d.expiry_date||''});else C.push({code_article:prim.code,code_colis:d.code,libelle:d.label||'',facteur:Number(d.factor||1)})}}
  const add=(n,a)=>XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(a),n);add('Articles',A);add('Colis',C);add('Lots',L);add('Programmes',programs.map(p=>({programme:p.name})));
  XLSX.writeFile(wb,'catalogue-inventaire-'+new Date().toISOString().slice(0,10)+'.xlsx')};
@@ -95,7 +123,7 @@ window.importXlsx=inp=>{const f=inp.files[0];if(!f)return;const r=new FileReader
   colis.filter(x=>String(x.code_article).trim()===code&&String(x.code_colis||'').trim()).forEach(x=>put({code:String(x.code_colis).trim(),type:'PACK',factor:Number(x.facteur)||1,label:String(x.libelle||'')}));
   lots.filter(x=>String(x.code_article).trim()===code&&String(x.code_lot||'').trim()).forEach(x=>put({code:String(x.code_lot).trim(),type:'LOT',factor:1,label:String(x.lot||''),lot_number:String(x.lot||''),expiry_date:dt(x.peremption)||null}));
   const pr=programs.find(p=>p.name.toLowerCase()===String(row.programme||'').toLowerCase());
-  items.push({id:old?.id||crypto.randomUUID(),name:String(row.designation||old?.name||code),unit:String(row.unite||old?.unit||''),program_id:pr?pr.id:(old?.program_id||null),unit_price_fcfa:Number(row.prix_fcfa??old?.unit_price_fcfa??0)||0,barcodes:det.map(d=>d.code),barcode_details:det})}
+  items.push({id:old?.id||crypto.randomUUID(),name:String(row.designation||old?.name||code),unit:String(row.unite||old?.unit||''),program_id:pr?pr.id:(old?.program_id||null),unit_price_fcfa:Number(row.prix_fcfa??old?.unit_price_fcfa??0)||0,mois_conditionnement:Number(row.mois_conditionnement??row.mois_de_conditionnement??old?.mois_conditionnement??1)||1,barcodes:det.map(d=>d.code),barcode_details:det})}
  const conflicts=[];for(let i=0;i<items.length;i+=100){const r=await api('/barcodes/sync','POST',{items:items.slice(i,i+100)});conflicts.push(...(r.conflicts||[]))}
  inp.value='';await refresh();
  msg(items.length+' article(s) importé(s).'+(conflicts.length?' Codes déjà liés à un autre article (non modifiés) : '+conflicts.slice(0,5).map(c=>c.barcode+' → '+c.linked_product_name).join(' ; '):''),conflicts.length>0)});r.readAsArrayBuffer(f)};
