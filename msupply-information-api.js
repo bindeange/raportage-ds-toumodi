@@ -124,7 +124,7 @@ async function readCatalog(pool) {
   const [meds, structures] = await Promise.all([
     pool.query(`SELECT m.id::text AS id, m.dci AS name, m.unite_comptage AS unit,
         f.nom_famille AS program,
-        COALESCE(cmm_import.total, m.cmm_theorique)::numeric AS cmm,
+        CASE WHEN cmm_import.total IS NOT NULL THEN cmm_import.total WHEN COALESCE(m.cmm_theorique,0)<>0 THEN m.cmm_theorique ELSE NULL END::numeric AS cmm,
         COALESCE(ip.mois_conditionnement,1)::numeric AS conditioning_months,
         ARRAY_REMOVE(ARRAY[m.code1,m.code2,m.code3,m.code4,m.code5], NULL) AS codes
       FROM medicaments m LEFT JOIN familles f ON f.id=m.famille_id
