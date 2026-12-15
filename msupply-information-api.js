@@ -183,10 +183,8 @@ async function addProductDetails(pool,data){
     const donor=catalog.get(details.cmm_donor_id);
     const donorUnit=donor&&(settings.get(String(donor.id))?.unit_override||donor.unit);
     const unitsPerKit=details.cmm_units_per_kit==null?null:Number(details.cmm_units_per_kit);
-    const sameProgram=programKey(effectiveProgram(med))&&donor&&programKey(effectiveProgram(med))===programKey(effectiveProgram(donor));
-    const compatibleUnits=normaliseStructure(unit)&&normaliseStructure(donorUnit)
-      &&(unitsPerKit!=null||normaliseStructure(unit)===normaliseStructure(donorUnit));
-    const donorCmm=donor?.cmm!=null&&sameProgram&&compatibleUnits?Number(donor.cmm)*(unitsPerKit??1):null;
+    const sameUnit=normaliseStructure(unit)&&normaliseStructure(unit)===normaliseStructure(donorUnit);
+    const donorCmm=donor?.cmm!=null&&(unitsPerKit!=null||sameUnit)?Number(donor.cmm)*(unitsPerKit??1):null;
     const donorName=donor&&(settings.get(String(donor.id))?.dci_override||donor.name);
     const donorSource=unitsPerKit==null?'CMM de '+donorName:
       'CMM de '+donorName+' × '+unitsPerKit+' '+unit+' par '+donorUnit;
@@ -372,13 +370,8 @@ function installMsupplyInformation(app, pool) {
         if(unitsPerKit!==null&&(!donorId||!Number.isSafeInteger(unitsPerKit)||unitsPerKit<1||unitsPerKit>2147483647)){
           throw fail('Indiquez un nombre entier positif d’unités du composant par kit.');
         }
-        if(donorId){
-          const donor=(await addProductDetails(pool,null)).find(product=>product.id===donorId);
-          if(donorId===id||donor?.ownCmm==null||!programKey(program)||programKey(program)!==programKey(donor.program)||!normaliseStructure(unit)||!normaliseStructure(donor.unit)||(unitsPerKit===null&&normaliseStructure(unit)!==normaliseStructure(donor.unit))){
-            throw fail(unitsPerKit===null
-              ?'Choisissez un autre produit du même programme, avec une CMM propre et la même unité de comptage.'
-              :'Choisissez un kit du même programme avec une CMM propre et vérifiez les unités.');
-          }
+        if(donorId&&(donorId===id||!(await pool.query('SELECT 1 FROM medicaments WHERE id::text=$1',[donorId])).rowCount)){
+          throw fail('Choisissez un autre produit du catalogue.');
         }
         await pool.query(`INSERT INTO msupply_product_details
           (medicament_id,presentation,conditionnement,equivalence,dci_override,program_override,unit_override,cmm_donor_id,cmm_units_per_kit)

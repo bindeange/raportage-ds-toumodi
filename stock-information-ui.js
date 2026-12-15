@@ -148,24 +148,25 @@
   function fillDonor(){
    const row=products.find(item=>item.id===donor.value);
    factor.disabled=!row;
-   const requiresFactor=!!row&&normalize(row.unit)!==normalize(el('unit').value);
-   factor.required=requiresFactor;
+   const unit=el('unit').value;
+   const sameUnit=normalize(unit)&&normalize(unit)===normalize(row?.unit);
    const units=factor.valueAsNumber;
    const validFactor=Number.isInteger(units)&&units>0&&units<=2147483647;
-   el('donor-status').textContent=row
-    ? [row.unit+' → '+el('unit').value,requiresFactor?'Indiquez le nombre d’unités du produit par unité du produit lié.':'Laissez le facteur vide pour reprendre la CMM à l’identique.',
-      validFactor||(!factor.value&&!requiresFactor)?'CMM proposée '+qty(row.ownCmm*(validFactor?units:1))+' '+el('unit').value+'/mois':''].filter(Boolean).join(' · ')
-    : '';
+   let message='';
+   if(row){
+    if(row.ownCmm==null)message='Produit lié sans CMM propre. Le calcul sera possible quand sa CMM sera renseignée.';
+    else if(!factor.value&&!sameUnit)message='Renseignez le facteur pour calculer la CMM entre ces unités.';
+    else if(validFactor||!factor.value)message='CMM proposée '+qty(row.ownCmm*(validFactor?units:1))+(unit?' '+unit:'')+'/mois';
+   }
+   el('donor-status').textContent=message;
   }
   function filterDonors(selected=donor.value){
-   const unit=normalize(el('unit').value),program=normalize(el('program').value);
-   const rows=products.filter(row=>product.value&&row.id!==product.value&&row.ownCmm!=null
-    &&program&&normalize(row.program)===program&&unit&&normalize(row.unit)).sort(byName);
+   const rows=product.value?products.filter(row=>row.id!==product.value).sort(byName):[];
    options(donor,'Aucun produit lié',rows.map(row=>
     new Option([row.name,row.program,row.unit,...(row.codes||[])].filter(Boolean).join(' / '),row.id)),selected);
    if(!donor.value)factor.value='';
    fillDonor();
-   if(product.value&&program&&!rows.length)el('donor-status').textContent='Aucun autre produit de ce programme avec une CMM propre et une unité renseignée.';
+
   }
   const fields={program:'program',dci:'name',unit:'unit',presentation:'presentation',packing:'conditionnement'};
   function fillProduct(){
@@ -194,8 +195,7 @@
   mainDci.onchange=()=>{filterPicker('');fillProduct();};
   donor.onchange=()=>{if(!donor.value)factor.value='';fillDonor();};
   factor.oninput=fillDonor;
-  el('unit').onchange=()=>filterDonors();
-  el('program').onchange=()=>filterDonors();
+  el('unit').onchange=fillDonor;
   el('products').addEventListener('toggle',async()=>{
    if(!el('products').open||products.length)return;
    try{products=(await request('/products')).products;filterProducts();}
