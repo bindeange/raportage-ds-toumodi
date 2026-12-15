@@ -19,11 +19,11 @@ const stockQuery = `query ($store: String!, $page: PaginationInput) {
     }
   }
 }`;
-const latestInventoryQuery = `query ($store: String!) {
-  stocktakes(storeId: $store, page: {first: 1},
+const latestInventoryQuery = `query ($store: String!, $page: PaginationInput) {
+  stocktakes(storeId: $store, page: $page,
     filter: {status: {equalTo: FINALISED}},
     sort: [{key: finalisedDatetime, desc: true}, {key: stocktakeNumber, desc: true}]) {
-    ... on StocktakeConnector { nodes { id stocktakeNumber finalisedDatetime stocktakeDate status } }
+    ... on StocktakeConnector { totalCount nodes { id stocktakeNumber finalisedDatetime stocktakeDate status } }
   }
 }`;
 const inventoryLinesQuery = `query ($store: String!, $id: String!, $page: PaginationInput) {
@@ -165,46 +165,67 @@ async function readDistrict(pool, username, password, month) {
   const today = new Date().toISOString().slice(0, 10);
 
   const rawStock = await collectPages(query, { store }, 'stockLines', stockQuery);
-  const usable = new Map();
+  const usable = new Map(), available = new Map();
   for (const line of rawStock) {
     const code = codeOf(line), med = byCode.get(code);
-    if (!med || !line.item?.id || !line.id || line.onHold || (line.expiryDate && line.expiryDate < today)) continue;
+    if (!med || !line.item?.id || !line.id) continue;
     const units = qtyUnits(line, 'availableNumberOfPacks');
     if (units == null) throw fail('Quantité ou conditionnement de stock mSupply invalide.', 502);
+    available.set(med.id,(available.get(med.id)||0)+units);
+    if(line.onHold||(line.expiryDate&&line.expiryDate<today))continue;
     const row = usable.get(med.id) || { id: med.id, code, name: med.name, unit: med.unit || line.item.unitName || '', program: med.program || 'Non classé', cmm: med.cmm == null ? null : Number(med.cmm), conditioningMonths: Number(med.conditioning_months || 1), quantity: 0, nearestExpiry: null };
     row.quantity += units;
     if (units > 0 && line.expiryDate && (!row.nearestExpiry || line.expiryDate < row.nearestExpiry)) row.nearestExpiry = line.expiryDate;
     usable.set(med.id, row);
   }
 
-  const { stocktakes } = await query(latestInventoryQuery, { store });
-  if (!Array.isArray(stocktakes?.nodes)) throw fail('La liste des inventaires mSupply est indisponible.', 502);
-  const inventory = stocktakes.nodes[0] || null;
-  const counted = new Map();
-  let inventoryLineCount = 0, inventoryMatchedLines = 0, inventoryCountedLines = 0;
-  if (inventory) {
-    if (inventory.status !== 'FINALISED' || !inventory.id) throw fail('Le dernier inventaire mSupply est incohérent.', 502);
-    let total, offset = 0;
-    do {
-      const result = await query(inventoryLinesQuery, { store, id: inventory.id, page: { first: 100, offset } });
-      const page = result.stocktakeLines;
-      total ??= page?.totalCount;
-      if (!Number.isInteger(total) || total < 0 || page?.totalCount !== total ||
-          !Array.isArray(page.nodes) || offset + page.nodes.length > total ||
-          (!page.nodes.length && offset < total)) throw fail('Le dernier inventaire mSupply est incomplet.', 502);
-      inventoryLineCount += page.nodes.length;
-      for (const line of page.nodes) {
-        const code = codeOf(line), med = byCode.get(code);
-        if (!med || !line.item?.id) continue;
-        inventoryMatchedLines++;
-        const units = qtyUnits(line, 'countedNumberOfPacks');
-        if (units == null) continue;
-        inventoryCountedLines++;
-        counted.set(med.id, (counted.get(med.id) || 0) + units);
-      }
-      offset += page.nodes.length;
-    } while (offset < total);
+  const programs=['PNLP','PNLS ARV-IO','PNLS-TRC','PNN','PSME'];
+  const programOf=value=>{
+    const name=normaliseStructure(value);
+    return programs.find(program=>{
+      const key=normaliseStructure(program);
+      return name===key||name.startsWith(key+' ')||
+       (program==='PNLS ARV-IO'&&/\barv\s+io\b/.test(name))||
+       (program==='PNLS-TRC'&&/\btrc\b/.test(name));
+    });
+  };
+  const headers=await collectPages(query,{store},'stocktakes',latestInventoryQuery);
+  const byDate=new Map();
+  let inventoryLineCount=0,inventoryMatchedLines=0,inventoryCountedLines=0;
+  for(const inv of headers){
+    const date=String(inv.stocktakeDate||inv.finalisedDatetime||'').slice(0,10);
+    if(!date.startsWith(month+'-')||!inv.id||inv.status!=='FINALISED')continue;
+    const rows=await collectPages(query,{store,id:inv.id},'stocktakeLines',inventoryLinesQuery);
+    const entry=byDate.get(date)||{programs:new Set(),items:new Map(),inventory:inv};
+    byDate.set(date,entry);
+    inventoryLineCount+=rows.length;
+    const items=new Map();
+    for(const line of rows){
+      const med=byCode.get(codeOf(line));
+      if(!med||!line.item?.id)continue;
+      inventoryMatchedLines++;
+      const units=qtyUnits(line,'countedNumberOfPacks');
+      if(units==null)continue;
+      inventoryCountedLines++;
+      const program=programOf(med.program);
+      if(program)entry.programs.add(program);
+      items.set(med.id,(items.get(med.id)||0)+units);
+    }
+    for(const [id,quantity] of items){
+      if(!entry.items.has(id))entry.items.set(id,{quantity,date,number:inv.stocktakeNumber});
+    }
   }
+  const dates=[...byDate.keys()].sort().reverse();
+  const commonDate=dates.find(date=>programs.every(program=>byDate.get(date).programs.has(program)))||null;
+  const programDates=programs.map(program=>({program,date:commonDate||dates.find(date=>byDate.get(date).programs.has(program))||null}));
+  const selectedDates=new Map(programDates.map(row=>[row.program,row.date]));
+  const counted=new Map();
+  for(const med of byCode.values()){
+    const program=programOf(med.program),date=program?selectedDates.get(program):commonDate||dates[0];
+    const item=byDate.get(date)?.items.get(med.id);
+    if(item)counted.set(med.id,item);
+  }
+  const inventory=byDate.get(commonDate||dates[0])?.inventory||null;
 
   const inbound = await readMovements(query, store, period,
     ['INBOUND_SHIPMENT', 'INBOUND_SHIPMENT_EXTERNAL'], ['RECEIVED', 'VERIFIED'], 'receivedDatetime');
@@ -241,12 +262,15 @@ async function readDistrict(pool, username, password, month) {
     const key = med.id;
     return [key, {
       id: med.id, code, name: med.name, unit: med.unit || '', program: med.program || 'Non classé',
+      available: available.get(key) ?? 0,
       usable: usable.get(key)?.quantity ?? 0,
       cmm: med.cmm == null ? null : Number(med.cmm),
       conditioningMonths: Number(med.conditioning_months || 1),
       coverageMonths: med.cmm != null && Number(med.cmm) > 0 ? (usable.get(key)?.quantity ?? 0) / Number(med.cmm) : null,
       nearestExpiry: usable.get(key)?.nearestExpiry ?? null,
-      counted: counted.has(key) ? counted.get(key) : null
+      counted: counted.get(key)?.quantity ?? null,
+      inventoryDate: counted.get(key)?.date ?? null,
+      inventoryNumber: counted.get(key)?.number ?? null
     }];
   })).values()].sort((a,b) => a.program.localeCompare(b.program,'fr') || a.name.localeCompare(b.name,'fr'));
 
@@ -254,7 +278,7 @@ async function readDistrict(pool, username, password, month) {
   const deliveryRows = movementRows(outbound, false);
   const inventoryRows = inventory ? stockRows.filter(row => row.counted != null) : [];
   return {
-    refreshedAt: new Date().toISOString(), period: month, inventory,
+    refreshedAt: new Date().toISOString(), period: month, inventory, commonDate, programDates,
     diagnostics: {
       inventoryLineCount: inventory ? inventoryLineCount : 0,
       inventoryMatchedLines: inventory ? inventoryMatchedLines : 0,
@@ -270,12 +294,34 @@ async function readDistrict(pool, username, password, month) {
   };
 }
 function installMsupplyInformation(app, pool) {
+  let cacheReady;
+  function prepareCache(){
+    cacheReady ??= pool.query(`CREATE TABLE IF NOT EXISTS msupply_district_snapshots (
+      month text PRIMARY KEY, payload jsonb NOT NULL
+    )`).catch(error=>{cacheReady=undefined;throw error;});
+    return cacheReady;
+  }
+  app.get('/api/stock-information/district-full',async(req,res)=>{
+    res.set('Cache-Control','no-store');
+    if(req.clinicalActor?.role!=='ADMIN')return res.status(403).json({ok:false,error:'Accès réservé au District.'});
+    try{
+      const month=req.query.month;
+      bounds(month);
+      await prepareCache();
+      const {rows}=await pool.query('SELECT payload FROM msupply_district_snapshots WHERE month=$1',[month]);
+      res.json({ok:true,snapshot:rows[0]?.payload??null});
+    }catch(error){res.status(error.status||500).json({ok:false,error:error.status?error.message:'Lecture de la sauvegarde mSupply impossible.'});}
+  });
   app.post('/api/stock-information/district-full', async (req, res) => {
     res.set('Cache-Control', 'no-store');
     if (req.clinicalActor?.role !== 'ADMIN') return res.status(403).json({ ok: false, error: 'Accès réservé au District.' });
     try {
       const [username, password] = credentials(req.body);
       const data = await readDistrict(pool, username, password, req.body?.month);
+      await prepareCache();
+      await pool.query(`INSERT INTO msupply_district_snapshots(month,payload) VALUES($1,$2)
+       ON CONFLICT(month) DO UPDATE SET payload=EXCLUDED.payload
+       WHERE (EXCLUDED.payload->>'refreshedAt') > (msupply_district_snapshots.payload->>'refreshedAt')`,[data.period,JSON.stringify(data)]);
       res.json({ ok: true, ...data });
     } catch (err) {
       if (!err.status) console.error('Informations mSupply : erreur de lecture', err.code || 'inconnue');
