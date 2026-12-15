@@ -45,14 +45,14 @@
   const wb=XLSX.utils.book_new(),stock=(data.stock||[]).map(x=>({
    'Programme':x.program,'Code':x.code,'Médicament':x.name,'Unité':x.unit,
    'Conditionnement (mois)':x.conditioningMonths,'CMM':x.cmm==null?'':x.cmm,
-   'SDU utilisable':x.usable,'MSD (mois)':x.coverageMonths==null?'':x.coverageMonths,
-   'Interprétation':stockStatus(x).map(s=>s.label).join(' / '),'DLC la plus proche':x.nearestExpiry||'','Inventaire compté':x.counted??''
+   'Stock disponible':x.available??'', 'SDU utilisable':x.usable,'MSD (mois)':x.coverageMonths==null?'':x.coverageMonths,
+   'Interprétation':stockStatus(x).map(s=>s.label).join(' / '),'DLC la plus proche':x.nearestExpiry||'','Inventaire compté':x.counted??'','Date inventaire':x.inventoryDate||''
   }));
-  const inventory=(data.inventoryLines||[]).map(x=>({'Programme':x.program,'Code':x.code,'Médicament':x.name,'Unité':x.unit,'Quantité comptée':x.counted??'','Numéro inventaire':data.inventory?.stocktakeNumber||'','Date inventaire':data.inventory?.stocktakeDate||data.inventory?.finalisedDatetime||''}));
+  const inventory=(data.inventoryLines||[]).map(x=>({'Programme':x.program,'Code':x.code,'Médicament':x.name,'Unité':x.unit,'Quantité comptée':x.counted??'','Numéro inventaire':x.inventoryNumber||'','Date inventaire':x.inventoryDate||''}));
   const inbound=(data.inbound||[]).map(x=>({'Date réception':x.receivedAt||x.date,'Origine':x.structure,'Référence':x.reference,'Programme':x.program,'Code':x.code,'Médicament':x.name,'Quantité':x.quantity,'Unité':x.unit,'Statut':x.status}));
   const deliveries=(data.deliveries||[]).map(x=>({'Structure':x.structure,'Code structure':x.structureCode,'Programme':x.program,'Code médicament':x.code,'Médicament':x.name,'Quantité reçue':x.quantity,'Livré le':x.date,'Reçu le':x.receivedAt,'Référence':x.reference,'Statut':x.status}));
   const add=(name,rows)=>XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(rows.length?rows:[{'Information':'Aucune donnée'}]),name);
-  add('Stocks interprétés',stock);add('Dernier inventaire',inventory);add('Réceptions district',inbound);add('Livraisons structures',deliveries);
+  add('Dates par programme',(data.programDates||[]).map(x=>({'Programme':x.program,'Date inventaire':x.date||'Non trouvé'})));add('Stocks interprétés',stock);add('Inventaires par programme',inventory);add('Réceptions district',inbound);add('Livraisons structures',deliveries);
   XLSX.writeFile(wb,'mSupply-stocks-'+String(data.period||new Date().toISOString().slice(0,7))+'.xlsx');
  }
  function renderDistrict(d){
@@ -61,7 +61,11 @@
    (inv?'Dernier inventaire finalisé n° '+inv.stocktakeNumber+' du '+date(inv.stocktakeDate||inv.finalisedDatetime)+'.':'Aucun inventaire finalisé.');
   if(inv&&dg.inventoryLineCount>0&&dg.inventoryMatchedLines===0)summary+=' Aucune ligne de cet inventaire ne correspond aux codes médicament enregistrés dans le logiciel.';
   else if(inv&&dg.inventoryMatchedLines>0&&dg.inventoryCountedLines===0)summary+=' Les médicaments correspondent, mais mSupply ne fournit aucune quantité comptée pour cet inventaire.';
-  el('status').textContent=summary;
+  el('status').textContent='Données enregistrées le '+new Date(d.refreshedAt).toLocaleString('fr-FR')+' · '+(d.commonDate?'Date commune des cinq programmes '+date(d.commonDate):'Aucune date commune aux cinq programmes pour ce mois.');
+  if(inv&&dg.inventoryLineCount>0&&dg.inventoryCountedLines===0){
+   const note=document.createElement('p');note.textContent=summary;area.append(note);
+  }
+  block(area,'Dates des inventaires par programme',['Programme','Date du comptage'],(d.programDates||[]).map(x=>[x.program,x.date?date(x.date):'Inventaire non trouvé']),'Aucune date enregistrée.');
   const stocks=d.stock||[];
   const alertCounts={Rupture:0,Urgent:0,Sous:0,Sur:0,Dormant:0,Peremption:0,CMMManquante:0};
   for(const x of stocks)for(const s of stockStatus(x)){if(s.label==='Rupture')alertCounts.Rupture++;if(s.label==='CMM manquante')alertCounts.CMMManquante++;if(s.label.startsWith('Commande urgente'))alertCounts.Urgent++;if(s.label==='Sous-stock')alertCounts.Sous++;if(s.label==='Surstock')alertCounts.Sur++;if(s.label.startsWith('Stock dormant'))alertCounts.Dormant++;if(s.label.startsWith('Risque de péremption'))alertCounts.Peremption++;}
@@ -71,11 +75,11 @@
   alertsSummary.textContent=(summaryText.length?'Alertes du stock mSupply : '+summaryText.join(' · '):'Aucune alerte de stock calculée.')+' MSD = stock utilisable ÷ CMM ; urgence à 2 mois ou moins, sous-stock sous 4 mois, surstock au-dessus de 4 mois. Le risque de péremption tient compte de la DLC proche et de la durée de conditionnement indivisible.';
   area.append(alertsSummary);
   const exportButton=document.createElement('button');exportButton.type='button';exportButton.className='primary-action';exportButton.textContent='Télécharger les tableaux mSupply (.xlsx)';exportButton.addEventListener('click',()=>downloadStockTable(d));area.append(exportButton);
-  block(area,'État des stocks utilisables à la synchronisation',['Programme','Code','Médicament','Unité','Conditionnement (mois)','CMM','Stock utilisable (SDU)','MSD (mois)','Interprétation','Dernier inventaire'],
-   stocks.map(x=>[x.program,x.code,x.name,x.unit,qty(x.conditioningMonths),x.cmm==null?'Manquante':qty(x.cmm),qty(x.usable),x.coverageMonths==null?(x.cmm==null?'CMM manquante':'CMM nulle'):qty(x.coverageMonths),stockStatus(x),x.counted==null?'—':qty(x.counted)]),
+  block(area,'État des stocks utilisables à la synchronisation',['Programme','Code','Médicament','Unité','Conditionnement (mois)','CMM','Stock disponible','Stock utilisable (SDU)','MSD (mois)','Interprétation','Dernier inventaire'],
+   stocks.map(x=>[x.program,x.code,x.name,x.unit,qty(x.conditioningMonths),x.cmm==null?'Manquante':qty(x.cmm),qty(x.available),qty(x.usable),x.coverageMonths==null?(x.cmm==null?'CMM manquante':'CMM nulle'):qty(x.coverageMonths),stockStatus(x),x.counted==null?'—':qty(x.counted)]),
    'Aucun médicament géré par le logiciel trouvé dans le stock mSupply.');
-  block(area,'Dernier inventaire validé' + (inv?' · n° '+inv.stocktakeNumber+' du '+date(inv.stocktakeDate||inv.finalisedDatetime):''),['Programme','Code','Médicament','Unité','Quantité comptée'],
-   (d.inventoryLines||[]).map(x=>[x.program,x.code,x.name,x.unit,qty(x.counted)]),
+  block(area,'Inventaires finalisés par programme',['Programme','Code','Médicament','Unité','Quantité comptée','Date','Numéro'],
+   (d.inventoryLines||[]).map(x=>[x.program,x.code,x.name,x.unit,qty(x.counted),date(x.inventoryDate),x.inventoryNumber]),
    'Aucune ligne comptée dans le dernier inventaire validé.');
   block(area,'Approvisionnements reçus et validés au district',['Réception','Statut','Fournisseur / origine','Référence','Programme','Code','Médicament','Quantité','Unité'],
    (d.inbound||[]).map(x=>[new Date(x.receivedAt||x.date).toLocaleString('fr-FR'),x.status,x.structure,x.reference,x.program,x.code,x.name,qty(x.quantity),x.unit]),
@@ -85,21 +89,35 @@
    dg.outboundInvoiceCount>0&&dg.outboundMatchedLines===0?'mSupply a trouvé '+dg.outboundInvoiceCount+' livraison(s), mais aucune ne correspond aux codes structures ou médicaments gérés par le logiciel. Vérifiez code_structure et code1 à code5.':'Aucune livraison reçue par les structures référencées pour cette période.');
  }
  window.mountStockInformation=(host,structures,month)=>{
-  host.innerHTML=`<h3>Informations mSupply du district</h3><form id="stock-info-form" class="district-filters" autocomplete="off">
+  host.innerHTML=`<h3>Inventaires mSupply du district</h3><form id="stock-info-form" class="district-filters" autocomplete="off">
    <label>Périmètre <select id="stock-info-structure"><option value="district">District · magasin mSupply</option></select></label>
    <label>Mois d’activité <input id="stock-info-period" type="month" required></label>
    <label>Identifiant mSupply <input id="stock-info-user" maxlength="200" autocomplete="username" required></label>
    <label>Mot de passe mSupply <input id="stock-info-password" type="password" maxlength="512" autocomplete="current-password" required></label>
-   <button id="stock-info-refresh" class="primary-action" type="submit">Synchroniser</button></form>
+   <button id="stock-info-refresh" class="primary-action" type="submit">Actualiser depuis mSupply</button></form>
    <p id="stock-info-status" role="status"></p><div id="stock-info-results"></div>`;
   const period=el('period'),status=el('status'),username=el('user'),password=el('password'),button=el('refresh');
   period.value=month;
   let generation=0;
-  period.onchange=()=>{generation++;password.value='';el('results').replaceChildren();status.textContent=''};
+  async function loadSaved(){
+   const n=++generation;
+   button.disabled=true;
+   el('results').replaceChildren();
+   status.textContent='Chargement des données enregistrées…';
+   try{
+    const {snapshot}=await request('/district-full?'+new URLSearchParams({month:period.value}));
+    if(n!==generation||!host.isConnected)return;
+    if(snapshot)renderDistrict(snapshot);
+    else status.textContent='Aucune donnée enregistrée pour ce mois.';
+   }catch(error){if(n===generation)status.textContent=error.message;}
+   finally{if(n===generation)button.disabled=false;}
+  }
+  period.onchange=()=>{password.value='';loadSaved();};
+  loadSaved();
   el('form').onsubmit=async e=>{
    e.preventDefault();const n=++generation;
    if(!period.value){status.textContent='Sélectionnez un mois.';return}
-   button.disabled=true;status.textContent='Synchronisation mSupply…';el('results').replaceChildren();
+   button.disabled=true;status.textContent='Actualisation mSupply…';
    try{
     const data=await request('/district-full',{username:username.value,password:password.value,month:period.value});
     if(n!==generation||!host.isConnected)return;
