@@ -115,6 +115,18 @@ function normaliseStructure(value) {
   return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLocaleLowerCase('fr').replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
 }
+const programs=['PNLP','PNLS ARV-IO','PNLS-TRC','PNN','PNSME'];
+const programOf=value=>{
+    const name=normaliseStructure(value);
+    return programs.find(program=>{
+      const key=normaliseStructure(program);
+      return name===key||name.startsWith(key+' ')||
+       (program==='PNSME'&&/^psme(?: |$)/.test(name))||
+       (program==='PNLS ARV-IO'&&/\barv\s+io\b/.test(name))||
+       (program==='PNLS-TRC'&&/\btrc\b/.test(name));
+    });
+  };
+const programKey=value=>normaliseStructure(programOf(value)||value);
 function qtyUnits(line, packsField) {
   const packs = line?.[packsField];
   const size = Number(line?.packSize);
@@ -155,24 +167,25 @@ async function addProductDetails(pool,data){
   const {rows}=await pool.query('SELECT * FROM msupply_product_details');
   const catalog=new Map(medications.map(med=>[String(med.id),med]));
   const settings=new Map(rows.map(row=>[row.medicament_id,row]));
+  const effectiveProgram=med=>settings.get(String(med.id))?.program_override||med.program;
   const groups=new Map();
   for(const [id,med] of catalog){
     const group=settings.get(id)?.equivalence,unit=normaliseStructure(settings.get(String(med.id))?.unit_override || med.unit);
     if(!group||!unit||med.cmm==null)continue;
-    const key=JSON.stringify([group,unit]);
+    const key=JSON.stringify([group,programKey(effectiveProgram(med)),unit]);
     if(!groups.has(key))groups.set(key,new Set());
     groups.get(key).add(Number(med.cmm));
   }
   const products=[...catalog].map(([id,med])=>{
     const details=settings.get(id)||{}, own=med.cmm==null?null:Number(med.cmm);
-    const candidates=groups.get(JSON.stringify([details.equivalence,normaliseStructure(settings.get(String(med.id))?.unit_override || med.unit)]));
+    const candidates=groups.get(JSON.stringify([details.equivalence,programKey(effectiveProgram(med)),normaliseStructure(settings.get(String(med.id))?.unit_override || med.unit)]));
     const unit=details.unit_override||med.unit;
     const donor=catalog.get(details.cmm_donor_id);
     const donorUnit=donor&&(settings.get(String(donor.id))?.unit_override||donor.unit);
-    const donorCmm=donor?.cmm!=null && normaliseStructure(unit) && normaliseStructure(unit)===normaliseStructure(donorUnit)
+    const donorCmm=donor?.cmm!=null && programKey(effectiveProgram(med)) && programKey(effectiveProgram(med))===programKey(effectiveProgram(donor)) && normaliseStructure(unit) && normaliseStructure(unit)===normaliseStructure(donorUnit)
       ? Number(donor.cmm) : null;
     const cmm=own??(details.cmm_donor_id ? donorCmm : candidates?.size===1 ? [...candidates][0] : null);
-    return {id,name:details.dci_override||med.name,unit,program:details.program_override||med.program,cmm,
+    return {id,name:details.dci_override||med.name,unit,program:programOf(effectiveProgram(med))||effectiveProgram(med),cmm,
      codes:med.codes,ownCmm:own,donorId:details.cmm_donor_id||'',
      cmmSource:own!=null?'CMM du produit':cmm!=null?(donor?'CMM de '+(settings.get(String(donor.id))?.dci_override||donor.name):'CMM du groupe interchangeable'):details.cmm_donor_id?'CMM du produit lié indisponible':candidates?.size>1?'CMM différentes dans le groupe':'CMM manquante',
      presentation:details.presentation||'',conditionnement:details.conditionnement||'',equivalence:details.equivalence||'',
@@ -184,7 +197,7 @@ async function addProductDetails(pool,data){
     const product=byId.get(String(row.id));
     if(!product)return row;
     const {cmm,cmmSource,presentation,conditionnement,equivalence,name,unit}=product;
-    return {...row,cmm,cmmSource,presentation,conditionnement,equivalence,name,unit:unit||row.unit,program:settings.get(String(row.id))?.program_override||row.program,
+    return {...row,cmm,cmmSource,presentation,conditionnement,equivalence,name,unit:unit||row.unit,program:programOf(effectiveProgram(catalog.get(String(row.id))))||settings.get(String(row.id))?.program_override||row.program,
      coverageMonths:cmm>0?row.usable/cmm:null,inventoryCoverageMonths:cmm>0&&row.counted!=null?row.counted/cmm:null};
   };
   return {...data,stock:(data.stock||[]).map(enrich),inventoryLines:(data.inventoryLines||[]).map(enrich)};
@@ -197,7 +210,7 @@ async function readMovements(query, store, period, type, statuses, dateField) {
   const invoices = await collectPages(query, { store, filter, type }, 'invoices', movementQuery);
   return invoices;
 }
-async function readDistrict(pool, username, password, month) {
+async function readDistrict(pool, username, password, month, correctedPrograms=new Map()) {
   const period = bounds(month);
   const { byCode, byStructure } = await readCatalog(pool);
   const { store, query } = await connect(username, password);
@@ -218,16 +231,6 @@ async function readDistrict(pool, username, password, month) {
     usable.set(med.id, row);
   }
 
-  const programs=['PNLP','PNLS ARV-IO','PNLS-TRC','PNN','PSME'];
-  const programOf=value=>{
-    const name=normaliseStructure(value);
-    return programs.find(program=>{
-      const key=normaliseStructure(program);
-      return name===key||name.startsWith(key+' ')||
-       (program==='PNLS ARV-IO'&&/\barv\s+io\b/.test(name))||
-       (program==='PNLS-TRC'&&/\btrc\b/.test(name));
-    });
-  };
   const headers=await collectPages(query,{store},'stocktakes',latestInventoryQuery);
   const byDate=new Map();
   let inventoryLineCount=0,inventoryMatchedLines=0,inventoryCountedLines=0;
@@ -246,7 +249,7 @@ async function readDistrict(pool, username, password, month) {
       const units=qtyUnits(line,'countedNumberOfPacks');
       if(units==null)continue;
       inventoryCountedLines++;
-      const program=programOf(med.program);
+      const program=programOf(correctedPrograms.get(med.id)||med.program);
       if(program)entry.programs.add(program);
       items.set(med.id,(items.get(med.id)||0)+units);
     }
@@ -260,7 +263,7 @@ async function readDistrict(pool, username, password, month) {
   const selectedDates=new Map(programDates.map(row=>[row.program,row.date]));
   const counted=new Map();
   for(const med of byCode.values()){
-    const program=programOf(med.program),date=program?selectedDates.get(program):commonDate||dates[0];
+    const program=programOf(correctedPrograms.get(med.id)||med.program),date=program?selectedDates.get(program):commonDate||dates[0];
     const item=byDate.get(date)?.items.get(med.id);
     if(item)counted.set(med.id,item);
   }
@@ -361,8 +364,8 @@ function installMsupplyInformation(app, pool) {
         if(!(await pool.query('SELECT 1 FROM medicaments WHERE id::text=$1',[id])).rowCount)throw fail('Produit introuvable.',404);
         if(donorId){
           const donor=(await addProductDetails(pool,null)).find(product=>product.id===donorId);
-          if(donorId===id||donor?.ownCmm==null||!normaliseStructure(unit)||normaliseStructure(unit)!==normaliseStructure(donor.unit)){
-            throw fail('Choisissez un autre produit avec une CMM propre et la même unité de comptage.');
+          if(donorId===id||donor?.ownCmm==null||!programKey(program)||programKey(program)!==programKey(donor.program)||!normaliseStructure(unit)||normaliseStructure(unit)!==normaliseStructure(donor.unit)){
+            throw fail('Choisissez un autre produit du même programme, avec une CMM propre et la même unité de comptage.');
           }
         }
         await pool.query(`INSERT INTO msupply_product_details
@@ -373,7 +376,7 @@ function installMsupplyInformation(app, pool) {
            dci_override=EXCLUDED.dci_override,program_override=EXCLUDED.program_override,
            unit_override=EXCLUDED.unit_override,cmm_donor_id=EXCLUDED.cmm_donor_id`,
          [id,presentation.trim(),conditionnement.trim(),normaliseStructure(equivalence),
-          dci.trim(),program.trim(),unit.trim(),donorId]);
+          dci.trim(),programOf(program)||program.trim(),unit.trim(),donorId]);
       }
       res.json({ok:true,products:await addProductDetails(pool,null)});
     }catch(error){res.status(error.status||500).json({ok:false,error:error.status?error.message:'Enregistrement ou lecture des produits impossible.'});}
@@ -396,8 +399,10 @@ function installMsupplyInformation(app, pool) {
     if (req.clinicalActor?.role !== 'ADMIN') return res.status(403).json({ ok: false, error: 'Accès réservé au District.' });
     try {
       const [username, password] = credentials(req.body);
-      const data = await readDistrict(pool, username, password, req.body?.month);
       await prepareCache();
+      const {rows}=await pool.query("SELECT medicament_id,program_override FROM msupply_product_details WHERE program_override<>''");
+      const correctedPrograms=new Map(rows.map(row=>[row.medicament_id,row.program_override]));
+      const data = await readDistrict(pool, username, password, req.body?.month, correctedPrograms);
       await pool.query(`INSERT INTO msupply_district_snapshots(month,payload) VALUES($1,$2)
        ON CONFLICT(month) DO UPDATE SET payload=EXCLUDED.payload
        WHERE (EXCLUDED.payload->>'refreshedAt') > (msupply_district_snapshots.payload->>'refreshedAt')`,[data.period,JSON.stringify(data)]);
