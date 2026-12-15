@@ -45,7 +45,7 @@
  function downloadStockTable(data){
   const wb=XLSX.utils.book_new(),stock=(data.stock||[]).map(x=>({
    'Programme':x.program,'Code':x.code,'Médicament':x.name,'Unité':x.unit,
-   'Conditionnement (mois)':x.conditioningMonths,'CMM':x.cmm==null?'':x.cmm,
+   'Conditionnement (mois)':x.conditioningMonths,'CMM':x.cmm==null?'':x.cmm,'Source CMM':x.cmmSource||'',
    'Stock disponible':x.available??'', 'SDU utilisable':x.usable,'MSD (mois)':x.coverageMonths==null?'':x.coverageMonths,
    'Interprétation':stockStatus(x).map(s=>s.label).join(' / '),'DLC la plus proche':x.nearestExpiry||'','Inventaire compté':x.counted??'','Date inventaire':x.inventoryDate||''
   }));
@@ -76,8 +76,8 @@
   alertsSummary.textContent=(summaryText.length?'Alertes du stock mSupply : '+summaryText.join(' · '):'Aucune alerte de stock calculée.')+' MSD = stock utilisable ÷ CMM ; urgence à 2 mois ou moins, sous-stock sous 4 mois, surstock au-dessus de 4 mois. Le risque de péremption tient compte de la DLC proche et de la durée de conditionnement indivisible.';
   area.append(alertsSummary);
   const exportButton=document.createElement('button');exportButton.type='button';exportButton.className='primary-action';exportButton.textContent='Télécharger les tableaux mSupply (.xlsx)';exportButton.addEventListener('click',()=>downloadStockTable(d));area.append(exportButton);
-  block(area,'État des stocks utilisables à la synchronisation',['Programme','Code','Médicament','Unité','Conditionnement (mois)','CMM','Stock disponible','Stock utilisable (SDU)','MSD (mois)','Interprétation','Dernier inventaire'],
-   stocks.map(x=>[x.program,x.code,x.name,x.unit,qty(x.conditioningMonths),x.cmm==null?'Manquante':qty(x.cmm),qty(x.available),qty(x.usable),x.coverageMonths==null?(x.cmm==null?'CMM manquante':'CMM nulle'):qty(x.coverageMonths),stockStatus(x),x.counted==null?'—':qty(x.counted)]),
+  block(area,'État des stocks utilisables à la synchronisation',['Programme','Code','Médicament','Unité','Conditionnement (mois)','CMM','Source CMM','Stock disponible','Stock utilisable (SDU)','MSD (mois)','Interprétation','Dernier inventaire'],
+   stocks.map(x=>[x.program,x.code,x.name,x.unit,qty(x.conditioningMonths),x.cmm==null?'Manquante':qty(x.cmm),x.cmmSource||'—',qty(x.available),qty(x.usable),x.coverageMonths==null?(x.cmm==null?'CMM manquante':'CMM nulle'):qty(x.coverageMonths),stockStatus(x),x.counted==null?'—':qty(x.counted)]),
    'Aucun médicament géré par le logiciel trouvé dans le stock mSupply.');
   block(area,'Inventaires finalisés par programme',['Programme','Code','Médicament','Unité','Quantité comptée','CMM','Source CMM','MSD du comptage','Interprétation','Date','Numéro'],
    (d.inventoryLines||[]).map(x=>[x.program,x.code,x.name,x.unit,qty(x.counted),qty(x.cmm),x.cmmSource||'—',qty(x.inventoryCoverageMonths),inventoryStatus(x),date(x.inventoryDate),x.inventoryNumber]),
@@ -111,6 +111,13 @@
       <label>Conditionnement <input id="stock-info-packing" list="stock-info-packing-values" maxlength="160"><datalist id="stock-info-packing-values"></datalist></label>
      </fieldset>
      <fieldset><legend>Produit lié pour la CMM</legend>
+      <label>Type de lien <select id="stock-info-link-type">
+       <option value="equivalent">Produit interchangeable</option>
+       <option value="kit">Composant d’un kit</option>
+      </select></label>
+      <label id="stock-info-kit-quantity-label" hidden>Unités du composant par kit
+       <input id="stock-info-kit-quantity" type="number" min="1" max="2147483647" step="1">
+      </label>
       <label>Programme <select id="stock-info-donor-program"></select></label>
       <label>DCI <select id="stock-info-donor-dci"></select></label>
       <label>Produit <select id="stock-info-donor-product"></select></label>
@@ -142,19 +149,29 @@
    options(select,prefix==='main'?'Choisir un produit':'Aucun produit lié',matching.map(row=>
     new Option([row.name,row.program,row.unit,...(row.codes||[])].filter(Boolean).join(' · '),row.id)),selected);
   }
+  const linkType=el('link-type'),kitQuantity=el('kit-quantity');
   function fillDonor(){
    const row=products.find(item=>item.id===donor.value);
+   const isKit=linkType.value==='kit';
+   el('kit-quantity-label').hidden=!isKit;
+   kitQuantity.disabled=!isKit;
+   kitQuantity.required=isKit;
+   donor.required=isKit;
    el('donor-status').textContent=row?[row.presentation,row.conditionnement,row.unit,'CMM propre '+qty(row.ownCmm)].filter(Boolean).join(' · '):'';
+   if(row&&isKit&&kitQuantity.valueAsNumber>0){
+    el('donor-status').textContent+=' · CMM calculée '+qty(row.ownCmm*kitQuantity.valueAsNumber)+' '+el('unit').value+'/mois';
+   }
   }
   function filterDonors(selected=donor.value){
    const normalize=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
    const unit=normalize(el('unit').value);
    const program=el('program').value;
+   const isKit=linkType.value==='kit';
    const rows=products.filter(row=>product.value&&row.id!==product.value&&row.ownCmm!=null
-    &&program&&normalize(row.program)===normalize(program)&&unit&&normalize(row.unit)===unit);
+    &&program&&normalize(row.program)===normalize(program)&&unit&&normalize(row.unit)&&(isKit||normalize(row.unit)===unit));
    filterPicker('donor',rows,selected);
    fillDonor();
-   if(product.value&&program&&!rows.length)el('donor-status').textContent='Aucun autre produit de '+program+' avec une CMM propre et la même unité de comptage.';
+   if(product.value&&program&&!rows.length)el('donor-status').textContent='Aucun autre produit de '+program+(isKit?' avec une CMM propre et une unité renseignée.':' avec une CMM propre et la même unité de comptage.');
   }
   const fields={program:'program',dci:'name',unit:'unit',presentation:'presentation',packing:'conditionnement'};
   function fillProduct(){
@@ -163,6 +180,8 @@
    el('equivalence').value=row?.equivalence||'';
    el('donor-program').value='';
    el('donor-dci').value='';
+   linkType.value=row?.unitsPerKit!=null?'kit':'equivalent';
+   kitQuantity.value=row?.unitsPerKit??'';
    filterDonors(row?.donorId||'');
    productNotice.textContent=row?[
     (row.codes||[]).join(' / '),'Conditionnement de gestion '+row.conditioningMonths+' mois','CMM '+qty(row.cmm),row.cmmSource
@@ -187,6 +206,8 @@
    };
   }
   donor.onchange=fillDonor;
+  kitQuantity.oninput=fillDonor;
+  linkType.onchange=()=>{el('donor-dci').value='';filterDonors('');};
   el('unit').onchange=()=>filterDonors();
   el('program').onchange=()=>{el('donor-dci').value='';filterDonors();};
   el('products').addEventListener('toggle',async()=>{
@@ -203,7 +224,7 @@
    try{
     products=(await request('/products',{id:product.value,presentation:el('presentation').value,
      conditionnement:el('packing').value,equivalence:el('equivalence').value,
-     program:el('program').value,dci:el('dci').value,unit:el('unit').value,donorId:donor.value})).products;
+     program:el('program').value,dci:el('dci').value,unit:el('unit').value,donorId:donor.value,unitsPerKit:linkType.value==='kit'?kitQuantity.valueAsNumber:null})).products;
     el('main-program').value='';
     el('main-dci').value='';
     filterProducts();
