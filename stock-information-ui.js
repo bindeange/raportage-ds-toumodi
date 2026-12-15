@@ -97,37 +97,27 @@
    <label>Mot de passe mSupply <input id="stock-info-password" type="password" maxlength="512" autocomplete="current-password" required></label>
    <button id="stock-info-refresh" class="primary-action" type="submit">Actualiser depuis mSupply</button></form>
    <details id="stock-info-products"><summary>Fiches produits et équivalences</summary>
-    <form id="stock-info-product-form" class="district-filters">
-     <fieldset><legend>Produit à modifier</legend>
-      <label>Programme <select id="stock-info-main-program"></select></label>
-      <label>DCI <select id="stock-info-main-dci"></select></label>
-      <label>Produit <select id="stock-info-main-product" required></select></label>
+    <form id="stock-info-product-form">
+     <div><label>Programme <select id="stock-info-main-program"></select></label></div>
+     <div><label>DCI <select id="stock-info-main-dci" disabled></select></label></div>
+     <div id="stock-info-main-product-row" hidden><label>Produit <select id="stock-info-main-product"></select></label></div>
+     <fieldset id="stock-info-product-details" hidden disabled><legend>Informations du produit</legend>
+      <div class="district-filters">
+       <label>Programme de la fiche <select id="stock-info-program"></select></label>
+       <label>DCI de la fiche <input id="stock-info-dci" list="stock-info-dci-values" maxlength="160"><datalist id="stock-info-dci-values"></datalist></label>
+       <label>Unité de comptage <input id="stock-info-unit" list="stock-info-unit-values" maxlength="160"><datalist id="stock-info-unit-values"></datalist></label>
+       <label>Présentation <input id="stock-info-presentation" list="stock-info-presentation-values" maxlength="160"><datalist id="stock-info-presentation-values"></datalist></label>
+       <label>Conditionnement <input id="stock-info-packing" list="stock-info-packing-values" maxlength="160"><datalist id="stock-info-packing-values"></datalist></label>
+      </div>
+      <p id="stock-info-product-summary"></p>
+      <div class="district-filters">
+       <label>Produit lié / Programme <select id="stock-info-donor-product"></select></label>
+       <label>Facteur de conditionnement <input id="stock-info-kit-quantity" type="number" min="1" max="2147483647" step="1" disabled aria-describedby="stock-info-donor-status"></label>
+      </div>
+      <p id="stock-info-donor-status" role="status"></p>
+      <button type="submit">Enregistrer la fiche</button>
      </fieldset>
-     <fieldset><legend>Informations du produit</legend>
-      <label>Programme <select id="stock-info-program"></select></label>
-      <label>DCI <input id="stock-info-dci" list="stock-info-dci-values" maxlength="160"><datalist id="stock-info-dci-values"></datalist></label>
-      <label>Unité de comptage <input id="stock-info-unit" list="stock-info-unit-values" maxlength="160"><datalist id="stock-info-unit-values"></datalist></label>
-      <label>Présentation <input id="stock-info-presentation" list="stock-info-presentation-values" maxlength="160"><datalist id="stock-info-presentation-values"></datalist></label>
-      <label>Conditionnement <input id="stock-info-packing" list="stock-info-packing-values" maxlength="160"><datalist id="stock-info-packing-values"></datalist></label>
-     </fieldset>
-     <fieldset><legend>Produit lié pour la CMM</legend>
-      <label>Type de lien <select id="stock-info-link-type">
-       <option value="equivalent">Produit interchangeable</option>
-       <option value="kit">Composant d’un kit</option>
-      </select></label>
-      <label id="stock-info-kit-quantity-label" hidden>Unités du composant par kit
-       <input id="stock-info-kit-quantity" type="number" min="1" max="2147483647" step="1">
-      </label>
-      <label>Programme <select id="stock-info-donor-program"></select></label>
-      <label>DCI <select id="stock-info-donor-dci"></select></label>
-      <label>Produit <select id="stock-info-donor-product"></select></label>
-      <p id="stock-info-donor-status"></p>
-     </fieldset>
-     <label>Groupe interchangeable <input id="stock-info-equivalence" maxlength="160" list="stock-info-groups"></label>
-     <datalist id="stock-info-groups"></datalist>
-     <button type="submit">Enregistrer la fiche</button>
     </form>
-    <p>Utilisez le même nom de groupe pour les produits interchangeables du même programme et comptés dans la même unité.</p>
     <p id="stock-info-product-status" role="status"></p>
    </details>
    <p id="stock-info-status" role="status"></p><div id="stock-info-results"></div>`;
@@ -140,76 +130,72 @@
    select.replaceChildren(new Option(label,''),...choices);
    select.value=[...select.options].some(option=>option.value===selected)?selected:'';
   }
-  function filterPicker(prefix,rows,selected){
-   const program=el(prefix+'-program'),dci=el(prefix+'-dci'),select=el(prefix+'-product');
-   options(program,'Tous les programmes',distinct(rows.map(row=>row.program)).map(value=>new Option(value,value)));
-   const inProgram=rows.filter(row=>!program.value||row.program===program.value);
-   options(dci,'Toutes les DCI',distinct(inProgram.map(row=>row.name)).map(value=>new Option(value,value)));
-   const matching=inProgram.filter(row=>!dci.value||row.name===dci.value);
-   options(select,prefix==='main'?'Choisir un produit':'Aucun produit lié',matching.map(row=>
-    new Option([row.name,row.program,row.unit,...(row.codes||[])].filter(Boolean).join(' · '),row.id)),selected);
+  const mainProgram=el('main-program'),mainDci=el('main-dci'),factor=el('kit-quantity');
+  const normalize=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+  const byName=(a,b)=>a.name.localeCompare(b.name,'fr');
+  const selectionProgram=row=>row.program||'Non classé';
+  function filterPicker(selected=product.value){
+   options(mainProgram,'Choisir un programme',distinct(products.map(selectionProgram)).map(value=>new Option(value,value)));
+   const inProgram=products.filter(row=>selectionProgram(row)===mainProgram.value);
+   options(mainDci,'Choisir une DCI',distinct(inProgram.map(row=>row.name)).map(value=>new Option(value,value)));
+   mainDci.disabled=!mainProgram.value;
+   const matching=inProgram.filter(row=>row.name===mainDci.value).sort(byName);
+   options(product,'Choisir le produit',matching.map(row=>
+    new Option([row.name,row.presentation,row.unit,...(row.codes||[])].filter(Boolean).join(' · '),row.id)),selected);
+   if(matching.length===1)product.value=matching[0].id;
+   el('main-product-row').hidden=matching.length<2;
   }
-  const linkType=el('link-type'),kitQuantity=el('kit-quantity');
   function fillDonor(){
    const row=products.find(item=>item.id===donor.value);
-   const isKit=linkType.value==='kit';
-   el('kit-quantity-label').hidden=!isKit;
-   kitQuantity.disabled=!isKit;
-   kitQuantity.required=isKit;
-   donor.required=isKit;
-   el('donor-status').textContent=row?[row.presentation,row.conditionnement,row.unit,'CMM propre '+qty(row.ownCmm)].filter(Boolean).join(' · '):'';
-   if(row&&isKit&&kitQuantity.valueAsNumber>0){
-    el('donor-status').textContent+=' · CMM calculée '+qty(row.ownCmm*kitQuantity.valueAsNumber)+' '+el('unit').value+'/mois';
-   }
+   factor.disabled=!row;
+   const requiresFactor=!!row&&normalize(row.unit)!==normalize(el('unit').value);
+   factor.required=requiresFactor;
+   const units=factor.valueAsNumber;
+   const validFactor=Number.isInteger(units)&&units>0&&units<=2147483647;
+   el('donor-status').textContent=row
+    ? [row.unit+' → '+el('unit').value,requiresFactor?'Indiquez le nombre d’unités du produit par unité du produit lié.':'Laissez le facteur vide pour reprendre la CMM à l’identique.',
+      validFactor||(!factor.value&&!requiresFactor)?'CMM proposée '+qty(row.ownCmm*(validFactor?units:1))+' '+el('unit').value+'/mois':''].filter(Boolean).join(' · ')
+    : '';
   }
   function filterDonors(selected=donor.value){
-   const normalize=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
-   const unit=normalize(el('unit').value);
-   const program=el('program').value;
-   const isKit=linkType.value==='kit';
+   const unit=normalize(el('unit').value),program=normalize(el('program').value);
    const rows=products.filter(row=>product.value&&row.id!==product.value&&row.ownCmm!=null
-    &&program&&normalize(row.program)===normalize(program)&&unit&&normalize(row.unit)&&(isKit||normalize(row.unit)===unit));
-   filterPicker('donor',rows,selected);
+    &&program&&normalize(row.program)===program&&unit&&normalize(row.unit)).sort(byName);
+   options(donor,'Aucun produit lié',rows.map(row=>
+    new Option([row.name,row.program,row.unit,...(row.codes||[])].filter(Boolean).join(' / '),row.id)),selected);
+   if(!donor.value)factor.value='';
    fillDonor();
-   if(product.value&&program&&!rows.length)el('donor-status').textContent='Aucun autre produit de '+program+(isKit?' avec une CMM propre et une unité renseignée.':' avec une CMM propre et la même unité de comptage.');
+   if(product.value&&program&&!rows.length)el('donor-status').textContent='Aucun autre produit de ce programme avec une CMM propre et une unité renseignée.';
   }
   const fields={program:'program',dci:'name',unit:'unit',presentation:'presentation',packing:'conditionnement'};
   function fillProduct(){
    const row=products.find(item=>item.id===product.value);
    for(const [field,key] of Object.entries(fields))el(field).value=row?.[key]||'';
-   el('equivalence').value=row?.equivalence||'';
-   el('donor-program').value='';
-   el('donor-dci').value='';
-   linkType.value=row?.unitsPerKit!=null?'kit':'equivalent';
-   kitQuantity.value=row?.unitsPerKit??'';
+   el('product-details').hidden=!row;
+   el('product-details').disabled=!row;
+   factor.value=row?.unitsPerKit??'';
    filterDonors(row?.donorId||'');
-   productNotice.textContent=row?[
+   productNotice.textContent='';
+   el('product-summary').textContent=row?[
     (row.codes||[]).join(' / '),'Conditionnement de gestion '+row.conditioningMonths+' mois','CMM '+qty(row.cmm),row.cmmSource
    ].filter(Boolean).join(' · '):'';
   }
   function filterProducts(){
-   filterPicker('main',products);
+   filterPicker();
    const programChoices=distinct(['PNLP','PNLS ARV-IO','PNLS-TRC','PNN','PNSME',...products.map(row=>row.program)]);
    options(el('program'),'Choisir un programme',programChoices.map(value=>new Option(value,value)));
    for(const [field,key] of Object.entries(fields)){
     if(field==='program')continue;
     el(field+'-values').replaceChildren(...distinct(products.map(row=>row[key])).map(value=>new Option(value,value)));
    }
-   el('groups').replaceChildren(...distinct(products.map(row=>row.equivalence)).map(value=>new Option(value,value)));
    fillProduct();
   }
-  for(const prefix of ['main','donor']){
-   for(const level of ['program','dci'])el(prefix+'-'+level).onchange=()=>{
-    if(level==='program')el(prefix+'-dci').value='';
-    if(prefix==='donor')filterDonors();
-    else{filterPicker('main',products);fillProduct();}
-   };
-  }
-  donor.onchange=fillDonor;
-  kitQuantity.oninput=fillDonor;
-  linkType.onchange=()=>{el('donor-dci').value='';filterDonors('');};
+  mainProgram.onchange=()=>{mainDci.value='';filterPicker();fillProduct();};
+  mainDci.onchange=()=>{filterPicker('');fillProduct();};
+  donor.onchange=()=>{if(!donor.value)factor.value='';fillDonor();};
+  factor.oninput=fillDonor;
   el('unit').onchange=()=>filterDonors();
-  el('program').onchange=()=>{el('donor-dci').value='';filterDonors();};
+  el('program').onchange=()=>filterDonors();
   el('products').addEventListener('toggle',async()=>{
    if(!el('products').open||products.length)return;
    try{products=(await request('/products')).products;filterProducts();}
@@ -222,13 +208,23 @@
    const button=event.submitter;
    button.disabled=true;
    try{
-    products=(await request('/products',{id:product.value,presentation:el('presentation').value,
-     conditionnement:el('packing').value,equivalence:el('equivalence').value,
-     program:el('program').value,dci:el('dci').value,unit:el('unit').value,donorId:donor.value,unitsPerKit:linkType.value==='kit'?kitQuantity.valueAsNumber:null})).products;
-    el('main-program').value='';
-    el('main-dci').value='';
+    const current=products.find(row=>row.id===product.value);
+    if(!current)return;
+    products=(await request('/products',{id:current.id,presentation:el('presentation').value,
+     conditionnement:el('packing').value,equivalence:current.equivalence||'',
+     program:el('program').value,dci:el('dci').value,unit:el('unit').value,donorId:donor.value,
+     unitsPerKit:donor.value&&factor.value?factor.valueAsNumber:null})).products;
+    const saved=products.find(row=>row.id===current.id);
+    if(saved){
+     const program=selectionProgram(saved);
+     if(![...mainProgram.options].some(option=>option.value===program))mainProgram.add(new Option(program,program));
+     mainProgram.value=program;
+     if(![...mainDci.options].some(option=>option.value===saved.name))mainDci.add(new Option(saved.name,saved.name));
+     mainDci.value=saved.name;
+     filterPicker(saved.id);
+    }
     filterProducts();
-    productNotice.textContent+=' · Fiche enregistrée.';
+    productNotice.textContent='Fiche enregistrée.';
     await loadSaved();
    }catch(error){productNotice.textContent=error.message;}
    finally{button.disabled=false;}
