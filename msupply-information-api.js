@@ -150,6 +150,39 @@ async function readCatalog(pool) {
   }
   return { byCode, byStructure };
 }
+async function addProductDetails(pool,data){
+  const {byCode}=await readCatalog(pool);
+  const {rows}=await pool.query('SELECT medicament_id,presentation,conditionnement,equivalence FROM msupply_product_details');
+  const catalog=new Map([...byCode.values()].map(med=>[String(med.id),med]));
+  const settings=new Map(rows.map(row=>[row.medicament_id,row]));
+  const groups=new Map();
+  for(const [id,med] of catalog){
+    const group=settings.get(id)?.equivalence,unit=normaliseStructure(med.unit);
+    if(!group||!unit||med.cmm==null)continue;
+    const key=JSON.stringify([group,unit]);
+    if(!groups.has(key))groups.set(key,new Set());
+    groups.get(key).add(Number(med.cmm));
+  }
+  const products=[...catalog].map(([id,med])=>{
+    const details=settings.get(id)||{}, own=med.cmm==null?null:Number(med.cmm);
+    const candidates=groups.get(JSON.stringify([details.equivalence,normaliseStructure(med.unit)]));
+    const cmm=own??(candidates?.size===1?[...candidates][0]:null);
+    return {id,name:med.name,unit:med.unit,program:med.program,cmm,
+     cmmSource:own!=null?'CMM du produit':cmm!=null?'CMM du groupe interchangeable':candidates?.size>1?'CMM différentes dans le groupe':'CMM manquante',
+     presentation:details.presentation||'',conditionnement:details.conditionnement||'',equivalence:details.equivalence||'',
+     conditioningMonths:Number(med.conditioning_months||1)};
+  });
+  if(!data)return products;
+  const byId=new Map(products.map(product=>[product.id,product]));
+  const enrich=row=>{
+    const product=byId.get(String(row.id));
+    if(!product)return row;
+    const {cmm,cmmSource,presentation,conditionnement,equivalence}=product;
+    return {...row,cmm,cmmSource,presentation,conditionnement,equivalence,
+     coverageMonths:cmm>0?row.usable/cmm:null,inventoryCoverageMonths:cmm>0&&row.counted!=null?row.counted/cmm:null};
+  };
+  return {...data,stock:(data.stock||[]).map(enrich),inventoryLines:(data.inventoryLines||[]).map(enrich)};
+}
 async function readMovements(query, store, period, type, statuses, dateField) {
   const filter = {
     status: { equalAny: statuses },
@@ -298,9 +331,33 @@ function installMsupplyInformation(app, pool) {
   function prepareCache(){
     cacheReady ??= pool.query(`CREATE TABLE IF NOT EXISTS msupply_district_snapshots (
       month text PRIMARY KEY, payload jsonb NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS msupply_product_details (
+      medicament_id text PRIMARY KEY,presentation text NOT NULL,conditionnement text NOT NULL,equivalence text NOT NULL
     )`).catch(error=>{cacheReady=undefined;throw error;});
     return cacheReady;
   }
+  async function productDetails(req,res){
+    res.set('Cache-Control','no-store');
+    if(req.clinicalActor?.role!=='ADMIN')return res.status(403).json({ok:false,error:'Accès réservé au District.'});
+    try{
+      await prepareCache();
+      if(req.method==='POST'){
+        const {id,presentation,conditionnement,equivalence}=req.body||{};
+        if(typeof id!=='string'||![presentation,conditionnement,equivalence].every(value=>typeof value==='string'&&value.length<=160)){
+          throw fail('Vérifiez les informations du produit.');
+        }
+        if(!(await pool.query('SELECT 1 FROM medicaments WHERE id::text=$1',[id])).rowCount)throw fail('Produit introuvable.',404);
+        await pool.query(`INSERT INTO msupply_product_details VALUES($1,$2,$3,$4)
+          ON CONFLICT(medicament_id) DO UPDATE SET presentation=EXCLUDED.presentation,
+           conditionnement=EXCLUDED.conditionnement,equivalence=EXCLUDED.equivalence`,
+         [id,presentation.trim(),conditionnement.trim(),normaliseStructure(equivalence)]);
+      }
+      res.json({ok:true,products:await addProductDetails(pool,null)});
+    }catch(error){res.status(error.status||500).json({ok:false,error:error.status?error.message:'Enregistrement ou lecture des produits impossible.'});}
+  }
+  app.get('/api/stock-information/products',productDetails);
+  app.post('/api/stock-information/products',productDetails);
   app.get('/api/stock-information/district-full',async(req,res)=>{
     res.set('Cache-Control','no-store');
     if(req.clinicalActor?.role!=='ADMIN')return res.status(403).json({ok:false,error:'Accès réservé au District.'});
@@ -309,7 +366,7 @@ function installMsupplyInformation(app, pool) {
       bounds(month);
       await prepareCache();
       const {rows}=await pool.query('SELECT payload FROM msupply_district_snapshots WHERE month=$1',[month]);
-      res.json({ok:true,snapshot:rows[0]?.payload??null});
+      res.json({ok:true,snapshot:rows[0]?await addProductDetails(pool,rows[0].payload):null});
     }catch(error){res.status(error.status||500).json({ok:false,error:error.status?error.message:'Lecture de la sauvegarde mSupply impossible.'});}
   });
   app.post('/api/stock-information/district-full', async (req, res) => {
@@ -322,7 +379,7 @@ function installMsupplyInformation(app, pool) {
       await pool.query(`INSERT INTO msupply_district_snapshots(month,payload) VALUES($1,$2)
        ON CONFLICT(month) DO UPDATE SET payload=EXCLUDED.payload
        WHERE (EXCLUDED.payload->>'refreshedAt') > (msupply_district_snapshots.payload->>'refreshedAt')`,[data.period,JSON.stringify(data)]);
-      res.json({ ok: true, ...data });
+      res.json({ ok: true, ...await addProductDetails(pool,data) });
     } catch (err) {
       if (!err.status) console.error('Informations mSupply : erreur de lecture', err.code || 'inconnue');
       res.status(err.status || 500).json({ ok: false, error: err.status ? err.message : 'Lecture mSupply impossible.' });

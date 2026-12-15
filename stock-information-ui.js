@@ -41,6 +41,7 @@
   section.className='stock-info-block';h.textContent=title;wrap.className='table-scroll';wrap.append(table);section.append(h,wrap);container.append(section);
   if(rows.length)render(headers,rows,table);else{const p=document.createElement('p');p.textContent=empty;section.append(p)}
  }
+ const inventoryStatus=x=>stockStatus({...x,usable:x.counted,coverageMonths:x.inventoryCoverageMonths,nearestExpiry:null});
  function downloadStockTable(data){
   const wb=XLSX.utils.book_new(),stock=(data.stock||[]).map(x=>({
    'Programme':x.program,'Code':x.code,'Médicament':x.name,'Unité':x.unit,
@@ -48,7 +49,7 @@
    'Stock disponible':x.available??'', 'SDU utilisable':x.usable,'MSD (mois)':x.coverageMonths==null?'':x.coverageMonths,
    'Interprétation':stockStatus(x).map(s=>s.label).join(' / '),'DLC la plus proche':x.nearestExpiry||'','Inventaire compté':x.counted??'','Date inventaire':x.inventoryDate||''
   }));
-  const inventory=(data.inventoryLines||[]).map(x=>({'Programme':x.program,'Code':x.code,'Médicament':x.name,'Unité':x.unit,'Quantité comptée':x.counted??'','Numéro inventaire':x.inventoryNumber||'','Date inventaire':x.inventoryDate||''}));
+  const inventory=(data.inventoryLines||[]).map(x=>({'Programme':x.program,'Code':x.code,'Médicament':x.name,'Unité':x.unit,'Quantité comptée':x.counted??'','CMM':x.cmm??'','Source CMM':x.cmmSource||'','MSD du comptage':x.inventoryCoverageMonths??'','Interprétation':inventoryStatus(x).map(s=>s.label).join(' / '),'Présentation':x.presentation||'','Conditionnement':x.conditionnement||'','Groupe interchangeable':x.equivalence||'','Numéro inventaire':x.inventoryNumber||'','Date inventaire':x.inventoryDate||''}));
   const inbound=(data.inbound||[]).map(x=>({'Date réception':x.receivedAt||x.date,'Origine':x.structure,'Référence':x.reference,'Programme':x.program,'Code':x.code,'Médicament':x.name,'Quantité':x.quantity,'Unité':x.unit,'Statut':x.status}));
   const deliveries=(data.deliveries||[]).map(x=>({'Structure':x.structure,'Code structure':x.structureCode,'Programme':x.program,'Code médicament':x.code,'Médicament':x.name,'Quantité reçue':x.quantity,'Livré le':x.date,'Reçu le':x.receivedAt,'Référence':x.reference,'Statut':x.status}));
   const add=(name,rows)=>XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(rows.length?rows:[{'Information':'Aucune donnée'}]),name);
@@ -78,8 +79,8 @@
   block(area,'État des stocks utilisables à la synchronisation',['Programme','Code','Médicament','Unité','Conditionnement (mois)','CMM','Stock disponible','Stock utilisable (SDU)','MSD (mois)','Interprétation','Dernier inventaire'],
    stocks.map(x=>[x.program,x.code,x.name,x.unit,qty(x.conditioningMonths),x.cmm==null?'Manquante':qty(x.cmm),qty(x.available),qty(x.usable),x.coverageMonths==null?(x.cmm==null?'CMM manquante':'CMM nulle'):qty(x.coverageMonths),stockStatus(x),x.counted==null?'—':qty(x.counted)]),
    'Aucun médicament géré par le logiciel trouvé dans le stock mSupply.');
-  block(area,'Inventaires finalisés par programme',['Programme','Code','Médicament','Unité','Quantité comptée','Date','Numéro'],
-   (d.inventoryLines||[]).map(x=>[x.program,x.code,x.name,x.unit,qty(x.counted),date(x.inventoryDate),x.inventoryNumber]),
+  block(area,'Inventaires finalisés par programme',['Programme','Code','Médicament','Unité','Quantité comptée','CMM','Source CMM','MSD du comptage','Interprétation','Date','Numéro'],
+   (d.inventoryLines||[]).map(x=>[x.program,x.code,x.name,x.unit,qty(x.counted),qty(x.cmm),x.cmmSource||'—',qty(x.inventoryCoverageMonths),inventoryStatus(x),date(x.inventoryDate),x.inventoryNumber]),
    'Aucune ligne comptée dans le dernier inventaire validé.');
   block(area,'Approvisionnements reçus et validés au district',['Réception','Statut','Fournisseur / origine','Référence','Programme','Code','Médicament','Quantité','Unité'],
    (d.inbound||[]).map(x=>[new Date(x.receivedAt||x.date).toLocaleString('fr-FR'),x.status,x.structure,x.reference,x.program,x.code,x.name,qty(x.quantity),x.unit]),
@@ -95,9 +96,59 @@
    <label>Identifiant mSupply <input id="stock-info-user" maxlength="200" autocomplete="username" required></label>
    <label>Mot de passe mSupply <input id="stock-info-password" type="password" maxlength="512" autocomplete="current-password" required></label>
    <button id="stock-info-refresh" class="primary-action" type="submit">Actualiser depuis mSupply</button></form>
+   <details id="stock-info-products"><summary>Fiches produits et équivalences</summary>
+    <label>Rechercher un produit <input type="search" id="stock-info-product-search"></label>
+    <form id="stock-info-product-form" class="district-filters">
+     <label>Produit <select id="stock-info-product" required></select></label>
+     <label>Présentation <input id="stock-info-presentation" maxlength="160"></label>
+     <label>Conditionnement <input id="stock-info-packing" maxlength="160"></label>
+     <label>Groupe interchangeable <input id="stock-info-equivalence" maxlength="160" list="stock-info-groups"></label>
+     <datalist id="stock-info-groups"></datalist>
+     <button type="submit">Enregistrer la fiche</button>
+    </form>
+    <p>Utilisez le même nom de groupe pour les produits interchangeables comptés dans la même unité.</p>
+    <p id="stock-info-product-status" role="status"></p>
+   </details>
    <p id="stock-info-status" role="status"></p><div id="stock-info-results"></div>`;
   const period=el('period'),status=el('status'),username=el('user'),password=el('password'),button=el('refresh');
   period.value=month;
+  let products=[];
+  const product=el('product'),search=el('product-search'),productNotice=el('product-status');
+  function fillProduct(){
+   const row=products.find(item=>item.id===product.value);
+   el('presentation').value=row?.presentation||'';
+   el('packing').value=row?.conditionnement||'';
+   el('equivalence').value=row?.equivalence||'';
+   productNotice.textContent=row?row.unit+' · Conditionnement de gestion '+row.conditioningMonths+' mois · CMM '+qty(row.cmm)+' · '+row.cmmSource:'';
+  }
+  function filterProducts(){
+   const previous=product.value,term=search.value.trim().toLocaleLowerCase('fr');
+   product.replaceChildren(new Option('Choisir un produit',''),...products.filter(row=>
+    String(row.name||'').toLocaleLowerCase('fr').includes(term)).map(row=>new Option(row.name+' · '+(row.unit||'')+' · '+(row.program||''),row.id)));
+   if([...product.options].some(option=>option.value===previous))product.value=previous;
+   el('groups').replaceChildren(...[...new Set(products.map(row=>row.equivalence).filter(Boolean))].sort().map(group=>new Option(group,group)));
+   fillProduct();
+  }
+  el('products').addEventListener('toggle',async()=>{
+   if(!el('products').open||products.length)return;
+   try{products=(await request('/products')).products;filterProducts();}
+   catch(error){productNotice.textContent=error.message;}
+  });
+  product.onchange=fillProduct;
+  search.oninput=filterProducts;
+  el('product-form').onsubmit=async event=>{
+   event.preventDefault();
+   const button=event.submitter;
+   button.disabled=true;
+   try{
+    products=(await request('/products',{id:product.value,presentation:el('presentation').value,
+     conditionnement:el('packing').value,equivalence:el('equivalence').value})).products;
+    filterProducts();
+    productNotice.textContent+=' · Fiche enregistrée.';
+    await loadSaved();
+   }catch(error){productNotice.textContent=error.message;}
+   finally{button.disabled=false;}
+  };
   let generation=0;
   async function loadSaved(){
    const n=++generation;
