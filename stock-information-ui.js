@@ -104,7 +104,7 @@
       <label>Produit <select id="stock-info-main-product" required></select></label>
      </fieldset>
      <fieldset><legend>Informations du produit</legend>
-      <label>Programme <input id="stock-info-program" list="stock-info-program-values" maxlength="160"><datalist id="stock-info-program-values"></datalist></label>
+      <label>Programme <select id="stock-info-program"></select></label>
       <label>DCI <input id="stock-info-dci" list="stock-info-dci-values" maxlength="160"><datalist id="stock-info-dci-values"></datalist></label>
       <label>Unité de comptage <input id="stock-info-unit" list="stock-info-unit-values" maxlength="160"><datalist id="stock-info-unit-values"></datalist></label>
       <label>Présentation <input id="stock-info-presentation" list="stock-info-presentation-values" maxlength="160"><datalist id="stock-info-presentation-values"></datalist></label>
@@ -120,7 +120,7 @@
      <datalist id="stock-info-groups"></datalist>
      <button type="submit">Enregistrer la fiche</button>
     </form>
-    <p>Utilisez le même nom de groupe pour les produits interchangeables comptés dans la même unité.</p>
+    <p>Utilisez le même nom de groupe pour les produits interchangeables du même programme et comptés dans la même unité.</p>
     <p id="stock-info-product-status" role="status"></p>
    </details>
    <p id="stock-info-status" role="status"></p><div id="stock-info-results"></div>`;
@@ -149,9 +149,12 @@
   function filterDonors(selected=donor.value){
    const normalize=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
    const unit=normalize(el('unit').value);
-   const rows=products.filter(row=>product.value&&row.id!==product.value&&row.ownCmm!=null&&unit&&normalize(row.unit)===unit);
+   const program=el('program').value;
+   const rows=products.filter(row=>product.value&&row.id!==product.value&&row.ownCmm!=null
+    &&program&&normalize(row.program)===normalize(program)&&unit&&normalize(row.unit)===unit);
    filterPicker('donor',rows,selected);
    fillDonor();
+   if(product.value&&program&&!rows.length)el('donor-status').textContent='Aucun autre produit de '+program+' avec une CMM propre et la même unité de comptage.';
   }
   const fields={program:'program',dci:'name',unit:'unit',presentation:'presentation',packing:'conditionnement'};
   function fillProduct(){
@@ -167,7 +170,10 @@
   }
   function filterProducts(){
    filterPicker('main',products);
+   const programChoices=distinct(['PNLP','PNLS ARV-IO','PNLS-TRC','PNN','PNSME',...products.map(row=>row.program)]);
+   options(el('program'),'Choisir un programme',programChoices.map(value=>new Option(value,value)));
    for(const [field,key] of Object.entries(fields)){
+    if(field==='program')continue;
     el(field+'-values').replaceChildren(...distinct(products.map(row=>row[key])).map(value=>new Option(value,value)));
    }
    el('groups').replaceChildren(...distinct(products.map(row=>row.equivalence)).map(value=>new Option(value,value)));
@@ -182,6 +188,7 @@
   }
   donor.onchange=fillDonor;
   el('unit').onchange=()=>filterDonors();
+  el('program').onchange=()=>{el('donor-dci').value='';filterDonors();};
   el('products').addEventListener('toggle',async()=>{
    if(!el('products').open||products.length)return;
    try{products=(await request('/products')).products;filterProducts();}
