@@ -148,16 +148,16 @@ async function readCatalog(pool) {
       if (normalised) byStructure.set(normalised, structure.name);
     }
   }
-  return { byCode, byStructure };
+  return { byCode, byStructure, medications: meds.rows };
 }
 async function addProductDetails(pool,data){
-  const {byCode}=await readCatalog(pool);
-  const {rows}=await pool.query('SELECT medicament_id,presentation,conditionnement,equivalence FROM msupply_product_details');
-  const catalog=new Map([...byCode.values()].map(med=>[String(med.id),med]));
+  const {medications}=await readCatalog(pool);
+  const {rows}=await pool.query('SELECT * FROM msupply_product_details');
+  const catalog=new Map(medications.map(med=>[String(med.id),med]));
   const settings=new Map(rows.map(row=>[row.medicament_id,row]));
   const groups=new Map();
   for(const [id,med] of catalog){
-    const group=settings.get(id)?.equivalence,unit=normaliseStructure(med.unit);
+    const group=settings.get(id)?.equivalence,unit=normaliseStructure(settings.get(String(med.id))?.unit_override || med.unit);
     if(!group||!unit||med.cmm==null)continue;
     const key=JSON.stringify([group,unit]);
     if(!groups.has(key))groups.set(key,new Set());
@@ -165,10 +165,16 @@ async function addProductDetails(pool,data){
   }
   const products=[...catalog].map(([id,med])=>{
     const details=settings.get(id)||{}, own=med.cmm==null?null:Number(med.cmm);
-    const candidates=groups.get(JSON.stringify([details.equivalence,normaliseStructure(med.unit)]));
-    const cmm=own??(candidates?.size===1?[...candidates][0]:null);
-    return {id,name:med.name,unit:med.unit,program:med.program,cmm,
-     cmmSource:own!=null?'CMM du produit':cmm!=null?'CMM du groupe interchangeable':candidates?.size>1?'CMM différentes dans le groupe':'CMM manquante',
+    const candidates=groups.get(JSON.stringify([details.equivalence,normaliseStructure(settings.get(String(med.id))?.unit_override || med.unit)]));
+    const unit=details.unit_override||med.unit;
+    const donor=catalog.get(details.cmm_donor_id);
+    const donorUnit=donor&&(settings.get(String(donor.id))?.unit_override||donor.unit);
+    const donorCmm=donor?.cmm!=null && normaliseStructure(unit) && normaliseStructure(unit)===normaliseStructure(donorUnit)
+      ? Number(donor.cmm) : null;
+    const cmm=own??(details.cmm_donor_id ? donorCmm : candidates?.size===1 ? [...candidates][0] : null);
+    return {id,name:details.dci_override||med.name,unit,program:details.program_override||med.program,cmm,
+     codes:med.codes,ownCmm:own,donorId:details.cmm_donor_id||'',
+     cmmSource:own!=null?'CMM du produit':cmm!=null?(donor?'CMM de '+(settings.get(String(donor.id))?.dci_override||donor.name):'CMM du groupe interchangeable'):details.cmm_donor_id?'CMM du produit lié indisponible':candidates?.size>1?'CMM différentes dans le groupe':'CMM manquante',
      presentation:details.presentation||'',conditionnement:details.conditionnement||'',equivalence:details.equivalence||'',
      conditioningMonths:Number(med.conditioning_months||1)};
   });
@@ -177,8 +183,8 @@ async function addProductDetails(pool,data){
   const enrich=row=>{
     const product=byId.get(String(row.id));
     if(!product)return row;
-    const {cmm,cmmSource,presentation,conditionnement,equivalence}=product;
-    return {...row,cmm,cmmSource,presentation,conditionnement,equivalence,
+    const {cmm,cmmSource,presentation,conditionnement,equivalence,name,unit}=product;
+    return {...row,cmm,cmmSource,presentation,conditionnement,equivalence,name,unit:unit||row.unit,program:settings.get(String(row.id))?.program_override||row.program,
      coverageMonths:cmm>0?row.usable/cmm:null,inventoryCoverageMonths:cmm>0&&row.counted!=null?row.counted/cmm:null};
   };
   return {...data,stock:(data.stock||[]).map(enrich),inventoryLines:(data.inventoryLines||[]).map(enrich)};
@@ -334,7 +340,12 @@ function installMsupplyInformation(app, pool) {
     );
     CREATE TABLE IF NOT EXISTS msupply_product_details (
       medicament_id text PRIMARY KEY,presentation text NOT NULL,conditionnement text NOT NULL,equivalence text NOT NULL
-    )`).catch(error=>{cacheReady=undefined;throw error;});
+    );
+    ALTER TABLE msupply_product_details
+      ADD COLUMN IF NOT EXISTS dci_override text,
+      ADD COLUMN IF NOT EXISTS program_override text,
+      ADD COLUMN IF NOT EXISTS unit_override text,
+      ADD COLUMN IF NOT EXISTS cmm_donor_id text`).catch(error=>{cacheReady=undefined;throw error;});
     return cacheReady;
   }
   async function productDetails(req,res){
@@ -343,15 +354,26 @@ function installMsupplyInformation(app, pool) {
     try{
       await prepareCache();
       if(req.method==='POST'){
-        const {id,presentation,conditionnement,equivalence}=req.body||{};
-        if(typeof id!=='string'||![presentation,conditionnement,equivalence].every(value=>typeof value==='string'&&value.length<=160)){
+        const {id,presentation,conditionnement,equivalence,dci='',program='',unit='',donorId=''}=req.body||{};
+        if(typeof id!=='string'||![presentation,conditionnement,equivalence,dci,program,unit,donorId].every(value=>typeof value==='string'&&value.length<=160)){
           throw fail('Vérifiez les informations du produit.');
         }
         if(!(await pool.query('SELECT 1 FROM medicaments WHERE id::text=$1',[id])).rowCount)throw fail('Produit introuvable.',404);
-        await pool.query(`INSERT INTO msupply_product_details VALUES($1,$2,$3,$4)
+        if(donorId){
+          const donor=(await addProductDetails(pool,null)).find(product=>product.id===donorId);
+          if(donorId===id||donor?.ownCmm==null||!normaliseStructure(unit)||normaliseStructure(unit)!==normaliseStructure(donor.unit)){
+            throw fail('Choisissez un autre produit avec une CMM propre et la même unité de comptage.');
+          }
+        }
+        await pool.query(`INSERT INTO msupply_product_details
+          (medicament_id,presentation,conditionnement,equivalence,dci_override,program_override,unit_override,cmm_donor_id)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8)
           ON CONFLICT(medicament_id) DO UPDATE SET presentation=EXCLUDED.presentation,
-           conditionnement=EXCLUDED.conditionnement,equivalence=EXCLUDED.equivalence`,
-         [id,presentation.trim(),conditionnement.trim(),normaliseStructure(equivalence)]);
+           conditionnement=EXCLUDED.conditionnement,equivalence=EXCLUDED.equivalence,
+           dci_override=EXCLUDED.dci_override,program_override=EXCLUDED.program_override,
+           unit_override=EXCLUDED.unit_override,cmm_donor_id=EXCLUDED.cmm_donor_id`,
+         [id,presentation.trim(),conditionnement.trim(),normaliseStructure(equivalence),
+          dci.trim(),program.trim(),unit.trim(),donorId]);
       }
       res.json({ok:true,products:await addProductDetails(pool,null)});
     }catch(error){res.status(error.status||500).json({ok:false,error:error.status?error.message:'Enregistrement ou lecture des produits impossible.'});}
@@ -387,3 +409,5 @@ function installMsupplyInformation(app, pool) {
   });
 }
 module.exports = { installMsupplyInformation, readDistrict };
+
+
