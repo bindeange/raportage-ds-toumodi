@@ -240,7 +240,9 @@ async function addProductDetails(pool,data){
   const enrich=row=>{
     const product=byId.get(String(row.id));
     if(!product)return row;
-    const {cmm,cmmSource,presentation,conditionnement,equivalence,name,unit}=product;
+    const {presentation,conditionnement,equivalence,name,unit}=product;
+    const cmm=product.cmm??1;
+    const cmmSource=product.cmm==null?'CMM par défaut (1)':product.cmmSource;
     return {...row,inventoryLotStatus:analyseInventoryLots(row,cmm),
      stockLotStatus:analyseInventoryLots({
        counted:row.available,inventoryLots:row.stockLots,inventoryDate:data.refreshedAt?.slice(0,10),
@@ -248,7 +250,52 @@ async function addProductDetails(pool,data){
      },cmm),cmm,cmmSource,presentation,conditionnement,equivalence,name,unit:unit||row.unit,program:programOf(effectiveProgram(catalog.get(String(row.id))))||settings.get(String(row.id))?.program_override||row.program,
      coverageMonths:cmm>0?row.usable/cmm:null,inventoryCoverageMonths:cmm>0&&row.counted!=null?row.counted/cmm:null};
   };
-  return {...data,stock:(data.stock||[]).map(enrich),inventoryLines:(data.inventoryLines||[]).map(enrich)};
+  const stock=(data.stock||[]).map(enrich);
+  const inventoryLines=(data.inventoryLines||[]).map(enrich);
+  const inventoried=new Set(inventoryLines.map(row=>String(row.id)));
+  const referenceDate=data.inventory?.stocktakeDate||data.inventory?.finalisedDatetime;
+  const dates=new Map((data.programDates||[]).map(row=>[programKey(row.program),row.date]));
+  if(referenceDate){
+    for(const row of stock){
+      if(row.cmm<=1||inventoried.has(String(row.id)))continue;
+      const key=programKey(row.program);
+      const inventoryDate=dates.has(key)?dates.get(key):referenceDate.slice(0,10);
+      if(inventoryDate)inventoryLines.push({...row,counted:0,inventoryDate,inventoryCoverageMonths:0,inventoryLotStatus:[]});
+    }
+  }
+  const presence=new Map((data.inventoryPresence||[]).map(({id,date,quantity})=>[JSON.stringify([date,String(id)]),quantity]));
+  for(const row of inventoryLines){
+    const key=JSON.stringify([row.inventoryDate,String(row.id)]);
+    if(presence.has(key)||row.counted<=0)continue;
+    const lots=row.inventoryLots||[];
+    const quantity=lots.length?lots.reduce((sum,lot)=>sum+(!lot.expiryDate||lot.expiryDate>row.inventoryDate?lot.quantity:0),0):row.counted;
+    presence.set(key,quantity);
+  }
+  const links=new Map();
+  const groupMembers=new Map();
+  for(const product of products){
+    if(product.donorId&&byId.has(product.donorId)){
+      if(!links.has(product.id))links.set(product.id,new Set());
+      if(!links.has(product.donorId))links.set(product.donorId,new Set());
+      links.get(product.id).add(product.donorId);
+      links.get(product.donorId).add(product.id);
+    }
+    if(product.equivalence&&product.unit){
+      const key=JSON.stringify([product.equivalence,programKey(product.program),normaliseStructure(product.unit)]);
+      if(!groupMembers.has(key))groupMembers.set(key,[]);
+      groupMembers.get(key).push(product.id);
+    }
+  }
+  for(const row of inventoryLines){
+    if(row.counted>0||row.cmm<=1)continue;
+    const id=String(row.id),product=byId.get(id);
+    const groupKey=JSON.stringify([product?.equivalence,programKey(product?.program),normaliseStructure(product?.unit)]);
+    const equivalents=[...(links.get(id)||[]),...(groupMembers.get(groupKey)||[])];
+    const equivalent=equivalents.find(candidate=>candidate!==id&&presence.get(JSON.stringify([row.inventoryDate,candidate]))>0);
+    if(equivalent)row.inventoryEquivalent=byId.get(equivalent)?.name;
+  }
+  inventoryLines.sort((a,b)=>a.program.localeCompare(b.program,'fr')||a.name.localeCompare(b.name,'fr'));
+  return {...data,stock,inventoryLines};
 }
 async function readMovements(query, store, period, type, statuses, dateField) {
   const filter = {
@@ -387,6 +434,10 @@ async function readDistrict(pool, username, password, month, correctedPrograms=n
   const inventoryRows = inventory ? stockRows.filter(row => row.counted != null) : [];
   return {
     refreshedAt: new Date().toISOString(), period: month, inventory, commonDate, programDates,
+    inventoryPresence:[...byDate].flatMap(([date,entry])=>[...entry.items].flatMap(([id,item])=>{
+      const quantity=item.lots.reduce((sum,lot)=>sum+(!lot.expiryDate||lot.expiryDate>date?lot.quantity:0),0);
+      return quantity>0?[{id,date,quantity}]:[];
+    })),
     diagnostics: {
       inventoryLineCount: inventory ? inventoryLineCount : 0,
       inventoryMatchedLines: inventory ? inventoryMatchedLines : 0,
