@@ -41,7 +41,13 @@
   section.className='stock-info-block';h.textContent=title;wrap.className='table-scroll';wrap.append(table);section.append(h,wrap);container.append(section);
   if(rows.length)render(headers,rows,table);else{const p=document.createElement('p');p.textContent=empty;section.append(p)}
  }
- const inventoryStatus=x=>stockStatus({...x,usable:x.counted,coverageMonths:x.inventoryCoverageMonths,nearestExpiry:null});
+ function inventoryStatus(row){
+  if(row.counted<=0){
+   if(row.inventoryEquivalent)return [{label:'Couvert par '+row.inventoryEquivalent,color:'green'}];
+   if(row.cmm<=1)return [{label:'Sans stock · CMM de 1 ou moins',color:'gray'}];
+  }
+  return stockStatus({...row,usable:row.counted,coverageMonths:row.inventoryCoverageMonths,nearestExpiry:null});
+ }
  const wholeMonths=value=>value==null?'':Math.round(value);
  function inventoryRows(data){
   return (data.inventoryLines||[]).flatMap(row=>{
