@@ -33,7 +33,6 @@
   headers.forEach(label=>{const th=document.createElement('th');th.scope='col';th.textContent=label;head.append(th)});
   const body=table.createTBody();rows.forEach(values=>{const tr=body.insertRow();values.forEach(v=>{const td=tr.insertCell();
    if(Array.isArray(v)){v.forEach(item=>{const badge=document.createElement('span');badge.textContent=item.label;badge.style.cssText='display:inline-block;margin:2px;padding:4px 7px;border-radius:999px;font-size:12px;font-weight:700;'+(toneCss[item.color]||toneCss.gray);td.append(badge)})}
-   else if(v instanceof HTMLElement)td.append(v);
    else td.textContent=v??'—';
   })});
  }
@@ -43,44 +42,44 @@
   if(rows.length)render(headers,rows,table);else{const p=document.createElement('p');p.textContent=empty;section.append(p)}
  }
  const inventoryStatus=x=>stockStatus({...x,usable:x.counted,coverageMonths:x.inventoryCoverageMonths,nearestExpiry:null});
- function inventoryLotDisplay(row){
-  const container=document.createElement('div');
-  if(row.counted>0&&!(row.inventoryLotStatus||[]).length){
-   container.textContent='Lots à récupérer lors de la prochaine actualisation mSupply.';
-  }
-  for(const lot of row.inventoryLotStatus||[]){
-   const line=document.createElement('div');
-   line.style.padding='0.35rem 0';
-   line.style.borderBottom='1px solid #ddd';
-   line.textContent=[
-    'Lot '+(lot.batch||'non renseigné'),qty(lot.quantity)+' '+row.unit,'Péremption '+date(lot.expiryDate),
-    lot.useByDate!==lot.expiryDate?'Date limite '+date(lot.useByDate):'',
-    lot.transferDate?'Transfert à partir du '+date(lot.transferDate):'',
-    lot.monthsToUse!=null?'Écoulement cumulé '+qty(lot.monthsToUse)+' mois':'',lot.alert
-   ].filter(Boolean).join(' · ');
-   if(lot.alert)line.style.color='#6b21a8';
-   container.append(line);
-  }
-  return container;
+ const wholeMonths=value=>value==null?'':Math.round(value);
+ function inventoryRows(data){
+  return (data.inventoryLines||[]).flatMap(row=>{
+   const lots=row.inventoryLotStatus?.length?row.inventoryLotStatus:[null];
+   return lots.map(lot=>{
+    const interpretation=inventoryStatus(row);
+    if(lot?.alert)interpretation.push({label:lot.alert,color:lot.alert.includes('retirer')?'red':'purple'});
+    if(!lot&&row.counted>0)interpretation.push({label:'Actualiser depuis mSupply pour récupérer les lots',color:'gray'});
+    if(lot?.useByDate&&lot.useByDate!==lot.expiryDate)interpretation.push({label:'Date limite de gestion '+date(lot.useByDate),color:'gray'});
+    return {row,lot,interpretation};
+   });
+  });
+ }
+ function stockComments(row){
+  return (row.stockLotStatus||[]).flatMap(lot=>{
+   if(!lot.alert||lot.alert.startsWith('Prévision impossible'))return [];
+   return ['Lot '+(lot.batch||'non renseigné')+' · '+date(lot.expiryDate)+' · '+lot.alert];
+  });
  }
  function downloadStockTable(data){
   const wb=XLSX.utils.book_new(),stock=(data.stock||[]).map(x=>({
    'Programme':x.program,'Code':x.code,'Médicament':x.name,'Unité':x.unit,
    'Conditionnement (mois)':x.conditioningMonths,'CMM':x.cmm==null?'':x.cmm,'Source CMM':x.cmmSource||'',
-   'Stock disponible':x.available??'', 'SDU utilisable':x.usable,'MSD (mois)':x.coverageMonths==null?'':x.coverageMonths,
-   'Interprétation':stockStatus(x).map(s=>s.label).join(' / '),'DLC la plus proche':x.nearestExpiry||'','Inventaire compté':x.counted??'','Date inventaire':x.inventoryDate||''
+   'Stock disponible':x.available??'', 'SDU utilisable':x.usable,'MSD (mois)':wholeMonths(x.coverageMonths),
+   'Interprétation':stockStatus(x).map(s=>s.label).join(' / '),'Commentaire lots':stockComments(x).join(' / '),'DLC la plus proche':x.nearestExpiry||'','Inventaire compté':x.counted??'','Date inventaire':x.inventoryDate||''
   }));
-  const inventory=(data.inventoryLines||[]).map(x=>({'Programme':x.program,'Code':x.code,'Médicament':x.name,'Unité':x.unit,'Quantité comptée':x.counted??'','CMM':x.cmm??'','Source CMM':x.cmmSource||'','MSD du comptage':x.inventoryCoverageMonths??'','Interprétation':inventoryStatus(x).map(s=>s.label).join(' / '),'Présentation':x.presentation||'','Conditionnement':x.conditionnement||'','Groupe interchangeable':x.equivalence||'','Numéro inventaire':x.inventoryNumber||'','Date inventaire':x.inventoryDate||''}));
-  const lots=(data.inventoryLines||[]).flatMap(row=>(row.inventoryLotStatus||[]).map(lot=>({
-   'Programme':row.program,'Code':row.code,'Médicament':row.name,'Unité':row.unit,'Lot':lot.batch,
-   'Quantité comptée du lot':lot.quantity,'Date inventaire':row.inventoryDate,'Péremption':lot.expiryDate,
-   'Date limite avec conditionnement':lot.useByDate,'Seuil de transfert':lot.transferDate,
-   'CMM':row.cmm??'','Écoulement cumulé (mois)':lot.monthsToUse??'','Alerte':lot.alert
-  })));
+  const countedRows=inventoryRows(data);
+  const inventory=countedRows.map(({row,lot,interpretation})=>({
+   'Programme':row.program,'Code':row.code,'Médicament':row.name,'Unité':row.unit,
+   'Lot':lot?.batch||'','Date de péremption':lot?.expiryDate||'','Quantité comptée':lot?.quantity??row.counted??'',
+   'CMM':row.cmm??'','MSD du produit (mois)':wholeMonths(row.inventoryCoverageMonths),
+   'Interprétation':interpretation.map(s=>s.label).join(' / '),'Date inventaire':row.inventoryDate||'',
+   'Présentation':row.presentation||'','Conditionnement':row.conditionnement||'','Groupe interchangeable':row.equivalence||'','Date limite avec conditionnement':lot?.useByDate||'','Seuil de transfert':lot?.transferDate||''
+  }));
   const inbound=(data.inbound||[]).map(x=>({'Date réception':x.receivedAt||x.date,'Origine':x.structure,'Référence':x.reference,'Programme':x.program,'Code':x.code,'Médicament':x.name,'Quantité':x.quantity,'Unité':x.unit,'Statut':x.status}));
   const deliveries=(data.deliveries||[]).map(x=>({'Structure':x.structure,'Code structure':x.structureCode,'Programme':x.program,'Code médicament':x.code,'Médicament':x.name,'Quantité reçue':x.quantity,'Livré le':x.date,'Reçu le':x.receivedAt,'Référence':x.reference,'Statut':x.status}));
   const add=(name,rows)=>XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(rows.length?rows:[{'Information':'Aucune donnée'}]),name);
-  add('Dates par programme',(data.programDates||[]).map(x=>({'Programme':x.program,'Date inventaire':x.date||'Non trouvé'})));add('Stocks interprétés',stock);add('Inventaires par programme',inventory);add('Lots inventoriés',lots);add('Réceptions district',inbound);add('Livraisons structures',deliveries);
+  add('Dates par programme',(data.programDates||[]).map(x=>({'Programme':x.program,'Date inventaire':x.date||'Non trouvé'})));add('Stocks interprétés',stock);add('Inventaires par programme',inventory);add('Lots inventoriés',inventory.filter((row,index)=>countedRows[index].lot));add('Réceptions district',inbound);add('Livraisons structures',deliveries);
   XLSX.writeFile(wb,'mSupply-stocks-'+String(data.period||new Date().toISOString().slice(0,7))+'.xlsx');
  }
  function renderDistrict(d){
@@ -103,11 +102,11 @@
   alertsSummary.textContent=(summaryText.length?'Alertes du stock mSupply : '+summaryText.join(' · '):'Aucune alerte de stock calculée.')+' MSD = stock utilisable ÷ CMM ; urgence à 2 mois ou moins, sous-stock sous 4 mois, surstock au-dessus de 4 mois. Le risque de péremption tient compte de la DLC proche et de la durée de conditionnement indivisible.';
   area.append(alertsSummary);
   const exportButton=document.createElement('button');exportButton.type='button';exportButton.className='primary-action';exportButton.textContent='Télécharger les tableaux mSupply (.xlsx)';exportButton.addEventListener('click',()=>downloadStockTable(d));area.append(exportButton);
-  block(area,'État des stocks utilisables à la synchronisation',['Programme','Code','Médicament','Unité','Conditionnement (mois)','CMM','Source CMM','Stock disponible','Stock utilisable (SDU)','MSD (mois)','Interprétation','Dernier inventaire'],
-   stocks.map(x=>[x.program,x.code,x.name,x.unit,qty(x.conditioningMonths),x.cmm==null?'Manquante':qty(x.cmm),x.cmmSource||'—',qty(x.available),qty(x.usable),x.coverageMonths==null?(x.cmm==null?'CMM manquante':'CMM nulle'):qty(x.coverageMonths),stockStatus(x),x.counted==null?'—':qty(x.counted)]),
+  block(area,'État des stocks utilisables à la synchronisation',['Programme','Code','Médicament','Unité','Conditionnement (mois)','CMM','Source CMM','Stock disponible','Stock utilisable (SDU)','MSD (mois)','Interprétation','Commentaire lots','Dernier inventaire'],
+   stocks.map(x=>[x.program,x.code,x.name,x.unit,qty(x.conditioningMonths),x.cmm==null?'Manquante':qty(x.cmm),x.cmmSource||'—',qty(x.available),qty(x.usable),x.coverageMonths==null?(x.cmm==null?'CMM manquante':'CMM nulle'):wholeMonths(x.coverageMonths),stockStatus(x),stockComments(x).join(' / '),x.counted==null?'—':qty(x.counted)]),
    'Aucun médicament géré par le logiciel trouvé dans le stock mSupply.');
-  block(area,'Inventaires finalisés par programme',['Programme','Code','Médicament','Unité','Quantité comptée','CMM','Source CMM','MSD du comptage','Interprétation','Lots et péremption','Date','Numéro'],
-   (d.inventoryLines||[]).map(x=>[x.program,x.code,x.name,x.unit,qty(x.counted),qty(x.cmm),x.cmmSource||'—',qty(x.inventoryCoverageMonths),inventoryStatus(x),inventoryLotDisplay(x),date(x.inventoryDate),x.inventoryNumber]),
+  block(area,'Inventaires finalisés par programme',['Programme','Code','Médicament','Unité','Lot','Date de péremption','Quantité comptée','CMM','MSD du produit (mois)','Interprétation','Date d’inventaire'],
+   inventoryRows(d).map(({row,lot,interpretation})=>[row.program,row.code,row.name,row.unit,lot?.batch||'—',date(lot?.expiryDate),qty(lot?.quantity??row.counted),qty(row.cmm),row.inventoryCoverageMonths==null?'—':wholeMonths(row.inventoryCoverageMonths),interpretation,date(row.inventoryDate)]),
    'Aucune ligne comptée dans le dernier inventaire validé.');
   block(area,'Approvisionnements reçus et validés au district',['Réception','Statut','Fournisseur / origine','Référence','Programme','Code','Médicament','Quantité','Unité'],
    (d.inbound||[]).map(x=>[new Date(x.receivedAt||x.date).toLocaleString('fr-FR'),x.status,x.structure,x.reference,x.program,x.code,x.name,qty(x.quantity),x.unit]),

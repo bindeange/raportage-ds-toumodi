@@ -15,7 +15,7 @@ const stockQuery = `query ($store: String!, $page: PaginationInput) {
   stockLines(storeId: $store, page: $page, sort: [{key: itemCode, desc: false}]) {
     ... on StockLineConnector {
       totalCount
-      nodes { id packSize availableNumberOfPacks totalNumberOfPacks expiryDate onHold item { id code name unitName } }
+      nodes { id batch packSize availableNumberOfPacks totalNumberOfPacks expiryDate onHold item { id code name unitName } }
     }
   }
 }`;
@@ -132,6 +132,10 @@ function qtyUnits(line, packsField) {
   const size = Number(line?.packSize);
   return Number.isFinite(packs) && Number.isFinite(size) && packs >= 0 && size > 0 ? packs * size : null;
 }
+function validExpiryDate(value) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value||'')&&Number.isFinite(Date.parse(value))?value:null;
+}
+
 function shiftDateMonths(date, months) {
   const [year, month, day] = date.split('-').map(Number);
   const target = new Date(Date.UTC(year, month - 1 + months, 1));
@@ -158,7 +162,8 @@ function analyseInventoryLots(row, cmm, today = new Date().toISOString().slice(0
     const expiryRisk = availableDays != null && monthsToUse != null && monthsToUse * 30.4375 > availableDays;
     let alert = '';
     if (!lot.expiryDate) alert = 'Péremption non renseignée';
-    else if (today >= lot.expiryDate) alert = 'Lot périmé';
+    else if (row.inventoryDate >= lot.expiryDate) alert = 'Périmé à la date du relevé · lot à retirer du stock';
+    else if (today >= lot.expiryDate) alert = 'Lot périmé · à retirer du stock';
     else if (today >= lot.useByDate) alert = 'Date limite liée au conditionnement atteinte';
     else if (today >= lot.transferDate) alert = 'Transfert à rechercher';
     if (expiryRisk && today < lot.useByDate) alert = [alert, 'Risque de péremption'].filter(Boolean).join(' · ');
@@ -236,7 +241,11 @@ async function addProductDetails(pool,data){
     const product=byId.get(String(row.id));
     if(!product)return row;
     const {cmm,cmmSource,presentation,conditionnement,equivalence,name,unit}=product;
-    return {...row,inventoryLotStatus:analyseInventoryLots(row,cmm),cmm,cmmSource,presentation,conditionnement,equivalence,name,unit:unit||row.unit,program:programOf(effectiveProgram(catalog.get(String(row.id))))||settings.get(String(row.id))?.program_override||row.program,
+    return {...row,inventoryLotStatus:analyseInventoryLots(row,cmm),
+     stockLotStatus:analyseInventoryLots({
+       counted:row.available,inventoryLots:row.stockLots,inventoryDate:data.refreshedAt?.slice(0,10),
+       conditioningMonths:row.conditioningMonths
+     },cmm),cmm,cmmSource,presentation,conditionnement,equivalence,name,unit:unit||row.unit,program:programOf(effectiveProgram(catalog.get(String(row.id))))||settings.get(String(row.id))?.program_override||row.program,
      coverageMonths:cmm>0?row.usable/cmm:null,inventoryCoverageMonths:cmm>0&&row.counted!=null?row.counted/cmm:null};
   };
   return {...data,stock:(data.stock||[]).map(enrich),inventoryLines:(data.inventoryLines||[]).map(enrich)};
@@ -256,14 +265,20 @@ async function readDistrict(pool, username, password, month, correctedPrograms=n
   const today = new Date().toISOString().slice(0, 10);
 
   const rawStock = await collectPages(query, { store }, 'stockLines', stockQuery);
-  const usable = new Map(), available = new Map();
+  const usable = new Map(), available = new Map(), stockLots = new Map();
   for (const line of rawStock) {
     const code = codeOf(line), med = byCode.get(code);
     if (!med || !line.item?.id || !line.id) continue;
     const units = qtyUnits(line, 'availableNumberOfPacks');
     if (units == null) throw fail('Quantité ou conditionnement de stock mSupply invalide.', 502);
     available.set(med.id,(available.get(med.id)||0)+units);
-    if(line.onHold||(line.expiryDate&&line.expiryDate<today))continue;
+    const expiryDate=validExpiryDate(line.expiryDate);
+    if(units>0&&expiryDate){
+      const lots=stockLots.get(med.id)||[];
+      lots.push({batch:String(line.batch||'').trim(),expiryDate,quantity:units});
+      stockLots.set(med.id,lots);
+    }
+    if(line.onHold||(expiryDate&&expiryDate<=today))continue;
     const row = usable.get(med.id) || { id: med.id, code, name: med.name, unit: med.unit || line.item.unitName || '', program: med.program || 'Non classé', cmm: med.cmm == null ? null : Number(med.cmm), conditioningMonths: Number(med.conditioning_months || 1), quantity: 0, nearestExpiry: null };
     row.quantity += units;
     if (units > 0 && line.expiryDate && (!row.nearestExpiry || line.expiryDate < row.nearestExpiry)) row.nearestExpiry = line.expiryDate;
@@ -294,7 +309,7 @@ async function readDistrict(pool, username, password, month, correctedPrograms=n
       item.quantity+=units;
       if(units>0){
         const batch=String(line.batch||'').trim();
-        const expiryDate=/^\d{4}-\d{2}-\d{2}$/.test(line.expiryDate||'')&&Number.isFinite(Date.parse(line.expiryDate))?line.expiryDate:null;
+        const expiryDate=validExpiryDate(line.expiryDate);
         const key=JSON.stringify([batch,expiryDate]);
         const lot=item.lots.get(key)||{batch,expiryDate,quantity:0};
         lot.quantity+=units;
@@ -354,6 +369,7 @@ async function readDistrict(pool, username, password, month, correctedPrograms=n
     return [key, {
       id: med.id, code, name: med.name, unit: med.unit || '', program: med.program || 'Non classé',
       available: available.get(key) ?? 0,
+      stockLots:stockLots.get(key)??[],
       usable: usable.get(key)?.quantity ?? 0,
       cmm: med.cmm == null ? null : Number(med.cmm),
       conditioningMonths: Number(med.conditioning_months || 1),
