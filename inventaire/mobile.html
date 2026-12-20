@@ -1,0 +1,296 @@
+<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0f766e"><link rel="manifest" href="manifest.json"><title>Inventaire DS</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:16px system-ui,sans-serif;background:#f1f5f4;color:#12201e}
+header{position:sticky;top:0;background:#0f766e;color:#fff;padding:12px 14px;display:flex;justify-content:space-between;align-items:center;z-index:5}
+header b{font-size:18px}header button{background:none;border:0;color:#fff;font-size:20px;padding:4px 8px}
+.ct{padding:12px 12px 140px}.cd{background:#fff;border-radius:12px;padding:12px;margin-bottom:10px;display:flex;flex-direction:column;gap:3px;box-shadow:0 1px 3px #0002}
+.cd span,small,.em{color:#5b6b68;font-size:14px}.cd i{font-size:12px;color:#b45309;font-style:normal}.cd i.ok{color:#047857}
+.rw{display:flex;justify-content:space-between;align-items:center;background:#fff;padding:8px 12px;border-radius:8px;margin-bottom:6px}
+.b{background:#0f766e;color:#fff;border:0;border-radius:10px;padding:12px;font-size:16px;width:100%;margin-top:8px}
+input,select,textarea{width:100%;padding:11px;margin:4px 0 8px;border:1px solid #b8c7c4;border-radius:8px;font-size:16px;background:#fff}
+label{font-size:13px;color:#5b6b68}.lg{max-width:340px;margin:12vh auto;padding:20px;text-align:center}
+.fab{position:fixed;right:16px;bottom:20px;display:flex;flex-direction:column;gap:12px;z-index:6}
+.fab button{width:58px;height:58px;border-radius:50%;border:0;background:#0f766e;color:#fff;font-size:26px;box-shadow:0 3px 8px #0005}
+.fab button:first-child{background:#ea580c}
+.md{position:fixed;inset:0;background:#000a;z-index:10;display:flex;align-items:flex-end;justify-content:center}
+.bx{background:#fff;width:100%;max-width:520px;max-height:92vh;overflow:auto;padding:16px;border-radius:16px 16px 0 0}
+video{width:100%;border-radius:10px;background:#000}.g{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.ex{color:#b91c1c}.nr{color:#b45309}.ln{display:flex;justify-content:space-between;gap:8px}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#fff;border-top:1px solid #cbd5d1;z-index:7}
+nav button{flex:1;border:0;background:none;padding:6px 2px;font-size:11px;color:#5b6b68}nav button b{display:block;font-size:20px}nav button.on{color:#0f766e;font-weight:700}
+.fab{bottom:78px}.ct{padding-bottom:210px}.dd{background:#fef2f2;color:#b91c1c;font-weight:700;padding:10px 12px;border-radius:10px;margin:8px 0}.lots{max-height:50vh;overflow:auto}
+</style></head><body><div id="app"></div>
+<script src="xlsx.min.js"></script>
+<script>
+function sha(a){function rr(v,x){return(v>>>x)|(v<<(32-x))}a=unescape(encodeURIComponent(a));var mp=Math.pow,mw=mp(2,32),r='',w=[],abl=a.length*8,h=[],k=[],pc=0,ic={};
+for(var c=2;pc<64;c++)if(!ic[c]){for(var i=0;i<313;i+=c)ic[i]=c;h[pc]=(mp(c,.5)*mw)|0;k[pc++]=(mp(c,1/3)*mw)|0}
+a+='\x80';while(a.length%64-56)a+='\x00';for(i=0;i<a.length;i++)w[i>>2]|=a.charCodeAt(i)<<((3-i)%4)*8;w[w.length]=(abl/mw)|0;w[w.length]=abl;
+for(var j=0;j<w.length;){var x=w.slice(j,j+=16),o=h;h=h.slice(0,8);for(i=0;i<64;i++){var w15=x[i-15],w2=x[i-2],A=h[0],e=h[4];
+var t1=h[7]+(rr(e,6)^rr(e,11)^rr(e,25))+((e&h[5])^(~e&h[6]))+k[i]+(x[i]=i<16?x[i]:(x[i-16]+(rr(w15,7)^rr(w15,18)^(w15>>>3))+x[i-7]+(rr(w2,17)^rr(w2,19)^(w2>>>10)))|0);
+var t2=(rr(A,2)^rr(A,13)^rr(A,22))+((A&h[1])^(A&h[2])^(h[1]&h[2]));h=[(t1+t2)|0].concat(h);h[4]=(h[4]+t1)|0}
+for(i=0;i<8;i++)h[i]=(h[i]+o[i])|0}
+for(i=0;i<8;i++)for(j=3;j+1;j--){var b=(h[i]>>(j*8))&255;r+=(b<16?0:'')+b.toString(16)}return r}
+
+const app=document.getElementById('app'),$=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let S=JSON.parse(localStorage.getItem('inv')||'null')||{users:[],progs:['PNLP','PEV','PNLS','PNSME','PNSR'],units:['Boîte','Plaquette','Comprimé','Flacon'],prods:{},sess:[],server:''};
+const save=()=>localStorage.setItem('inv',JSON.stringify(S));
+S.oms=S.oms||{store:'51D5E6E0858F994EAC2EA2BA9CF50574',user:'',token:''};S.items=S.items||{};S.cat=S.cat||{};S.bc=S.bc||{};S.str=S.str||[];S.cpt=S.cpt||[];S.neon=S.neon||'';
+let U=S.users.find(u=>u.n==sessionStorage.getItem('u')),view='h',cur=null;
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,5);
+function modal(h){const m=document.createElement('div');m.className='md';m.innerHTML='<div class=bx>'+h+'</div>';document.body.appendChild(m)}
+const closeM=()=>document.querySelectorAll('.md').forEach(e=>e.remove());
+const opts=(a,v)=>a.map(x=>`<option ${x==v?'selected':''}>${esc(x)}</option>`).join('');
+const fab=a=>`<div class=fab>${a.map(([t,f])=>`<button onclick="${f}">${t}</button>`).join('')}</div>`;
+const hdr=(t,back)=>`<header>${back?'<button onclick="go(\'h\')">←</button>':'<span></span>'}<b>${esc(t)}</b><span><button onclick="logout()">⏻</button></span></header>`;
+function go(v,id){view=v;if(id)cur=id;R()}
+function logout(){sessionStorage.removeItem('u');U=null;R()}
+function R(){if(!U)return login();({s:sessView,set:setView,p:prodView,st:strView,c:cptView}[view]||home)();if(view!='s')app.insertAdjacentHTML('beforeend',nav())}
+
+/* Connexion */
+function linksDS(){return window.InventaireAndroid?'':(localStorage.getItem('inv2')?'<p><a href="archives-v1.html">Retrouver mes anciens comptages</a></p>':'')+'<p><a style="color:#0f766e" href="https://github.com/bindeange/raportage-ds-toumodi/releases/download/inventaire-ds-v2/Inventaire-DS.apk">Télécharger Inventaire DS pour Android</a></p><a href="/">Rapportage</a> · <a href="gestion.html">Gestion du district</a>'}
+function login(){if(!S.users.length){app.innerHTML='<div class=lg><h1>Inventaire DS</h1><p>Créez le mot de passe administrateur de cet appareil.</p><input id=init1 type=password placeholder="8 caractères minimum"><input id=init2 type=password placeholder="Confirmer le mot de passe"><button class=b id=initGo>Créer le compte admin</button>'+linksDS()+'</div>';$('#initGo').onclick=()=>{const pass=$('#init1').value;if(pass.length<8||pass!==$('#init2').value)return alert('Vérifiez les deux mots de passe (8 caractères minimum).');S.users.push({n:'admin',h:sha('admin:'+pass),r:'admin'});save();login();$('#ln').value='admin'};return;}app.innerHTML=`<div class=lg><h1>Inventaire DS</h1><input id=ln placeholder="Utilisateur" autocapitalize=off><input id=lp type=password placeholder="Mot de passe"><button class=b onclick=doLogin()>Connexion</button><small>Compte local de cet appareil. Le compte du district sert à la synchronisation.</small>${linksDS()}</div>`}
+function doLogin(){const n=$('#ln').value.trim(),u=S.users.find(x=>x.n==n&&x.h==sha(n+':'+$('#lp').value));if(!u)return alert('Identifiants incorrects');U=u;sessionStorage.setItem('u',n);view='h';R()}
+
+/* Accueil */
+function home(){app.innerHTML=hdr('Inventaires')+`<div class=ct>${S.sess.map(s=>`<div class=cd onclick="go('s','${s.id}')"><b>${esc(s.name)}</b><span>${esc(strName(s.str)||'Sans structure')} · ${esc(s.prog)} · ${s.lines.length} lignes · ${esc(s.date)}</span>${s.sy?'<i class=ok>✓ synchronisé</i>':'<i>● local, non synchronisé</i>'}</div>`).join('')||'<p class=em>Aucun inventaire. Appuyez sur +.</p>'}</div>`+fab([['+','newSess()'],['⬇','pullOms()'],['⇅','syncAll()'],['▦','scanSrv()']])}
+function newSess(){modal(`<h3>Nouvel inventaire</h3><label>Structure</label><select id=ss><option value="">— Aucune —</option>${S.str.map(x=>`<option value="${x.id}">${esc(x.nom)}</option>`).join('')}</select><label>Nom</label><input id=sn value="Inventaire ${new Date().toLocaleDateString('fr-FR')}"><label>Programme</label><select id=sp><option>Tous programmes</option>${opts(S.progs)}</select><button class=b onclick=mkSess()>Créer</button><button class=b style="background:#64748b" onclick=closeM()>Annuler</button>`)}
+function mkSess(){const s={id:uid(),name:$('#sn').value||'Inventaire',prog:$('#sp').value,str:$('#ss').value,user:U.n,date:new Date().toISOString().slice(0,10),lines:[],sy:0};S.sess.unshift(s);save();closeM();go('s',s.id)}
+
+/* Inventaire */
+const SS=()=>S.sess.find(s=>s.id==cur);
+function expCls(d){if(!d)return'';const m=(new Date(d)-Date.now())/864e5;return m<0?'ex':m<180?'nr':''}
+function sessView(){const s=SS(),lk=s.val;app.innerHTML=hdr(s.name,1)+`<div class=ct><small>${esc(s.prog)} · ${s.lines.length} lignes${s.oms?' · Open mSupply #'+esc(s.oms.n):''}${lk?' · <b>VALIDÉ'+(s.oms?(s.fin?' (mSupply ✓)':' (envoi mSupply en attente)'):'')+'</b>':''}</small>${banner(s)}${s.lines.map(l=>{const e=l.sn!=null&&l.q!==''?+(l.q-l.sn).toFixed(2):0;return `<div class=cd ${lk?'':`onclick="lineForm('${l.id}')"`}><div class=ln><b>${esc(l.name)}</b><b>${l.q===''?'—':l.q} ${esc(l.u)}</b></div><span>${esc(l.p)} · Lot ${esc(l.lot||'—')} · <span class="${expCls(l.exp)}">Péremption ${esc(l.exp||'—')}</span></span><span>${esc(l.code)} · ${esc(l.by||'')}${l.sn!=null?` · Théorique ${l.sn}`:''}${e?` · <b class="${e<0?'ex':'nr'}">Écart ${e>0?'+':''}${e}</b>`:''}</span></div>`}).join('')||'<p class=em>Scannez ou ajoutez un produit.</p>'}</div>`+fab(lk?[['⇅','syncAll()']]:[['📷','scanLine()'],['+','lineForm()'],['✔','validate()'],['⇅','syncAll([SS()])']])}
+
+function gs1(s){const o={};s=s.replace(/^\]d2/i,'');
+if(s.includes('(')){s.replace(/\((\d{2,4})\)([^(]*)/g,(_,a,b)=>o[a]=b)}
+else{const fx={'01':14,'02':14,'11':6,'15':6,'17':6,'10':0,'21':0};let i=0;while(i<s.length){const a=s.substr(i,2);if(!(a in fx))break;i+=2;let n=fx[a],v;if(n){v=s.substr(i,n);i+=n}else{let e=s.indexOf('\x1d',i);if(e<0)e=s.length;v=s.substring(i,e);i=e+1}o[a]=v}}
+return o}
+function parseScan(raw){const g=gs1(raw);if(g['01']){let e='';const d=g['17'];if(d&&d.length==6){let y=2000+ +d.slice(0,2),m=d.slice(2,4),j=d.slice(4);if(j=='00')j=String(new Date(y,+m,0).getDate());e=`${y}-${m}-${j}`}return{code:g['01'],lot:g['10']||'',exp:e}}return{code:raw.trim(),lot:'',exp:''}}
+const nk=c=>String(c==null?'':c).trim().replace(/^0+(?=\d)/,'');
+const findLine=(s,cip,lot)=>s.lines.find(l=>l.ic==cip&&(l.lot||'')==(lot||''))||null;
+const pickCip=c=>S.bc[nk(c)]||(S.cat[c]?c:'');
+function scanLine(){scan(raw=>{if(!raw)return;const p=parseScan(raw),cip=pickCip(p.code);if(!cip)return lineForm(null,p);p.lot?openLot(cip,p.code,p.lot,p.exp):chooseLot(cip,p.code)})}
+function chooseLot(cip,code){const s=SS(),m=new Map();lots(cip).forEach(([k,v])=>m.set(k,v.exp||''));s.lines.filter(l=>l.ic==cip&&l.lot).forEach(l=>m.set(l.lot,l.exp||m.get(l.lot)||''));
+const a=[...m].sort((x,y)=>(x[1]||'9').localeCompare(y[1]||'9'));if(a.length<2)return openLot(cip,code,a[0]&&a[0][0],a[0]&&a[0][1]);
+window._ch={cip,code,a};modal(`<h3>${esc(S.cat[cip].dci)}</h3><small>Choisissez le lot (péremption la plus proche en premier)</small><div class=lots>${a.map(([k,e],i)=>`<div class=rw onclick="pickLot(${i})"><b>${esc(k)}</b><span class="${expCls(e)}">${esc(e||'sans date')}</span></div>`).join('')}</div><button class=b onclick="pickLot(-1)">Autre lot…</button><button class=b style="background:#64748b" onclick=closeM()>Annuler</button>`)}
+function pickLot(i){const{cip,code,a}=window._ch;closeM();i<0?openLot(cip,code,'',''):openLot(cip,code,a[i][0],a[i][1])}
+function openLot(cip,code,lot,exp){exp=exp||((((S.cat[cip]||{}).lots||{})[lot]||{}).exp)||'';const m=findLine(SS(),cip,lot);m?lineForm(m.id):lineForm(null,{code,cip,lot,exp})}
+function lineForm(id,pre){const s=SS(),l=id?s.lines.find(x=>x.id==id):null,p=l?{code:l.code,lot:l.lot,exp:l.exp}:pre||{},cip=l?l.ic:p.cip||'',c=S.cat[cip]||{},ro=l&&l.ol?'readonly':'';
+modal(`<h3>${l?'Modifier':'Ligne'}</h3><label>Code-barres / QR</label><input id=lc value="${esc(p.code)}">${!cip&&p.code?'<small>Code inconnu : indiquez le CIP pour l\'associer au produit.</small>':''}<label>CIP (identité du produit)</label><input id=li list=dl value="${esc(cip)}" onchange=fillCip() ${ro}><datalist id=dl>${Object.values(S.cat).map(x=>`<option value="${esc(x.cip)}">${esc(x.dci)}</option>`).join('')}</datalist><label>DCI</label><input id=lnm value="${esc(l?l.name:c.dci)}">${l&&l.sn!=null?`<small>Théorique Open mSupply : ${l.sn}</small>`:''}<div class=g><div><label>Programme</label><select id=lpg>${opts(S.progs,l?l.p:c.prog||s.prog)}</select></div><div><label>Unité</label><select id=lu>${opts(S.units,l?l.u:c.unit)}</select></div><div><label>N° de lot</label><input id=ll list=dll value="${esc(p.lot)}" onchange=fillLot() ${ro}><datalist id=dll>${lots(cip).map(([k])=>`<option value="${esc(k)}">`).join('')}</datalist></div><div><label>Péremption</label><input id=le type=date value="${esc(p.exp)}" ${ro}></div></div><label>Prix de vente</label><input id=lpv type=number inputmode=decimal value="${l?l.pv||'':c.prix||''}"><label>Quantité comptée</label><input id=lq type=number inputmode=decimal min=0 step=any value="${l?l.q:''}"><button class=b onclick="saveLine('${id||''}')">Enregistrer</button>${l&&!l.ol?`<button class=b style="background:#b91c1c" onclick="delLine('${id}')">Supprimer cette ligne</button>`:''}<button class=b style="background:#64748b" onclick=closeM()>Annuler</button>`);
+setTimeout(()=>{const e=$('#lq');e&&e.focus()},100)}
+function fillCip(){const c=S.cat[$('#li').value.trim()];if(c){$('#lnm').value=c.dci||'';$('#lpg').value=c.prog||'';$('#lu').value=c.unit||'';$('#lpv').value=c.prix||'';$('#dll').innerHTML=lots(c.cip).map(([k])=>`<option value="${esc(k)}">`).join('')}}
+function fillLot(){const c=S.cat[$('#li').value.trim()],e=c&&c.lots[$('#ll').value.trim()];if(e)$('#le').value=e.exp||''}
+function saveLine(id){const s=SS(),code=$('#lc').value.trim(),cip=$('#li').value.trim(),dci=$('#lnm').value.trim(),q=parseFloat($('#lq').value);if(!cip||!dci||isNaN(q)||q<0)return alert('CIP, DCI et quantité valides requis');
+const lot=$('#ll').value.trim(),exp=$('#le').value,u=$('#lu').value,p=$('#lpg').value,pv=num($('#lpv').value);
+const c=S.cat[cip]=S.cat[cip]||{cip,lots:{}};Object.assign(c,{dci,prog:p,unit:u,prix:pv||c.prix||0,upd:Date.now()});if(lot)c.lots[lot]={exp};if(code&&nk(code)!=cip)S.bc[nk(code)]=cip;
+const m=id?s.lines.find(x=>x.id==id):findLine(s,cip,lot);
+if(m){m.ol?Object.assign(m,{q,u,by:U.n,pv:c.prix}):Object.assign(m,{q:id?q:num(m.q)+q,u,by:U.n,pv:c.prix,code,lot,exp,name:dci,p,ic:cip})}
+else s.lines.unshift({id:uid(),ic:cip,ii:(S.items[cip]||{}).id,code,name:dci,p,u,lot,exp,q,pv:c.prix,by:U.n});
+s.sy=0;save();closeM();R()}
+function delLine(id){if(!confirm('Supprimer cette ligne ?'))return;const s=SS();s.lines=s.lines.filter(x=>x.id!=id);s.sy=0;save();closeM();R()}
+
+/* Scan caméra : DataMatrix, QR, EAN, Code128... */
+let st,tm;function stopScan(){clearInterval(tm);st&&st.getTracks().forEach(x=>x.stop());closeM()}
+async function scan(cb){
+if(!('BarcodeDetector' in window)){return cb(prompt('Lecture caméra non supportée (utilisez Chrome Android). Saisir le code :'))}
+modal('<video id=vd autoplay playsinline muted></video><button class=b onclick=stopScan()>Annuler</button>');
+try{st=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}})}catch(e){closeM();return alert('Caméra indisponible. Le site doit être en HTTPS (ou autorisé dans chrome://flags).')}
+$('#vd').srcObject=st;const d=new BarcodeDetector({formats:['data_matrix','qr_code','ean_13','ean_8','upc_a','code_128','code_39','itf']});
+tm=setInterval(async()=>{try{const r=await d.detect($('#vd'));if(r.length){const v=r[0].rawValue;stopScan();cb(v)}}catch(e){}},250)}
+
+/* Synchronisation serveur local */
+function scanSrv(){if(U.r!='admin'&&S.server){return syncAll()}scan(v=>{if(v&&/^https?:\/\//.test(v)){S.server=v.replace(/\/+$/,'');save();alert('Serveur mSupply : '+S.server)}else if(v)alert('QR non valide (URL attendue)')})}
+/* Transmission explicite au district, indépendante du serveur local mSupply. */
+async function districtAPI(path,body,token){
+ const headers={'Content-Type':'application/json'};
+ if(token)headers.Authorization='Bearer '+token;
+ const r=await fetch('/api/'+path,{method:body?'POST':'GET',headers,body:body?JSON.stringify(body):undefined,cache:'no-store'});
+ const data=await r.json();
+ if(!r.ok||data.ok===false)throw Error(data.error||'Connexion refusée');
+ return data;
+}
+function districtInventory(s,structure){
+ if(!s.lines.length||s.lines.some(l=>l.q===''||l.q==null||!Number.isFinite(+l.q)||+l.q<0))throw Error('Complétez le comptage avant la transmission.');
+ if(s.districtName&&s.districtName!==structure)throw Error('Déjà associé à '+s.districtName);
+ s.districtId ||= crypto.randomUUID();
+ const lines=s.lines.map(l=>({
+ id:l.districtId ||= crypto.randomUUID(),productName:l.name||S.cat[l.ic]?.dci||l.ic,
+ barcode:l.code||l.ic,quantity:+l.q,lot:l.lot||'',expiry:l.exp||'',unit:l.u||'',
+ programName:l.p||s.prog||'',unitPriceFcfa:Number(l.pv||0)
+ }));
+ return {id:s.districtId,structure,agent:s.user||U.n,date:s.date,validated:!!s.val,lines};
+}
+async function syncAll(list){
+ const items=(list||S.sess.filter(s=>!s.sy)).filter(s=>s.lines.length);
+ if(!items.length)return alert('Aucun inventaire à transmettre.');
+ if(!navigator.onLine)return alert('Hors ligne. Inventaires conservés sur cet appareil. Réessayez avec ⇅.');
+ const owner=U;
+ try{
+ const data=await districtAPI('clinical/bootstrap');
+ if(U!==owner)return;
+ const accounts=data.structures.filter(x=>['ADMIN','USER'].includes(x.role));
+ const choices=accounts.map((x,i)=>'<option value="'+i+'">'+esc(x.nom_entite)+'</option>').join('');
+ modal('<h3>Envoyer au district</h3><label>Compte de rapportage</label><select id=da><option value="">Choisir…</option>'+choices+'</select><input id=dp type=password placeholder="Mot de passe du rapportage"><div id=dl></div><button class=b id=ds>Transmettre</button><button class=b id=dc>Fermer</button>');
+ const sel=$('#da'),btn=$('#ds'),cancel=$('#dc'),box=$('#dl');
+ cancel.onclick=closeM;
+ function render(){
+  const admin=accounts[sel.value]?.role==='ADMIN';
+  box.innerHTML=items.map((s,i)=>'<label>'+esc(s.name)+' · '+esc(s.date)+' · '+s.lines.length+' lignes</label>'+(admin?'<select id="target'+i+'"><option value="">Structure destinataire…</option>'+choices+'</select>':'<br>')).join('');
+ }
+ sel.onchange=render;render();
+ btn.onclick=async()=>{
+  const a=accounts[sel.value];
+  if(!a||!$('#dp').value)return alert('Renseignez votre compte de rapportage.');
+  const targets=items.map((s,i)=>a.role==='ADMIN'?accounts[$('#target'+i).value]?.nom_entite:a.nom_entite);
+  if(targets.some(x=>!x))return alert('Sélectionnez chaque structure destinataire.');
+  if(!confirm(items.map((s,i)=>s.name+' → '+targets[i]).join('\n')+'\nConfirmer la transmission ?'))return;
+  btn.disabled=cancel.disabled=sel.disabled=true;
+  try{
+   const auth=await districtAPI('clinical/login',{id:Number(a.id),password:$('#dp').value});
+   if(!auth.token||!['ADMIN','USER'].includes(auth.user?.role))throw Error('Compte non autorisé.');
+   for(const [i,s] of items.entries()){
+    if(U!==owner)break;
+    const inventory=districtInventory(s,targets[i]);save();
+    const result=await districtAPI('inventory/inventories/sync',{inventory},auth.token);
+    if(!result.ok||result.inventory_id!==inventory.id||result.lines!==inventory.lines.length)throw Error('Envoi non confirmé.');
+    s.districtName=targets[i];s.sy=1;save();
+   }
+   closeM();R();alert('Transmission au district confirmée.');
+  }catch(e){closeM();R();alert('Transmission interrompue. Les comptages restent sur cet appareil. '+e.message)}
+ };
+ }catch(e){alert('District inaccessible. Vos inventaires restent sur cet appareil. '+e.message)}
+}
+/* Open mSupply (via le proxy du serveur local : /omsupply/graphql) */
+const guid=()=>crypto.randomUUID?crypto.randomUUID():'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const r=Math.random()*16|0;return(c=='x'?r:r&3|8).toString(16)});
+async function gql(q,v){const r=await fetch(S.server+'/omsupply/graphql',{method:'POST',headers:{'Content-Type':'application/json',...(S.oms.token?{Authorization:'Bearer '+S.oms.token}:{})},body:JSON.stringify({query:q,variables:v})});
+if(r.status==401)throw new Error('AUTH');const j=await r.json().catch(()=>({}));
+if(j.errors&&j.errors.length){const m=j.errors[0].message||'';if(/auth|unauthor|token/i.test(m))throw new Error('AUTH');throw new Error(m)}
+if(!r.ok)throw new Error('HTTP '+r.status);return j.data}
+const omsAsk=()=>new Promise((ok,ko)=>{modal(`<h3>Connexion Open mSupply</h3><input id=ou value="${esc(S.oms.user)}" placeholder="Utilisateur" autocapitalize=off><input id=op type=password placeholder="Mot de passe (non enregistré)"><button class=b id=oy>Connexion</button><button class=b style="background:#64748b" id=on>Annuler</button>`);$('#oy').onclick=()=>{const r=[$('#ou').value.trim(),$('#op').value];closeM();ok(r)};$('#on').onclick=()=>{closeM();ko(new Error('annulé'))}});
+async function omsLogin(){const[u,p]=await omsAsk();S.oms.token='';const d=await gql('query($u:String!,$p:String!){authToken(username:$u,password:$p){__typename ... on AuthToken{token}}}',{u,p});const t=d&&d.authToken&&d.authToken.token;if(!t)throw new Error('Identifiants Open mSupply refusés');S.oms.user=u;S.oms.token=t;save()}
+async function omsQ(q,v){if(!S.oms.token)await omsLogin();try{return await gql(q,v)}catch(e){if(e.message=='AUTH'){S.oms.token='';await omsLogin();return gql(q,v)}throw e}}
+const chk=(r,l)=>{if(!r||/Error/.test(r.__typename||''))throw new Error('Refus Open mSupply'+(r?' ('+r.__typename+')':'')+(l?' : '+l.name:''))};
+async function pullOms(){if(!S.server)return alert('Serveur local inconnu : scannez son QR (▦).');
+try{const L=await omsQ('query($s:String!){stocktakes(storeId:$s,page:{first:50}){... on StocktakeConnector{nodes{id stocktakeNumber status description}}}}',{s:S.oms.store});
+const ns=((L.stocktakes||{}).nodes||[]).filter(x=>x.status=='NEW').sort((a,b)=>b.stocktakeNumber-a.stocktakeNumber).slice(0,10);
+if(!ns.length)return alert('Aucun inventaire non validé sur Open mSupply.');
+const ok=[],dj=[];
+for(const h of ns.slice().reverse()){if(S.sess.find(x=>x.oms&&x.oms.id==h.id)){dj.push('#'+h.stocktakeNumber);continue}
+const D=await omsQ('query($s:String!,$i:String!){stocktake(storeId:$s,id:$i){... on StocktakeNode{id lines{nodes{id batch expiryDate packSize snapshotNumberOfPacks countedNumberOfPacks item{id code name unitName}}}}}}',{s:S.oms.store,i:h.id});
+const nd=(((D.stocktake||{}).lines)||{}).nodes;if(!nd)continue;
+const lines=nd.map(n=>{const it=n.item,u=it.unitName||'Boîte';S.items[it.code]={id:it.id,n:it.name};const c=S.cat[it.code]=S.cat[it.code]||{cip:it.code,dci:it.name,prog:'',unit:u,prix:0,lots:{},upd:0};if(n.batch&&!c.lots[n.batch])c.lots[n.batch]={exp:n.expiryDate||''};if(!S.units.includes(u))S.units.push(u);
+return{id:uid(),ol:n.id,ic:it.code,ii:it.id,code:it.code,name:it.name,p:c.prog||'Tous programmes',pv:c.prix,u,lot:n.batch||'',exp:n.expiryDate||'',q:n.countedNumberOfPacks==null?'':n.countedNumberOfPacks,sn:n.snapshotNumberOfPacks,by:''}});
+S.sess.unshift({id:uid(),name:'mSupply #'+h.stocktakeNumber+(h.description?' · '+h.description:''),prog:'Tous programmes',user:U.n,date:new Date().toISOString().slice(0,10),lines,sy:0,oms:{id:h.id,n:h.stocktakeNumber,store:S.oms.store}});ok.push('#'+h.stocktakeNumber+' ('+lines.length+' lignes)')}
+save();R();alert((ok.length?'Téléchargés : '+ok.join(', ')+'.':'Rien de nouveau.')+(dj.length?'\nDéjà présents : '+dj.join(', ')+'.':''))}
+catch(e){alert('Open mSupply : '+e.message)}}
+async function pushOms(s){let n=0,sk=[];
+for(const l of s.lines){if(l.q===''||l.done)continue;
+if(l.ol){chk((await omsQ('mutation($s:String!,$i:UpdateStocktakeLineInput!){updateStocktakeLine(storeId:$s,input:$i){__typename}}',{s:s.oms.store,i:{id:l.ol,countedNumberOfPacks:+l.q}})).updateStocktakeLine,l)}
+else if(l.ii||(S.items[l.ic]||{}).id){chk((await omsQ('mutation($s:String!,$i:InsertStocktakeLineInput!){insertStocktakeLine(storeId:$s,input:$i){__typename}}',{s:s.oms.store,i:{id:guid(),stocktakeId:s.oms.id,itemId:l.ii||S.items[l.ic].id,batch:l.lot||null,expiryDate:l.exp||null,packSize:1,costPricePerPack:0,sellPricePerPack:0,countedNumberOfPacks:+l.q}})).insertStocktakeLine,l)}
+else{sk.push(l.name);continue}
+l.done=1;n++;save()}
+chk((await omsQ('mutation($s:String!,$i:UpdateStocktakeInput!){updateStocktake(storeId:$s,input:$i){__typename}}',{s:s.oms.store,i:{id:s.oms.id,status:'FINALISED'}})).updateStocktake);
+s.fin=1;save();return{n,sk}}
+async function finish(s){if(!S.server)return alert('Validé localement. Envoi à Open mSupply dès que le serveur local est joignable.');
+try{const r=await pushOms(s);alert('Validé sur Open mSupply : '+r.n+' ligne(s) envoyée(s).'+(r.sk.length?'\nNon envoyées (article inconnu d\'Open mSupply) : '+r.sk.join(', '):''))}catch(e){alert('Envoi à Open mSupply en attente : '+e.message)}R()}
+async function validate(){const s=SS();
+if(!s.oms){if(!confirm('Valider cet inventaire ? Il ne sera plus modifiable.'))return;s.val=1;freeze(s);s.sy=0;save();R();return syncAll([s])}
+const un=s.lines.filter(l=>l.q==='').length;
+if(!confirm('Valider l\'inventaire sur Open mSupply ?\n'+(s.lines.length-un)+' ligne(s) comptée(s), '+un+' non comptée(s).\nLa validation est définitive.'))return;
+s.val=1;s.sy=0;freeze(s);save();R();await finish(s)}
+
+/* Données métier : produits, structures, comptes */
+const num=v=>{v=parseFloat(String(v==null?'':v).replace(/\s/g,'').replace(',','.'));return isNaN(v)?0:v};
+const fmt=n=>Math.round(n).toLocaleString('fr-FR')+' FCFA';
+const solde=id=>S.cpt.filter(c=>c.str==id).reduce((a,c)=>a+num(c.deb)-num(c.cre),0);
+const strName=id=>(S.str.find(x=>x.id==id)||{}).nom||'';
+const lots=c=>Object.entries((S.cat[c]||{}).lots||{}).sort((a,b)=>(a[1].exp||'9').localeCompare(b[1].exp||'9'));
+const bcOf=cip=>Object.keys(S.bc).filter(k=>S.bc[k]==cip);
+const freeze=s=>{if(s.str)s.snap={d:solde(s.str),v:invVal(s)}};
+const invVal=s=>s.lines.reduce((a,l)=>a+(l.q===''?0:num(l.q)*num(l.pv)),0);
+const NAV=[['h','📋','Inventaires'],['p','💊','Produits'],['st','🏥','Structures'],['c','💰','Comptes']];
+const nav=()=>`<nav>${NAV.map(([v,i,t])=>`<button class="${view==v?'on':''}" onclick="go('${v}')"><b>${i}</b>${t}</button>`).join('')}${U.r=='admin'?`<button class="${view=='set'?'on':''}" onclick="go('set')"><b>⚙</b>Réglages</button>`:''}</nav>`;
+function banner(s){if(!s.str)return`<button class=b onclick=setStr()>Choisir la structure</button>`;const d=s.snap?s.snap.d:solde(s.str),n=s.lines.some(l=>l.q!==''),v=s.snap?s.snap.v:invVal(s),e=v-d;
+return`<div class=dd ${s.val?'':'onclick=setStr()'}>${esc(strName(s.str))} — doit : ${fmt(d)}</div>`+(n?`<div class=cd><span>Valeur de l'inventaire : <b>${fmt(v)}</b></span><span>Écart avec le dû : <b class="${e<0?'ex':'nr'}">${e>0?'+':''}${fmt(e)}</b></span></div>${s.val?`<button class=b onclick=gapEntry()>Enregistrer l'écart au compte</button>`:''}`:'')}
+function setStr(){const s=SS();modal(`<h3>Structure</h3><select id=ss2><option value="">— Aucune —</option>${S.str.map(x=>`<option value="${x.id}" ${x.id==s.str?'selected':''}>${esc(x.nom)}</option>`).join('')}</select><button class=b onclick="SS().str=$('#ss2').value;save();closeM();R()">OK</button>`)}
+
+/* Produits */
+function prodView(){app.innerHTML=hdr('Produits')+`<div class=ct><input id=pq placeholder="Rechercher CIP, DCI, programme" oninput=prodList()><small id=pn></small><div id=pl></div></div>`+fab([['+','prodForm()'],['⬆',"$('#xf').click()"],['⬇','xexp()'],['☁','neonSync()']])+`<input id=xf type=file accept=".xlsx,.xls,.csv" hidden onchange="ximp(this)">`;prodList()}
+function prodList(){if(!$('#pq'))return;const q=($('#pq').value||'').toLowerCase(),all=Object.values(S.cat).filter(c=>!q||(c.cip+' '+c.dci+' '+c.prog).toLowerCase().includes(q)).sort((x,y)=>(x.dci||'').localeCompare(y.dci||'')),a=all.slice(0,200);
+$('#pn').textContent=all.length+' produit(s)'+(all.length>200?' (200 premiers affichés)':'');
+$('#pl').innerHTML=a.map(c=>`<div class=cd onclick="prodForm('${esc(c.cip)}')"><b>${esc(c.dci)}</b><span>CIP ${esc(c.cip)} · ${esc(c.prog)} · ${esc(c.unit)} · ${fmt(c.prix||0)}</span><span>${Object.keys(c.lots||{}).length} lot(s) · ${bcOf(c.cip).length} code(s)</span></div>`).join('')||'<p class=em>Aucun produit. Importez un fichier Excel (⬆) ou appuyez sur +.</p>'}
+function prodForm(cip){const c=S.cat[cip]||{lots:{}};modal(`<h3>${cip?'Produit':'Nouveau produit'}</h3><label>CIP</label><input id=pc value="${esc(cip||'')}" ${cip?'readonly':''}><label>DCI</label><input id=pd value="${esc(c.dci)}"><div class=g><div><label>Programme</label><select id=pg><option></option>${opts(S.progs,c.prog)}</select></div><div><label>Unité de comptage</label><select id=pu>${opts(S.units,c.unit)}</select></div></div><label>Prix de vente</label><input id=pp type=number inputmode=decimal value="${c.prix||''}"><label>Lots (LOT;AAAA-MM-JJ, un par ligne)</label><textarea id=pl2 rows=4>${esc(Object.entries(c.lots||{}).map(([k,v])=>k+';'+(v.exp||'')).join('\n'))}</textarea><label>Codes-barres / QR (un par ligne)</label><textarea id=pb rows=3>${esc(bcOf(cip||'').join('\n'))}</textarea><button class=b onclick="prodSave('${esc(cip||'')}')">Enregistrer</button>${cip?`<button class=b style="background:#b91c1c" onclick="prodDel('${esc(cip)}')">Supprimer</button>`:''}<button class=b style="background:#64748b" onclick=closeM()>Annuler</button>`)}
+function prodSave(old){const cip=$('#pc').value.trim(),dci=$('#pd').value.trim();if(!cip||!dci)return alert('CIP et DCI requis');if(!old&&S.cat[cip])return alert('Ce CIP existe déjà');
+const c=S.cat[cip]=S.cat[cip]||{cip,lots:{}};Object.assign(c,{dci,prog:$('#pg').value,unit:$('#pu').value,prix:num($('#pp').value),upd:Date.now()});
+c.lots={};$('#pl2').value.split('\n').forEach(r=>{const[k,e]=r.split(';');if(k&&k.trim())c.lots[k.trim()]={exp:(e||'').trim()}});
+bcOf(cip).forEach(k=>delete S.bc[k]);$('#pb').value.split('\n').forEach(k=>{k=nk(k);if(k)S.bc[k]=cip});save();closeM();prodList()}
+function prodDel(cip){if(!confirm('Supprimer ce produit ? (la suppression n\'est pas répercutée sur Neon)'))return;delete S.cat[cip];bcOf(cip).forEach(k=>delete S.bc[k]);save();closeM();prodList()}
+
+/* Import / export Excel */
+const xn=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
+const XC={cip:['cip','codecip'],prog:['programme','prog'],dci:['dci','designation','denomination'],unit:['unite','unitedecomptage','unitecomptage'],lot:['lot','nlot','numerodelot'],exp:['peremption','datedeperemption','dateperemption','exp'],prix:['prixdevente','prixvente','prix','pv'],bc:['codebarre','codebarres','codesbarres','codesbarre','codeqr','code','codes']};
+const dstr=v=>{if(v instanceof Date)return v.getFullYear()+'-'+String(v.getMonth()+1).padStart(2,'0')+'-'+String(v.getDate()).padStart(2,'0');const t=String(v||'').trim(),m=t.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/);return m?m[3]+'-'+m[2].padStart(2,'0')+'-'+m[1].padStart(2,'0'):t.slice(0,10)};
+function ximp(inp){const f=inp.files[0];if(!f)return;const rd=new FileReader();rd.onload=()=>{try{const wb=XLSX.read(rd.result,{type:'array',cellDates:true}),rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{defval:''});let n=0,bad=0,nl=0,nb=0;
+rows.forEach(r0=>{const r={};Object.keys(r0).forEach(k=>{const m=xn(k);for(const f2 in XC)if(XC[f2].includes(m)&&r[f2]===undefined)r[f2]=r0[k]});
+const cip=String(r.cip||'').trim();if(!cip||(!String(r.dci||'').trim()&&!S.cat[cip])){bad++;return}
+const c=S.cat[cip]=S.cat[cip]||{cip,lots:{}};if(r.dci)c.dci=String(r.dci).trim();
+if(r.prog){c.prog=String(r.prog).trim();if(!S.progs.includes(c.prog))S.progs.push(c.prog)}
+if(r.unit){c.unit=String(r.unit).trim();if(!S.units.includes(c.unit))S.units.push(c.unit)}
+if(r.prix!==undefined&&r.prix!=='')c.prix=num(r.prix);
+const lot=String(r.lot||'').trim();if(lot){c.lots[lot]={exp:dstr(r.exp)};nl++}
+String(r.bc||'').split(/[;\s,]+/).forEach(k=>{k=nk(k);if(k){S.bc[k]=cip;nb++}});c.upd=Date.now();n++});
+save();prodList();alert(n+' ligne(s) importée(s) : '+nl+' lot(s), '+nb+' code(s)-barres.'+(bad?'\n'+bad+' ligne(s) ignorée(s) (CIP ou DCI manquant).':''))}
+catch(e){alert('Fichier illisible : '+e.message)}inp.value=''};rd.readAsArrayBuffer(f)}
+function xexp(){const H=['CIP','Programme','DCI','Unité','Lot','Péremption','Prix de vente','Codes-barres'],rows=[];
+Object.values(S.cat).forEach(c=>{const L=Object.entries(c.lots||{}),B=bcOf(c.cip).join(';');(L.length?L:[['',{}]]).forEach(([k,v],i)=>rows.push([c.cip,c.prog||'',c.dci||'',c.unit||'',k,v.exp||'',c.prix||0,i?'':B]))});
+const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([H,...rows]),'Articles');if(window.InventaireAndroid)InventaireAndroid.exportExcel(XLSX.write(wb,{type:'base64',bookType:'xlsx'}));else XLSX.writeFile(wb,'articles.xlsx')}
+
+/* Structures */
+function strView(){app.innerHTML=hdr('Structures')+`<div class=ct>${S.str.map(x=>`<div class=cd onclick="strForm('${x.id}')"><b>${esc(x.nom)}</b><span>${esc(x.cat||'')}</span><span class=ex>Doit : ${fmt(solde(x.id))}</span></div>`).join('')||'<p class=em>Aucune structure. Appuyez sur +.</p>'}</div>`+fab([['+','strForm()'],['☁','neonSync()']])}
+function strForm(id){const x=S.str.find(y=>y.id==id)||{};modal(`<h3>${id?'Structure':'Nouvelle structure'}</h3><label>Nom (ex. ESPC ...)</label><input id=sn2 value="${esc(x.nom)}"><label>Code ou type (facultatif)</label><input id=sc2 value="${esc(x.cat)}"><button class=b onclick="strSave('${id||''}')">Enregistrer</button>${id?`<button class=b style="background:#b91c1c" onclick="strDel('${id}')">Supprimer</button>`:''}<button class=b style="background:#64748b" onclick=closeM()>Annuler</button>`)}
+function strSave(id){const nom=$('#sn2').value.trim();if(!nom)return alert('Nom requis');let x=S.str.find(y=>y.id==id);if(!x)S.str.push(x={id:uid()});Object.assign(x,{nom,cat:$('#sc2').value.trim()});save();closeM();R()}
+function strDel(id){if(S.cpt.some(c=>c.str==id))return alert('Cette structure a des écritures : suppression impossible.');if(confirm('Supprimer cette structure ?')){S.str=S.str.filter(y=>y.id!=id);save();closeM();R()}}
+
+/* Comptes des structures : débit (ce qu'elle doit) / crédit (ce qu'elle a payé) */
+const curStr=()=>window._cs||(S.str[0]||{}).id;
+function cptView(){const id=curStr(),L=S.cpt.filter(c=>c.str==id).sort((a,b)=>(b.date||'').localeCompare(a.date||'')||b.id.localeCompare(a.id));
+app.innerHTML=hdr('Comptes')+`<div class=ct><select onchange="window._cs=this.value;cptView()">${S.str.map(x=>`<option value="${x.id}" ${x.id==id?'selected':''}>${esc(x.nom)}</option>`).join('')}</select>${id?`<div class=dd>Doit : ${fmt(solde(id))}</div><small>Débit = montant dû par la structure · Crédit = montant payé</small>${L.map(c=>`<div class=rw onclick="cptForm('${c.id}')"><span>${esc(c.date)} · ${esc(c.lib)}</span><span>${num(c.deb)?'<b class=ex>+'+fmt(num(c.deb))+'</b>':''}${num(c.cre)?'<b>−'+fmt(num(c.cre))+'</b>':''}</span></div>`).join('')}`:'<p class=em>Ajoutez d\'abord une structure.</p>'}</div>`+(id?fab([['+','cptForm()'],['☁','neonSync()']]):'')+''}
+function gapEntry(){const s=SS(),e=s.snap?s.snap.v-s.snap.d:invVal(s)-solde(s.str);window._cs=s.str;view='c';R();cptForm(null,{lib:'Écart inventaire '+s.name+' ('+(e>0?'+':'')+Math.round(e)+')'})}
+function cptForm(id,pre){const c=S.cpt.find(x=>x.id==id)||{date:new Date().toISOString().slice(0,10),...pre};modal(`<h3>${id?'Écriture':'Nouvelle écriture'}</h3><label>Date</label><input id=cd type=date value="${esc(c.date)}"><label>Libellé</label><input id=cl value="${esc(c.lib)}"><div class=g><div><label>Débit (doit)</label><input id=cdb type=number inputmode=decimal value="${c.deb||''}"></div><div><label>Crédit (payé)</label><input id=ccr type=number inputmode=decimal value="${c.cre||''}"></div></div><button class=b onclick="cptSave('${id||''}')">Enregistrer</button>${id?`<button class=b style="background:#b91c1c" onclick="cptDel('${id}')">Supprimer</button>`:''}<button class=b style="background:#64748b" onclick=closeM()>Annuler</button>`)}
+function cptSave(id){const d=num($('#cdb').value),k=num($('#ccr').value);if(!d&&!k)return alert('Saisissez un débit ou un crédit');let c=S.cpt.find(x=>x.id==id);if(!c)S.cpt.push(c={id:uid(),str:curStr()});Object.assign(c,{date:$('#cd').value,lib:$('#cl').value.trim(),deb:d,cre:k,upd:Date.now()});save();closeM();cptView()}
+function cptDel(id){if(confirm('Supprimer cette écriture ?')){S.cpt=S.cpt.filter(x=>x.id!=id);save();closeM();cptView()}}
+
+/* Synchronisation Neon (HTTP, sans dépendance) : produits, lots, codes-barres liés au CIP, structures, comptes */
+async function nsql(q,p){const u=S.neon;if(!u)throw new Error('Chaîne de connexion Neon non configurée (Réglages)');
+const r=await fetch('https://'+new URL(u).hostname.replace('-pooler','')+'/sql',{method:'POST',headers:{'Content-Type':'application/json','Neon-Connection-String':u},body:JSON.stringify({query:q,params:p||[]})});
+const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.message||'Neon HTTP '+r.status);return j.rows||[]}
+const DDL=['CREATE TABLE IF NOT EXISTS produits(cip text PRIMARY KEY,dci text,prog text,unite text,prix float8,upd bigint)','CREATE TABLE IF NOT EXISTS lots(cip text,lot text,exp text,PRIMARY KEY(cip,lot))','CREATE TABLE IF NOT EXISTS codes(code text PRIMARY KEY,cip text NOT NULL)','CREATE TABLE IF NOT EXISTS structures(id text PRIMARY KEY,nom text,cat text)','CREATE TABLE IF NOT EXISTS comptes(id text PRIMARY KEY,str text,date text,lib text,deb float8,cre float8,upd bigint)'];
+async function neonSync(){try{for(const d of DDL)await nsql(d);
+const C=Object.values(S.cat),P=C.map(c=>({cip:c.cip,dci:c.dci||'',prog:c.prog||'',unite:c.unit||'',prix:num(c.prix),upd:c.upd||0})),Lt=[];C.forEach(c=>Object.entries(c.lots||{}).forEach(([k,v])=>Lt.push({cip:c.cip,lot:k,exp:v.exp||''})));
+const Cd=Object.entries(S.bc).map(([code,cip])=>({code,cip})),T=S.str.map(x=>({id:x.id,nom:x.nom,cat:x.cat||''})),M=S.cpt.map(c=>({id:c.id,str:c.str,date:c.date||'',lib:c.lib||'',deb:num(c.deb),cre:num(c.cre),upd:c.upd||0}));
+const up=(t,a)=>a.length?nsql(t,[JSON.stringify(a)]):0;
+await up('INSERT INTO produits(cip,dci,prog,unite,prix,upd) SELECT cip,dci,prog,unite,prix,upd FROM jsonb_to_recordset($1::jsonb) AS x(cip text,dci text,prog text,unite text,prix float8,upd bigint) ON CONFLICT(cip) DO UPDATE SET dci=EXCLUDED.dci,prog=EXCLUDED.prog,unite=EXCLUDED.unite,prix=EXCLUDED.prix,upd=EXCLUDED.upd WHERE produits.upd<=EXCLUDED.upd',P);
+await up('INSERT INTO lots(cip,lot,exp) SELECT cip,lot,exp FROM jsonb_to_recordset($1::jsonb) AS x(cip text,lot text,exp text) ON CONFLICT(cip,lot) DO UPDATE SET exp=EXCLUDED.exp',Lt);
+await up('INSERT INTO codes(code,cip) SELECT code,cip FROM jsonb_to_recordset($1::jsonb) AS x(code text,cip text) ON CONFLICT(code) DO UPDATE SET cip=EXCLUDED.cip',Cd);
+await up('INSERT INTO structures(id,nom,cat) SELECT id,nom,cat FROM jsonb_to_recordset($1::jsonb) AS x(id text,nom text,cat text) ON CONFLICT(id) DO UPDATE SET nom=EXCLUDED.nom,cat=EXCLUDED.cat',T);
+await up('INSERT INTO comptes(id,str,date,lib,deb,cre,upd) SELECT id,str,date,lib,deb,cre,upd FROM jsonb_to_recordset($1::jsonb) AS x(id text,str text,date text,lib text,deb float8,cre float8,upd bigint) ON CONFLICT(id) DO UPDATE SET str=EXCLUDED.str,date=EXCLUDED.date,lib=EXCLUDED.lib,deb=EXCLUDED.deb,cre=EXCLUDED.cre,upd=EXCLUDED.upd WHERE comptes.upd<=EXCLUDED.upd',M);
+const[rp,rl,rc,rs,rm]=await Promise.all(['produits','lots','codes','structures','comptes'].map(t=>nsql('SELECT * FROM '+t)));
+rp.forEach(r=>{const c=S.cat[r.cip]=S.cat[r.cip]||{cip:r.cip,lots:{}};if(!c.upd||num(r.upd)>c.upd){Object.assign(c,{dci:r.dci,prog:r.prog,unit:r.unite,prix:num(r.prix),upd:num(r.upd)});if(r.prog&&!S.progs.includes(r.prog))S.progs.push(r.prog);if(r.unite&&!S.units.includes(r.unite))S.units.push(r.unite)}});
+rl.forEach(r=>{const c=S.cat[r.cip];if(c)c.lots[r.lot]={exp:r.exp}});rc.forEach(r=>S.bc[r.code]=r.cip);
+rs.forEach(r=>{const x=S.str.find(y=>y.id==r.id);x?Object.assign(x,{nom:r.nom,cat:r.cat}):S.str.push({id:r.id,nom:r.nom,cat:r.cat})});
+rm.forEach(r=>{const c=S.cpt.find(y=>y.id==r.id),v={id:r.id,str:r.str,date:r.date,lib:r.lib,deb:num(r.deb),cre:num(r.cre),upd:num(r.upd)};c?(num(r.upd)>(c.upd||0)&&Object.assign(c,v)):S.cpt.push(v)});
+save();R();alert('Neon synchronisé : '+Object.keys(S.cat).length+' produit(s), '+Object.keys(S.bc).length+' code(s)-barres, '+S.str.length+' structure(s).')}
+catch(e){alert('Neon : '+e.message)}}
+
+/* Paramètres (admin) */
+const lst=k=>S[k].map((x,i)=>`<div class=rw>${esc(x)}<button onclick="del('${k}',${i})">🗑</button></div>`).join('')+`<button class=b onclick="add('${k}')">+ Ajouter</button>`;
+function setView(){app.innerHTML=hdr('Paramètres',1)+`<div class=ct>${linksDS()}<h3>Utilisateurs</h3>${S.users.map((u,i)=>`<div class=rw>${esc(u.n)} (${u.r})<span><button onclick=pw(${i})>🔑</button><button onclick=delU(${i})>🗑</button></span></div>`).join('')}<button class=b onclick=addU()>+ Utilisateur</button><h3>Programmes</h3>${lst('progs')}<h3>Unités de comptage</h3>${lst('units')}<h3>Neon (synchronisation des produits, codes, comptes)</h3><input type=password value="${esc(S.neon)}" placeholder="postgresql://utilisateur:motdepasse@ep-xxxx.neon.tech/base" onchange="S.neon=this.value.trim();save()"><button class=b onclick=neonSync()>☁ Synchroniser maintenant</button><h3>Open mSupply</h3><label>Identifiant du magasin (ou collez l'URL du site)</label><input value="${esc(S.oms.store)}" onchange="S.oms.store=(this.value.match(/[0-9A-Fa-f]{32}/)||[this.value.trim()])[0].toUpperCase();save();this.value=S.oms.store"><small>Compte : ${esc(S.oms.user||'non connecté')}</small><button class=b onclick="S.oms.token='';save();alert('Déconnecté')">Déconnecter Open mSupply</button><h3>Serveur local Open mSupply</h3><input value="${esc(S.server)}" placeholder="http://192.168.0.104:8080" onchange="S.server=this.value.trim();save()"><small>Ou scannez le QR affiché par le serveur (▦ sur l'accueil).</small></div>`}
+function add(k){const v=prompt('Nom :');if(v){S[k].push(v.trim());save();R()}}
+function del(k,i){if(confirm('Supprimer '+S[k][i]+' ?')){S[k].splice(i,1);save();R()}}
+function addU(){const n=prompt('Nom d\'utilisateur :');if(!n||S.users.find(u=>u.n==n))return;const p=prompt('Mot de passe :');if(!p)return;S.users.push({n:n.trim(),h:sha(n.trim()+':'+p),r:confirm('Donner le rôle administrateur ?')?'admin':'agent'});save();R()}
+function pw(i){const u=S.users[i],p=prompt('Nouveau mot de passe pour '+u.n);if(p){u.h=sha(u.n+':'+p);save();alert('Mot de passe modifié')}}
+function delU(i){const u=S.users[i];if(u.n==U.n)return alert('Impossible de supprimer votre propre compte');if(confirm('Supprimer '+u.n+' ?')){S.users.splice(i,1);save();R()}}
+
+R();if(!window.InventaireAndroid && 'serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script></body></html>

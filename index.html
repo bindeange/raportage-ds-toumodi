@@ -865,6 +865,9 @@ function setDistrictTab(tab) {
 
 function showInventoryAdmin() {
     if (!isDistrict()) return;
+    if (window.clinicalToken && user?.role === 'ADMIN') {
+        sessionStorage.setItem('toumodi_inventory_auth', JSON.stringify({ token: window.clinicalToken, user: {role:user.role, nom_entite:user.nom_entite} }));
+    }
     window.location.assign('/inventaire/');
 }
 let reloadRequisitionComparison;
