@@ -1,0 +1,44 @@
+const {chromium}=require('playwright-core'),assert=require('node:assert/strict'),fs=require('node:fs');
+(async()=>{
+ const browser=await chromium.launch({channel:'chrome',headless:true});
+ try{
+ const page=await browser.newPage({viewport:{width:1440,height:900},serviceWorkers:'block'});
+ page.setDefaultTimeout(6000);
+ const errors=[];
+ page.on('pageerror',e=>{console.error(e.message);errors.push(e.message)});
+ const user={id:1,role:'ADMIN',nom_entite:'District test'},structure='Centre de test',now=new Date().toISOString();
+ const row={id:'abcd',structure,agent:'Agent test',updated_at:now,inventory_date:now.slice(0,10),line_count:1,validated:true,total_value_fcfa:600};
+ const product={id:'article',name:'Article test',unit:'Boîte',program_id:1,program_name:'PNLP',barcodes:['101'],barcode_details:[{code:'101',type:'PRODUCT'}],lignes_inventaire:1,stock_disponible:0};
+ const mock={'clinical/bootstrap':{structures:[user,{id:2,nom_entite:structure,role:'USER'}]},'clinical/login':{token:'test',user},'inventory/inventories':{inventories:[row]},'inventory/inventories/abcd':{inventory:{...row,lines:[{product_name:product.name,quantity:2,unit_price_fcfa:300}]}},'inventory/settings':{settings:{}},'inventory/programs':{programs:[{name:'PNLP',id:1,product_count:1}]},'inventory/catalog':{products:[product]}};
+ await page.route('**/*',async r=>{
+  const u=new URL(r.request().url()),path=u.pathname;
+  if(path.startsWith('/api/'))return r.fulfill({json:{ok:true,...mock[path.slice(5)]}});
+  const name=path.split('/').pop()||'index.html';
+  if(!['index.html','bureau.css','bureau.js','xlsx.min.js','mobile.html'].includes(name))return r.abort();
+  return r.fulfill({path:'inventaire/'+name});
+ });
+ await page.goto('https://district.test/inventaire/');
+ const click=s=>page.locator(s).first().click(),visible=s=>page.locator(s).first().waitFor({state:'visible'});
+ await page.waitForSelector('#account option:nth-child(2)',{state:'attached'});
+ await page.selectOption('#account','1');await page.fill('#password','test');await click('.auth button');
+ await visible('#recent button');
+ assert.equal(await page.locator('#metrics strong').first().textContent(),'1');
+ await click('#recent button');await visible('#detail-body tr');assert.match(await page.innerText('#detail-body'),/Article test/);
+ await click('nav a[href="#bord"]');await click('[data-tone=red]');await visible('#art-body button');assert.equal(await page.inputValue('#risk'),'red');
+ await click('#art-body button');await visible('#art-form');assert.equal(await page.inputValue('#f-name'),'Article test');
+ for(const width of [1366,1024,1920]){
+  await page.setViewportSize({width,height:880});
+  for(const key of ['bord','receptions','structures','catalogue','programmes','mobile','parametres']){
+   await click('nav a[href="#'+key+'"]');await visible('#'+key);
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),key+' overflow '+width);
+  }
+ }
+ await click('nav a[href="#structures"]');await click('#team button');await visible('#receptions');assert.equal(await page.inputValue('#inv-struct'),structure);
+ await click('nav a[href="#mobile"]');const wait=page.waitForEvent('download');await click('#mobile button.p');const file=await wait;
+ const x=require('../inventaire/xlsx.min.js'),book=x.read(fs.readFileSync(await file.path()),{type:'buffer'});
+ assert.equal(book.Sheets.Articles.A2.v,'101');
+ await click('footer button');await visible('#login-card');
+ await page.goto('https://district.test/inventaire/mobile.html');await visible('#initGo');
+ assert.deepEqual(errors,[]);console.log('Bureau 1024/1366/1920, filtres, transmission, catalogue Excel et saisie mobile vérifiés');
+ }finally{await browser.close()}
+})().catch(e=>{console.error(e);process.exitCode=1});
