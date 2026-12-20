@@ -43,7 +43,7 @@ function renderPrograms(){$('prog-body').innerHTML=programs.map(p=>`<tr><td>${es
  $('f-prog').innerHTML='<option value="">— Programme —</option>'+opts}
 window.saveProgram=run(async()=>{const name=$('prog-name').value.trim();if(!name)return;await api('/programs','POST',{name});$('prog-name').value='';await refresh()});
 window.renameProgram=run(async id=>{const p=programs.find(x=>Number(x.id)===id),name=$('prog-name').value.trim();if(!name){$('prog-name').focus();throw Error('Saisissez le nouveau nom dans le champ « Nouveau programme », puis cliquez sur Renommer.')}await api('/programs','POST',{id,name});$('prog-name').value='';await refresh()});
-window.deleteProgram=run(async id=>{const p=programs.find(x=>Number(x.id)===id);if(p.product_count&&!window.__armed?.[id]){(window.__armed=window.__armed||{})[id]=true;throw Error('« '+p.name+' » contient '+p.product_count+' article(s) : ils seront conservés sans programme. Cliquez de nouveau sur Supprimer pour confirmer.')}await api('/programs/'+id,'DELETE');await refresh()});
+window.deleteProgram=run(async id=>{const p=programs.find(x=>Number(x.id)===id);if(!p.product_count&&!confirm('Supprimer le programme '+p.name+' ?'))return;if(p.product_count&&!window.__armed?.[id]){(window.__armed=window.__armed||{})[id]=true;throw Error('« '+p.name+' » contient '+p.product_count+' article(s) : ils seront conservés sans programme. Cliquez de nouveau sur Supprimer pour confirmer.')}await api('/programs/'+id,'DELETE');await refresh()});
 
 /* 5 · Articles */
 const typeOf=d=>String(d.type||'PRODUCT').toUpperCase();
@@ -104,7 +104,21 @@ const dt=v=>typeof v==='number'?new Date(Math.round((v-25569)*864e5)).toISOStrin
 window.importXlsx=inp=>{const f=inp.files[0];if(!f)return;const r=new FileReader();r.onload=run(async e=>{
  const wb=XLSX.read(e.target.result,{type:'array'});
  const sh=n=>{const k=wb.SheetNames.find(x=>nk(x)===n);return k?XLSX.utils.sheet_to_json(wb.Sheets[k],{defval:''}).map(r=>Object.fromEntries(Object.entries(r).map(([a,b])=>[nk(a),typeof b==='string'?b.trim():b]))):[]};
- const rows=sh('articles'),colis=sh('colis'),lots=sh('lots');if(!rows.length)throw Error('Feuille « Articles » vide ou absente.');
+ let rows=sh('articles');const colis=sh('colis'),lots=sh('lots');
+ if(rows.length&&'cip' in rows[0]&&'dci' in rows[0]){
+  const byCip=new Map();
+  for(const row of rows){
+   const code=String(row.cip??'').trim();if(!code||!row.dci)throw Error('CIP ou DCI manquant. Vérifiez le fichier mobile.');
+   if(!byCip.has(code))byCip.set(code,{code,designation:row.dci,programme:row.programme,unite:row.unite,prix_fcfa:row.prix_de_vente,extra:new Set()});
+   const current=byCip.get(code);
+   if(current.designation!==row.dci)throw Error('Deux désignations pour le CIP '+code);
+   for(const c of String(row['codes-barres']||'').split(/[;,\s]+/))if(c&&c!==code)current.extra.add(c);
+  }
+  rows=[...byCip.values()];
+  if(!confirm('Mettre à jour '+rows.length+' article(s) depuis le téléphone ? Les lots et quantités des inventaires se transmettent séparément avec ⇅.')){inp.value='';return}
+ }
+ if(rows.length&&!rows.some(x=>x.code))throw Error('Aucun code article reconnu. Utilisez un export du catalogue ou de l’application mobile.');
+if(!rows.length)throw Error('Feuille « Articles » vide ou absente.');
  const names=new Set([...sh('programmes').map(x=>x.programme),...rows.map(x=>x.programme)].map(x=>String(x||'').trim()).filter(Boolean));
  for(const n of names)if(!programs.some(p=>p.name.toLowerCase()===n.toLowerCase()))await api('/programs','POST',{name:n}).catch(()=>{});
  programs=(await api('/programs')).programs;
@@ -113,6 +127,7 @@ window.importXlsx=inp=>{const f=inp.files[0];if(!f)return;const r=new FileReader
   const old=products.find(p=>(p.barcodes||[]).includes(code)),det=(old?.barcode_details||[]).map(d=>({code:d.code,type:d.type,factor:Number(d.factor||1),label:d.label||'',lot_number:d.lot_number||'',expiry_date:d.expiry_date||null}));
   const put=d=>{const i=det.findIndex(x=>x.code===d.code);if(i>=0)det[i]=d;else det.push(d)};
   if(!det.some(d=>d.code===code))put({code,type:'PRODUCT',factor:1,label:''});
+  for(const alias of row.extra||[])if(!det.some(d=>d.code===alias))put({code:alias,type:'PRODUCT',factor:1,label:''});
   colis.filter(x=>String(x.code_article).trim()===code&&String(x.code_colis||'').trim()).forEach(x=>put({code:String(x.code_colis).trim(),type:'PACK',factor:Number(x.facteur)||1,label:String(x.libelle||'')}));
   lots.filter(x=>String(x.code_article).trim()===code&&String(x.code_lot||'').trim()).forEach(x=>put({code:String(x.code_lot).trim(),type:'LOT',factor:1,label:String(x.lot||''),lot_number:String(x.lot||''),expiry_date:dt(x.peremption)||null}));
   const pr=programs.find(p=>p.name.toLowerCase()===String(row.programme||'').toLowerCase());

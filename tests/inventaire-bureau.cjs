@@ -4,7 +4,7 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  try{
  const page=await browser.newPage({viewport:{width:1440,height:900},serviceWorkers:'block'});
  page.setDefaultTimeout(6000);
- const errors=[];
+ let posted;const errors=[];
  page.on('pageerror',e=>{console.error(e.message);errors.push(e.message)});
  const user={id:1,role:'ADMIN',nom_entite:'District test'},structure='Centre de test',now=new Date().toISOString();
  const row={id:'abcd',structure,agent:'Agent test',updated_at:now,inventory_date:now.slice(0,10),line_count:1,validated:true,total_value_fcfa:600};
@@ -12,6 +12,7 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  const mock={'clinical/bootstrap':{structures:[user,{id:2,nom_entite:structure,role:'USER'}]},'clinical/login':{token:'test',user},'inventory/inventories':{inventories:[row]},'inventory/inventories/abcd':{inventory:{...row,lines:[{product_name:product.name,quantity:2,unit_price_fcfa:300}]}},'inventory/settings':{settings:{}},'inventory/programs':{programs:[{name:'PNLP',id:1,product_count:1}]},'inventory/catalog':{products:[product]}};
  await page.route('**/*',async r=>{
   const u=new URL(r.request().url()),path=u.pathname;
+  if(path==='/api/inventory/barcodes/sync')posted=r.request().postDataJSON();
   if(path.startsWith('/api/'))return r.fulfill({json:{ok:true,...mock[path.slice(5)]}});
   const name=path.split('/').pop()||'index.html';
   if(!['index.html','bureau.css','bureau.js','xlsx.min.js','mobile.html'].includes(name))return r.abort();
@@ -37,6 +38,14 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  await click('nav a[href="#mobile"]');const wait=page.waitForEvent('download');await click('#mobile button.p');const file=await wait;
  const x=require('../inventaire/xlsx.min.js'),book=x.read(fs.readFileSync(await file.path()),{type:'buffer'});
  assert.equal(book.Sheets.Articles.A2.v,'101');
+ const mobile=x.utils.book_new();
+ x.utils.book_append_sheet(mobile,x.utils.aoa_to_sheet([['CIP','DCI','Programme','Prix de vente','Codes-barres','Lot'],['0123','Aspirine','PNLP',123,'0045;test56','Lot 1'],['0123','Aspirine','PNLP',123,'','Lot 2']]),'Articles');
+ page.once('dialog',d=>d.accept());
+ const sent=page.waitForRequest(r=>r.url().endsWith('/barcodes/sync'));
+ await page.setInputFiles('#xfile',{name:'articles.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:x.write(mobile,{type:'buffer',bookType:'xlsx'})});
+ await sent;await page.waitForFunction(()=>document.querySelector('#msg').textContent.includes('importé'));
+ assert.equal(posted.items.length,1);assert.equal(posted.items[0].unit_price_fcfa,123);
+ assert.deepEqual(posted.items[0].barcodes,['0123','0045','test56']);
  await click('footer button');await visible('#login-card');
  await page.goto('https://district.test/inventaire/mobile.html');await visible('#initGo');
  assert.deepEqual(errors,[]);console.log('Bureau 1024/1366/1920, filtres, transmission, catalogue Excel et saisie mobile vérifiés');
