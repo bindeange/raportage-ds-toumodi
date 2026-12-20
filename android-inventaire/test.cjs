@@ -7,7 +7,7 @@ const ctx={window:{},navigator:{onLine:false},document:{getElementById:id=>eleme
 vm.createContext(ctx);
 vm.runInContext(source,ctx);
 assert.match(nodes['#app'].innerHTML,/Créez/);
-nodes['#init1'].value=nodes['#init2'].value='test-password';
+element('#init1').value=element('#init2').value='test-password';
 nodes['#initGo'].onclick();
 element('#lp').value='test-password';
 vm.runInContext('doLogin()',ctx);
