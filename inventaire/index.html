@@ -45,6 +45,17 @@ nav button.on{color:var(--pr);font-weight:700}
 #t.s{opacity:1}
 </style></head><body>
 <header><i></i>Inventaire mobile <span class="mu" id="net"></span></header>
+<div style="padding:0 16px 8px;display:flex;gap:12px;flex-wrap:wrap;font-size:14px">
+<a href="/" style="color:inherit">← Rapportage</a>
+<a id="android-apk" hidden style="color:var(--pr);font-weight:700" href="https://github.com/bindeange/raportage-ds-toumodi/releases/download/inventaire-android-v1/Inventaire.apk">Télécharger l’APK Android</a>
+</div>
+<script>
+if(navigator.onLine) fetch('https://api.github.com/repos/bindeange/raportage-ds-toumodi/releases/tags/inventaire-android-v1',{credentials:'omit',referrerPolicy:'no-referrer'})
+.then(r=>r.ok?r.json():null).then(release=>{
+ const link=document.getElementById('android-apk');
+ if(release?.assets?.some(a=>a.state==='uploaded' && a.size>0 && a.browser_download_url===link.href))link.hidden=false;
+}).catch(()=>{});
+</script>
 <main id="main"></main>
 <nav>
 <button data-t="inv" onclick="go('inv')">📋<br>Inventaires</button>

@@ -216,7 +216,7 @@
                 <button id="district-tab-information" onclick="showDistrictInformation()">Inventaires mSupply</button>
                 <button id="district-tab-period" onclick="showPeriodManager()">Periode</button>
                 <button id="district-tab-passwords" onclick="showPasswordManager()">Mots de passe</button>
-                <button id="district-tab-inventory" onclick="showInventoryAdmin()">Page d’options</button>
+                <button id="district-tab-inventory" onclick="showInventoryAdmin()">Inventaire</button>
             </div>
 
             <div id="district-information-view" class="no-disp"></div>
@@ -396,9 +396,9 @@
                     </table>
                 </div>
             </div>
-            <section id="district-inventory-view" class="no-disp" aria-label="Page d’options du PWA d’inventaire">
-                <header class="section-heading"><div><p class="eyebrow">DISTRICT SANITAIRE DE TOUMODI</p><h2>Page d’options du PWA d’inventaire</h2><p>L’installation du PWA, ses programmes, ses articles et les inventaires des agents se gèrent dans une page unique, intégrée au PWA.</p></div></header>
-                <section class="card"><p><a class="button" href="/inventaire/options.html" target="_blank" rel="noopener">Ouvrir la page d’options du PWA</a></p><p class="muted">Connexion avec le compte District admin. Lien d’installation pour les mobiles : <a href="/inventaire/">/inventaire/</a></p></section>
+            <section id="district-inventory-view" class="no-disp" aria-label="Inventaire mobile">
+                <header class="section-heading"><div><p class="eyebrow">DISTRICT SANITAIRE DE TOUMODI</p><h2>Inventaire mobile</h2></div></header>
+                <section class="card"><p><a class="button" href="/inventaire/">Ouvrir l’inventaire</a></p><p><a href="/inventaire/gestion.html">Gestion du district</a></p></section>
             </section>
         </div>
 
@@ -865,7 +865,7 @@ function setDistrictTab(tab) {
 
 function showInventoryAdmin() {
     if (!isDistrict()) return;
-    setDistrictTab('inventory');
+    window.location.assign('/inventaire/');
 }
 let reloadRequisitionComparison;
 function showDistrictRequisitionComparison() {
