@@ -216,7 +216,7 @@
                 <button id="district-tab-information" onclick="showDistrictInformation()">Inventaires mSupply</button>
                 <button id="district-tab-period" onclick="showPeriodManager()">Periode</button>
                 <button id="district-tab-passwords" onclick="showPasswordManager()">Mots de passe</button>
-                <button id="district-tab-inventory" onclick="showInventoryAdmin()">Page d’options</button>
+                <button id="district-tab-inventory" onclick="showInventoryAdmin()">Inventaire</button>
             </div>
 
             <div id="district-information-view" class="no-disp"></div>
@@ -865,7 +865,7 @@ function setDistrictTab(tab) {
 
 function showInventoryAdmin() {
     if (!isDistrict()) return;
-    setDistrictTab('inventory');
+    window.location.assign('/inventaire/');
 }
 let reloadRequisitionComparison;
 function showDistrictRequisitionComparison() {
