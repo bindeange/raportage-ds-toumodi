@@ -3,6 +3,8 @@ on:
   push:
     branches: [inventaire-acces-direct-android, main]
     paths: ['.github/workflows/inventaire-apk.yml', 'android-inventaire/**']
+  pull_request:
+    paths: ['android-inventaire/**', '.github/workflows/inventaire-apk.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,3 +21,18 @@ jobs:
           name: Inventaire
           path: Inventaire.apk
           if-no-files-found: error
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Inventaire
+      - name: Publier la première version signée
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create inventaire-android-v1 Inventaire.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Inventaire Android 1.0" --notes "Lanceur Android de l’inventaire en ligne du district de Toumodi. Ouvre le navigateur par défaut." --latest=false
