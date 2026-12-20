@@ -163,10 +163,10 @@
                 <b id="display-name" style="color:white; font-size:14px;">---</b><br>
                 <span>Periode : </span><b id="display-date" style="color:white;">---</b>
             </div>
-            <button onclick="location.reload()" class="logout-btn">QUITTER</button>
+            <button onclick="sessionStorage.removeItem('toumodi_inventory_auth');location.reload()" class="logout-btn">QUITTER</button>
         </div>
 
-        <nav class="portal-nav" aria-label="Espace de travail"><button id="nav-dashboard" onclick="showDashboard()">Tableau de bord</button><button id="nav-reports" onclick="showHome()">Rapports et validation</button><button id="nav-clinical" onclick="clinicalHome(user,currentM,currentA)">File active</button></nav>
+        <nav class="portal-nav" aria-label="Espace de travail"><button id="nav-dashboard" onclick="showDashboard()">Tableau de bord</button><button id="nav-reports" onclick="showHome()">Rapports et validation</button><button id="nav-clinical" onclick="clinicalHome(user,currentM,currentA)">File active</button><button id="nav-accounts" onclick="showStructureAccounts()">Comptabilité</button></nav>
 
         <!-- PAGE 2 : TABLEAU DE BORD -->
         <section id="dashboard-zone" class="no-disp" aria-label="Tableau de bord">
@@ -553,6 +553,7 @@ async function login(event) {
             .then(r => r.json()).catch(() => ({ error: 'Connexion impossible. Vérifiez votre réseau.' }));
         if (!auth.ok) { msg.innerText = auth.error || "Mot de passe incorrect !"; return; }
 
+        sessionStorage.removeItem('toumodi_inventory_auth');
         window.clinicalToken = auth.token;
         user = auth.user;
         // Contexte de session (structures, période active, familles) : uniquement après authentification.
@@ -863,6 +864,11 @@ function setDistrictTab(tab) {
     document.getElementById('district-inventory-view').classList.toggle('no-disp', tab !== 'inventory');
 }
 
+function showStructureAccounts() {
+    if (!window.clinicalToken || !user) return;
+    sessionStorage.setItem('toumodi_inventory_auth', JSON.stringify({token:window.clinicalToken,user:{role:user.role,nom_entite:user.nom_entite}}));
+    window.location.assign('/inventaire/comptabilite.html');
+}
 function showInventoryAdmin() {
     if (!isDistrict()) return;
     if (window.clinicalToken && user?.role === 'ADMIN') {
