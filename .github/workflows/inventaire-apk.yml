@@ -1,0 +1,21 @@
+name: Inventaire Android
+on:
+  push:
+    branches: [inventaire-acces-direct-android, main]
+    paths: ['.github/workflows/inventaire-apk.yml', 'android-inventaire/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash android-inventaire/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Inventaire
+          path: Inventaire.apk
+          if-no-files-found: error
