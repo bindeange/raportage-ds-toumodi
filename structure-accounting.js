@@ -5,7 +5,7 @@ CREATE TABLE IF NOT EXISTS ds_ledger (
  id BIGSERIAL PRIMARY KEY, entity_id BIGINT NOT NULL, fund TEXT NOT NULL CHECK(fund IN ('MI','CMU')),
  posted DATE NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('ORDER','PAYMENT','SALE','OPEN_D','OPEN_C')),
  amount BIGINT NOT NULL CHECK(amount>0 AND amount<=999999999999),
- cost BIGINT CHECK(cost BETWEEN 0 AND 999999999999 AND kind='SALE'),
+ cost BIGINT CHECK(cost IS NULL OR (cost BETWEEN 0 AND 999999999999 AND kind='SALE')),
  reference TEXT NOT NULL, memo TEXT NOT NULL DEFAULT '', actor BIGINT NOT NULL,
  reversal BIGINT UNIQUE REFERENCES ds_ledger(id), recorded TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -124,7 +124,7 @@ function installAccounting(app,pool,inventoryReady){
   if(admin){
    result.counts=(await db.query(counts,[...params,null])).rows;
    result.history=(await db.query(`SELECT id::text,inventory_id::text,inventory_day::text AS day,agent,scope,physical,theoretical,
-    balance_mi,balance_cmu,source_modified::text,actor::text,recorded,note FROM ds_valuations WHERE entity_id=$1 AND inventory_day>=$2 AND inventory_day<$3 ORDER BY id DESC`,params)).rows;
+    balance_mi,balance_cmu,source_modified::text,actor::text,recorded,note FROM ds_valuations WHERE entity_id=$1 AND inventory_day>=$2 AND inventory_day<$3 ORDER BY ds_valuations.id DESC`,params)).rows;
   }
   return result;
  }));
