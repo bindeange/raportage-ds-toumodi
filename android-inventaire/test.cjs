@@ -1,5 +1,5 @@
 const fs=require('fs'),vm=require('vm'),assert=require('node:assert/strict');
-const html=fs.readFileSync('inventaire/index.html','utf8');
+const html=fs.readFileSync('inventaire/mobile.html','utf8');
 const source=html.split('<script>')[1].split('</script>')[0];
 const nodes={},element=id=>nodes[id]??={value:'',insertAdjacentHTML(){}};
 const store={getItem(k){return this[k]??null},setItem(k,v){this[k]=v}};

@@ -9,7 +9,8 @@ out="$PWD/Inventaire-DS.apk"
 cp inventaire/icon-192.png "$tmp/icon.png"
 cp android-inventaire/Main.java "$tmp/"
 mkdir "$tmp/assets"
-cp inventaire/{index.html,xlsx.min.js,manifest.json} "$tmp/assets/"
+cp inventaire/mobile.html "$tmp/assets/index.html"
+cp inventaire/{xlsx.min.js,manifest.json} "$tmp/assets/"
 cd "$tmp"
 mkdir -p res/drawable-nodpi classes dex
 mv icon.png res/drawable-nodpi/
