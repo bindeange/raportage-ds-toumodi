@@ -1,0 +1,32 @@
+name: Comptabilite des structures
+on:
+  push:
+    branches: [main, comptabilite-structures]
+    paths: ['structure-accounting.js','inventory-api.js','inventaire/compta*','tests/compta*','.github/workflows/compta.yml']
+  pull_request:
+    paths: ['structure-accounting.js','inventory-api.js','inventaire/compta*','tests/compta*','.github/workflows/compta.yml']
+permissions:
+  contents: read
+jobs:
+  compta:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: temporary_ci
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 3s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: temporary_ci
+      PGDATABASE: postgres
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node --check inventory-api.js && node --check structure-accounting.js
+      - run: npm install --prefix "$RUNNER_TEMP/check" --ignore-scripts --no-fund --no-audit pg@8.16.3 playwright-core@1.55.1
+      - run: NODE_PATH="$RUNNER_TEMP/check/node_modules" node tests/compta.cjs

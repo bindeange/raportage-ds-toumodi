@@ -89,6 +89,8 @@ function installInventoryApi(app, pool) {
         INSERT INTO inventory_settings(key,value) VALUES ('expiry_alert_months','3'),('require_lot_expiry','false') ON CONFLICT (key) DO NOTHING;
     `);
 
+    require('./structure-accounting').installAccounting(app, pool, ready);
+
     function admin(req, res) {
         if (req.clinicalActor?.role !== 'ADMIN') {
             res.status(403).json({ ok: false, error: 'Accès réservé au District admin.' });
