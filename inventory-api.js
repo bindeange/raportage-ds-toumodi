@@ -1,5 +1,7 @@
 'use strict';
 
+const { canonicalProgram, installCatalogImport } = require('./inventory-catalog');
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function installInventoryApi(app, pool) {
@@ -56,35 +58,76 @@ function installInventoryApi(app, pool) {
         ALTER TABLE inventory_products ADD COLUMN IF NOT EXISTS family_id BIGINT;
         ALTER TABLE inventory_products ADD COLUMN IF NOT EXISTS unit_price_fcfa NUMERIC(14,2) NOT NULL DEFAULT 0;
         ALTER TABLE inventory_products ADD COLUMN IF NOT EXISTS source_medicament_id BIGINT;
+        ALTER TABLE inventory_products ADD COLUMN IF NOT EXISTS cip TEXT NOT NULL DEFAULT '';
         ALTER TABLE inventory_products ADD COLUMN IF NOT EXISTS mois_conditionnement NUMERIC(6,2) NOT NULL DEFAULT 1;
         CREATE UNIQUE INDEX IF NOT EXISTS inventory_products_source_idx ON inventory_products(source_medicament_id);
         CREATE INDEX IF NOT EXISTS inventory_lines_inventory_idx ON inventory_lines(inventory_id);
         ALTER TABLE inventory_lines ADD COLUMN IF NOT EXISTS family_id BIGINT;
         ALTER TABLE inventory_lines ADD COLUMN IF NOT EXISTS program_name TEXT NOT NULL DEFAULT '';
         ALTER TABLE inventory_lines ADD COLUMN IF NOT EXISTS unit_price_fcfa NUMERIC(14,2) NOT NULL DEFAULT 0;
-        INSERT INTO inventory_products (id,name,unit,family_id,source_medicament_id)
-        SELECT gen_random_uuid(),m.dci,COALESCE(m.unite_comptage,''),m.famille_id,m.id FROM medicaments m
-        ON CONFLICT (source_medicament_id) DO UPDATE SET name=EXCLUDED.name,unit=EXCLUDED.unit,family_id=EXCLUDED.family_id
+        CREATE TABLE IF NOT EXISTS inventory_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
+        INSERT INTO inventory_products (id,name,unit,family_id,source_medicament_id,cip)
+        SELECT gen_random_uuid(),m.dci,COALESCE(m.unite_comptage,''),m.famille_id,m.id,
+            COALESCE(NULLIF(BTRIM(m.code1),''),NULLIF(BTRIM(m.code2),''),NULLIF(BTRIM(m.code3),''),NULLIF(BTRIM(m.code4),''),NULLIF(BTRIM(m.code5),''),'')
+        FROM medicaments m
+        WHERE NOT EXISTS (SELECT 1 FROM inventory_settings WHERE key='catalogue_replaced' AND value='1')
+        ON CONFLICT (source_medicament_id) DO UPDATE SET name=EXCLUDED.name,unit=EXCLUDED.unit,family_id=EXCLUDED.family_id,
+            cip=CASE WHEN inventory_products.cip='' THEN EXCLUDED.cip ELSE inventory_products.cip END
         WHERE inventory_products.updated_by IS NULL;
+        -- Un CIP de référence peut exister sans code-barres physique propre (CMU / Recouvrables).
+        UPDATE inventory_products p SET cip=COALESCE(NULLIF(BTRIM(m.code1),''),NULLIF(BTRIM(m.code2),''),NULLIF(BTRIM(m.code3),''),NULLIF(BTRIM(m.code4),''),NULLIF(BTRIM(m.code5),''),'')
+        FROM medicaments m WHERE p.source_medicament_id=m.id AND p.cip='';
         INSERT INTO inventory_barcodes (barcode,product_id)
         SELECT DISTINCT BTRIM(code.value),p.id
         FROM inventory_products p JOIN medicaments m ON m.id=p.source_medicament_id
         CROSS JOIN LATERAL unnest(ARRAY[m.code1,m.code2,m.code3,m.code4,m.code5]) AS code(value)
         WHERE BTRIM(COALESCE(code.value,''))<>'' AND p.updated_by IS NULL
         ON CONFLICT (barcode) DO NOTHING;
-        CREATE TABLE IF NOT EXISTS inventory_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
+        UPDATE inventory_products p SET cip=c.code
+        FROM (SELECT product_id,MIN(barcode) AS code FROM inventory_barcodes WHERE barcode_type='PRODUCT' GROUP BY product_id) c
+        WHERE p.id=c.product_id AND p.cip='' AND p.source_medicament_id IS NULL;
         CREATE TABLE IF NOT EXISTS inventory_programs (id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_by BIGINT);
         CREATE UNIQUE INDEX IF NOT EXISTS inventory_programs_name_idx ON inventory_programs (LOWER(name));
         ALTER TABLE inventory_products ADD COLUMN IF NOT EXISTS program_id BIGINT REFERENCES inventory_programs(id) ON DELETE SET NULL;
         ALTER TABLE inventories ADD COLUMN IF NOT EXISTS agent TEXT NOT NULL DEFAULT '';
         ALTER TABLE inventories ADD COLUMN IF NOT EXISTS validated BOOLEAN NOT NULL DEFAULT TRUE;
-        INSERT INTO inventory_programs (name) SELECT n FROM unnest(ARRAY['PNLP','PNLS','PNLT','PEV','PNN','PNSME','Santé reproductive','Médicaments essentiels']) AS n ON CONFLICT DO NOTHING;
-        INSERT INTO inventory_programs (name) SELECT DISTINCT BTRIM(f.nom_famille) FROM familles f
-            WHERE BTRIM(COALESCE(f.nom_famille,''))<>'' AND f.id IN (SELECT family_id FROM inventory_products WHERE family_id IS NOT NULL) ON CONFLICT DO NOTHING;
+        CREATE OR REPLACE FUNCTION inventory_canonical_program(value text) RETURNS text LANGUAGE SQL IMMUTABLE AS $canon$
+            SELECT CASE
+                WHEN k ~ '^(recouvrables?|medicaments?essentiels?|medicaments?essentiels?(et)?recouvrables?|recouvrables?(et)?medicaments?essentiels?)$' THEN 'Recouvrables'
+                WHEN k ~ '^(cmu|medicaments?cmu|cmumedicaments?|couverturemaladieuniverselle|cmucouverturemaladieuniverselle|couverturemaladieuniversellecmu)$' THEN 'CMU'
+                ELSE BTRIM(value) END
+            FROM (SELECT regexp_replace(translate(lower(BTRIM(value)),'éèêëàâäîïôöùûüç','eeeeaaaiioouuuc'),'[^a-z0-9]+','','g') AS k) x
+        $canon$;
+        -- Réutiliser le programme canonique déjà présent ou renommer un seul alias.
+        WITH aliases AS (
+            SELECT DISTINCT ON (inventory_canonical_program(name)) id,inventory_canonical_program(name) AS canonical
+            FROM inventory_programs WHERE inventory_canonical_program(name) IN ('CMU','Recouvrables')
+            ORDER BY inventory_canonical_program(name),CASE WHEN LOWER(name)=LOWER(inventory_canonical_program(name)) THEN 0 ELSE 1 END,id
+        )
+        UPDATE inventory_programs p SET name=a.canonical FROM aliases a WHERE p.id=a.id
+            AND NOT EXISTS (SELECT 1 FROM inventory_programs x WHERE x.id<>p.id AND LOWER(x.name)=LOWER(a.canonical));
+        INSERT INTO inventory_programs (name) SELECT n FROM unnest(ARRAY['PNLP','PNLS','PNLT','PEV','PNN','PNSME','Santé reproductive','Recouvrables']) AS n ON CONFLICT DO NOTHING;
+        INSERT INTO inventory_programs (name) SELECT DISTINCT inventory_canonical_program(f.nom_famille) FROM familles f
+            WHERE BTRIM(COALESCE(f.nom_famille,''))<>'' AND (f.id IN (SELECT family_id FROM inventory_products WHERE family_id IS NOT NULL) OR f.id IN (SELECT famille_id FROM medicaments)) ON CONFLICT DO NOTHING;
+        -- Transférer les références, puis supprimer uniquement les programmes redondants.
+        UPDATE inventory_products p SET program_id=target.id FROM inventory_programs old,inventory_programs target
+            WHERE p.program_id=old.id AND old.id<>target.id
+            AND inventory_canonical_program(old.name) IN ('CMU','Recouvrables')
+            AND LOWER(target.name)=LOWER(inventory_canonical_program(old.name));
+        DELETE FROM inventory_programs old USING inventory_programs target
+            WHERE old.id<>target.id AND inventory_canonical_program(old.name) IN ('CMU','Recouvrables')
+            AND LOWER(target.name)=LOWER(inventory_canonical_program(old.name));
         UPDATE inventory_products p SET program_id=ip.id
-            FROM familles f JOIN inventory_programs ip ON LOWER(ip.name)=LOWER(BTRIM(f.nom_famille))
+            FROM familles f JOIN inventory_programs ip ON LOWER(ip.name)=LOWER(inventory_canonical_program(f.nom_famille))
             WHERE p.family_id=f.id AND p.program_id IS NULL
-              AND (p.updated_by IS NULL OR NOT EXISTS (SELECT 1 FROM inventory_settings s WHERE s.key='programs_migrated'));
+              AND (p.updated_by IS NULL OR inventory_canonical_program(f.nom_famille) IN ('CMU','Recouvrables') OR NOT EXISTS (SELECT 1 FROM inventory_settings s WHERE s.key='programs_migrated'));
+        -- Corriger les attributions des fiches source CMU et Recouvrables sans écraser une base remplacée.
+        UPDATE inventory_products p SET program_id=ip.id
+            FROM medicaments m JOIN familles f ON f.id=m.famille_id
+            JOIN inventory_programs ip ON LOWER(ip.name)=LOWER(inventory_canonical_program(f.nom_famille))
+            WHERE p.source_medicament_id=m.id AND inventory_canonical_program(f.nom_famille) IN ('CMU','Recouvrables')
+              AND p.program_id IS DISTINCT FROM ip.id
+              AND NOT EXISTS (SELECT 1 FROM inventory_settings WHERE key='catalogue_replaced' AND value='1');
         INSERT INTO inventory_settings (key,value) VALUES ('programs_migrated','1') ON CONFLICT (key) DO NOTHING;
         INSERT INTO inventory_settings(key,value) VALUES ('expiry_alert_months','3'),('require_lot_expiry','false') ON CONFLICT (key) DO NOTHING;
     `);
@@ -117,6 +160,8 @@ function installInventoryApi(app, pool) {
         return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null;
     }
 
+    installCatalogImport(app, pool, ready, admin);
+
     app.get('/api/inventory/programs', async (req, res) => {
         if (!authenticated(req, res)) return;
         try {
@@ -135,11 +180,16 @@ function installInventoryApi(app, pool) {
     // Création / renommage de programmes : District admin uniquement.
     app.post('/api/inventory/programs', async (req, res) => {
         if (!admin(req, res)) return;
-        const name = cleanText(req.body?.name, 120);
+        const name = canonicalProgram(cleanText(req.body?.name, 120));
         const id = req.body?.id ? Number(req.body.id) : null;
         if (!name || (id !== null && (!Number.isInteger(id) || id < 1))) return fail(res, 'Nom de programme invalide.');
         try {
             await ready;
+            if (id) {
+                const current = (await pool.query('SELECT name FROM inventory_programs WHERE id=$1',[id])).rows[0];
+                if (current && ['CMU','Recouvrables'].includes(canonicalProgram(current.name)) && canonicalProgram(current.name)!==name)
+                    return fail(res, 'Le programme de référence CMU ou Recouvrables ne peut pas être renommé.', 409);
+            }
             const same = await pool.query('SELECT id FROM inventory_programs WHERE LOWER(name)=LOWER($1) AND ($2::bigint IS NULL OR id<>$2)', [name, id]);
             if (same.rowCount) return fail(res, 'Ce programme existe déjà.', 409);
             const saved = id
@@ -160,6 +210,9 @@ function installInventoryApi(app, pool) {
         if (!Number.isInteger(id) || id < 1) return fail(res, 'Identifiant invalide.');
         try {
             await ready;
+            const current = (await pool.query('SELECT name FROM inventory_programs WHERE id=$1',[id])).rows[0];
+            if (current && ['CMU','Recouvrables'].includes(canonicalProgram(current.name)))
+                return fail(res, 'Le programme de référence CMU ou Recouvrables ne peut pas être supprimé.', 409);
             const done = await pool.query('DELETE FROM inventory_programs WHERE id=$1', [id]);
             res.json({ ok: true, deleted: done.rowCount });
         } catch (error) {
@@ -180,7 +233,7 @@ function installInventoryApi(app, pool) {
                     WHERE i.validated = TRUE
                     ORDER BY LOWER(BTRIM(i.structure)), i.inventory_date DESC, i.updated_at DESC, i.id DESC
                 )
-                SELECT p.id::text, p.name, p.unit, p.program_id::text AS family_id, p.program_id::text AS program_id,
+                SELECT p.id::text, p.cip, p.name, p.unit, p.program_id::text AS family_id, p.program_id::text AS program_id,
                        COALESCE(ip.name, 'Non renseigné') AS program_name,
                        p.unit_price_fcfa::text,
                        p.mois_conditionnement::text AS mois_conditionnement,
@@ -237,6 +290,7 @@ function installInventoryApi(app, pool) {
             for (const item of items) {
                 const id = String(item?.id || '');
                 const name = cleanText(item?.name);
+                const cip = item?.cip == null ? null : cleanText(item.cip, 120);
                 const unit = cleanText(item?.unit, 80);
                 const familyId = (item?.program_id ?? item?.family_id) ? Number(item.program_id ?? item.family_id) : null;
                 const price = Number(item?.unit_price_fcfa ?? 0);
@@ -245,18 +299,29 @@ function installInventoryApi(app, pool) {
                     .map(code => cleanText(code, 120)).filter(Boolean))];
                 if (!validId(id) || !name || (familyId !== null && (!Number.isInteger(familyId) || familyId < 1)) || !Number.isFinite(price) || price < 0 || (conditionMonths !== null && (!Number.isFinite(conditionMonths) || conditionMonths <= 0 || conditionMonths > 120)) || barcodes.length > 300) throw Object.assign(new Error('Produit ou code-barres invalide.'), { status: 400 });
                 if (isAdmin) {
+                    if (cip) {
+                        const old = (await client.query('SELECT cip,program_id FROM inventory_products WHERE id=$1',[id])).rows[0];
+                        if (!old || old.cip!==cip || Number(old.program_id)!==Number(familyId)) {
+                            const duplicate = await client.query('SELECT 1 FROM inventory_products WHERE id<>$1 AND cip=$2 AND program_id IS NOT DISTINCT FROM $3::bigint',[id,cip,familyId]);
+                            if (duplicate.rowCount) throw Object.assign(new Error('Ce CIP existe déjà dans ce programme.'), {status:409});
+                        }
+                    }
                     await client.query(`
-                        INSERT INTO inventory_products (id, name, unit, program_id, unit_price_fcfa, mois_conditionnement, updated_at, updated_by)
-                        VALUES ($1, $2, $3, (SELECT id FROM inventory_programs WHERE id=$4::bigint), $5, $6, NOW(), $7)
+                        INSERT INTO inventory_products (id, name, unit, program_id, unit_price_fcfa, mois_conditionnement, updated_at, updated_by,cip)
+                        VALUES ($1, $2, $3, (SELECT id FROM inventory_programs WHERE id=$4::bigint), $5, $6, NOW(), $7,COALESCE($8,''))
                         ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, unit=EXCLUDED.unit,
                             program_id=EXCLUDED.program_id, unit_price_fcfa=EXCLUDED.unit_price_fcfa,
-                            mois_conditionnement=EXCLUDED.mois_conditionnement, updated_at=NOW(), updated_by=EXCLUDED.updated_by
-                    `, [id, name, unit, familyId, price, conditionMonths ?? 1, req.clinicalActor.id]);
+                            mois_conditionnement=EXCLUDED.mois_conditionnement, updated_at=NOW(), updated_by=EXCLUDED.updated_by,
+                            cip=COALESCE($8,inventory_products.cip)
+                    `, [id, name, unit, familyId, price, conditionMonths ?? 1, req.clinicalActor.id,cip]);
                 } else {
+                    const locked = (await client.query("SELECT 1 FROM inventory_settings WHERE key='catalogue_replaced' AND value='1'")).rowCount;
+                    if (locked && !(await client.query('SELECT 1 FROM inventory_products WHERE id=$1',[id])).rowCount)
+                        throw Object.assign(new Error('Catalogue District remplacé. Actualisez les articles avant la synchronisation.'), {status:409});
                     await client.query(`
-                        INSERT INTO inventory_products (id, name, unit, program_id, unit_price_fcfa, updated_at, updated_by)
-                        VALUES ($1, $2, $3, (SELECT id FROM inventory_programs WHERE id=$4::bigint), $5, NOW(), $6) ON CONFLICT (id) DO NOTHING
-                    `, [id, name, unit, familyId, price, req.clinicalActor.id]);
+                        INSERT INTO inventory_products (id, name, unit, program_id, unit_price_fcfa, updated_at, updated_by,cip)
+                        VALUES ($1, $2, $3, (SELECT id FROM inventory_programs WHERE id=$4::bigint), $5, NOW(), $6,COALESCE($7,'')) ON CONFLICT (id) DO NOTHING
+                    `, [id, name, unit, familyId, price, req.clinicalActor.id,cip]);
                     const existing = (await client.query('SELECT name, unit, program_id AS family_id, unit_price_fcfa, mois_conditionnement FROM inventory_products WHERE id=$1', [id])).rows[0];
                     if (existing.name !== name || existing.unit !== unit || Number(existing.family_id) !== Number(familyId) || Number(existing.unit_price_fcfa) !== price || (conditionMonths !== null && Number(existing.mois_conditionnement) !== conditionMonths)) throw Object.assign(new Error('La modification des articles est réservée au District admin.'), { status: 403 });
                 }
@@ -297,6 +362,10 @@ function installInventoryApi(app, pool) {
                 if (replaceBarcodes) {
                     await client.query('DELETE FROM inventory_barcodes WHERE product_id=$1 AND NOT (barcode = ANY($2::text[]))', [id, barcodes]);
                 }
+                // Compatibilité des anciens clients qui n'envoient pas le champ CIP.
+                if (cip===null) await client.query(`UPDATE inventory_products p SET cip=c.code
+                    FROM (SELECT MIN(barcode) AS code FROM inventory_barcodes WHERE product_id=$1 AND barcode_type='PRODUCT') c
+                    WHERE p.id=$1 AND p.cip='' AND c.code IS NOT NULL`,[id]);
             }
             await client.query('COMMIT');
             res.set('Cache-Control', 'no-store').json({ ok: true, products: productCount, barcodes: barcodeCount, conflicts });

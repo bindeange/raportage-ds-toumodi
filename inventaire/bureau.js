@@ -22,7 +22,7 @@ window.login=run(async()=>{const id=Number($('account').value),password=$('passw
  if(!r.ok||!d.token)throw Error(d.error||'Connexion refusée.');
  if(d.user?.role!=='ADMIN')throw Error('Cette page est réservée au District admin.');
  auth={token:d.token,user:d.user};sessionStorage.setItem(AUTH_KEY,JSON.stringify(auth));$('password').value='';await show()});
-window.logout=(silent)=>{tick++;auth=null;all=[];inventories=[];products=[];programs=[];for(const id of ['metrics','chart','recent','alerts','team','inv-body','detail-body','art-body','prog-body','who','syncstate'])$(id).textContent='';$('art-form').hidden=true;clearInv();sessionStorage.removeItem(AUTH_KEY);$('admin').hidden=true;$('login-card').hidden=false;if(silent!==true)msg('Déconnecté.')};
+window.logout=(silent)=>{cancelImport();tick++;auth=null;all=[];inventories=[];products=[];programs=[];for(const id of ['metrics','chart','recent','alerts','team','inv-body','detail-body','art-body','prog-body','who','syncstate'])$(id).textContent='';$('art-form').hidden=true;clearInv();sessionStorage.removeItem(AUTH_KEY);$('admin').hidden=true;$('login-card').hidden=false;if(silent!==true)msg('Déconnecté.')};
 async function show(){if(auth?.user?.role!=='ADMIN'){$('admin').hidden=true;$('login-card').hidden=false;return}
  $('login-card').hidden=true;$('admin').hidden=false;$('who').textContent=auth.user.nom_entite||'';await refresh()}
 window.refresh=run(async()=>{$('syncstate').textContent='Actualisation en cours…';
@@ -37,7 +37,7 @@ function renderSettings(s){const m=s.expiry_alert_months||'3',r=s.require_lot_ex
 window.saveSettings=run(async()=>{await api('/settings','POST',{settings:{expiry_alert_months:Number($('opt-months').value),require_lot_expiry:$('opt-req').checked}});msg('Règles enregistrées pour le district.');await refresh()});
 
 /* 4 · Programmes */
-function renderPrograms(){$('prog-body').innerHTML=programs.map(p=>`<tr><td>${esc(p.name)}</td><td>${p.product_count}</td><td><button onclick="renameProgram(${p.id})">Renommer</button> <button class="d" onclick="deleteProgram(${p.id})">Supprimer</button></td></tr>`).join('')||'<tr><td colspan="3" class="mu">Aucun programme.</td></tr>';
+function renderPrograms(){$('prog-body').innerHTML=programs.map(p=>`<tr><td>${esc(p.name)}</td><td>${p.product_count}</td><td>${['CMU','Recouvrables'].includes(p.name)?'<span class="mu">Programme de référence</span>':`<button onclick="renameProgram(${p.id})">Renommer</button> <button class="d" onclick="deleteProgram(${p.id})">Supprimer</button>`}</td></tr>`).join('')||'<tr><td colspan="3" class="mu">Aucun programme.</td></tr>';
  const opts=programs.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
  const keep=$('art-prog').value;$('art-prog').innerHTML='<option value="">Tous les programmes</option>'+opts;$('art-prog').value=keep;
  $('f-prog').innerHTML='<option value="">— Programme —</option>'+opts}
@@ -82,59 +82,137 @@ function renderStockAlerts(){
  el.innerHTML=parts.length?'<strong>Alertes calculées sur le dernier inventaire validé :</strong> '+parts.join(' '):'Aucune alerte calculable. Vérifiez le dernier inventaire validé et les CMM.';
 }
 window.renderProducts=()=>{const pid=$('art-prog').value,q=$('art-q').value.toLowerCase();
- const l=products.filter(p=>(!pid||String(p.program_id)===pid)&&(!$('risk').value||stockStatus(p).labels.some(x=>x.tone===$('risk').value))&&(p.name+' '+(p.barcodes||[]).join(' ')).toLowerCase().includes(q));
- $('art-body').innerHTML=l.slice(0,300).map(p=>{const s=stockStatus(p);return `<tr><td>${esc(p.program_name)}</td><td>${esc(p.name)}</td><td>${Number(p.mois_conditionnement||1).toLocaleString('fr-FR')} mois</td><td>${Number(p.cmm_theorique||0).toLocaleString('fr-FR',{maximumFractionDigits:2})}</td><td>${s.stock===null?'—':Number(s.stock).toLocaleString('fr-FR',{maximumFractionDigits:2})}</td><td>${s.cover===null?'—':s.cover.toLocaleString('fr-FR',{maximumFractionDigits:1})}</td><td>${s.labels.map(badge).join(' ')}</td><td>${esc(p.unit)}</td><td>${Number(p.unit_price_fcfa||0).toLocaleString('fr-FR')}</td><td>${(p.barcode_details||[]).map(codeLabel).join('<br>')}</td><td><button onclick="editProduct('${p.id}')">Modifier</button></td></tr>`}).join('')||'<tr><td colspan="11" class="mu">Aucun article.</td></tr>';
- renderStockAlerts();$('art-count').textContent=l.length+' article(s)'+(l.length>300?' · 300 premiers affichés, utilisez la recherche':'')};
-function openForm(p){editing=p?p.id:crypto.randomUUID();$('art-title').textContent=p?'Modifier l’article':'Nouvel article';$('f-name').value=p?.name||'';$('f-prog').value=p?.program_id||'';$('f-unit').value=p?.unit||'';$('f-price').value=p?Number(p.unit_price_fcfa||0):'';$('f-condition-months').value=p?Number(p.mois_conditionnement||1):1;$('f-codes').value=p?(p.barcode_details||[]).map(codeLine).join('\n'):'';$('art-form').hidden=false;$('f-name').focus()}
+ const l=products.filter(p=>(!pid||String(p.program_id)===pid)&&(!$('risk').value||stockStatus(p).labels.some(x=>x.tone===$('risk').value))&&(p.name+' '+(p.cip||'')+' '+(p.barcodes||[]).join(' ')).toLowerCase().includes(q));
+ $('art-body').innerHTML=l.slice(0,300).map(p=>{const s=stockStatus(p);return `<tr><td>${esc(p.program_name)}</td><td>${esc(cipOf(p)||'—')}</td><td>${esc(p.name)}</td><td>${Number(p.mois_conditionnement||1).toLocaleString('fr-FR')} mois</td><td>${Number(p.cmm_theorique||0).toLocaleString('fr-FR',{maximumFractionDigits:2})}</td><td>${s.stock===null?'—':Number(s.stock).toLocaleString('fr-FR',{maximumFractionDigits:2})}</td><td>${s.cover===null?'—':s.cover.toLocaleString('fr-FR',{maximumFractionDigits:1})}</td><td>${s.labels.map(badge).join(' ')}</td><td>${esc(p.unit)}</td><td>${Number(p.unit_price_fcfa||0).toLocaleString('fr-FR')}</td><td>${(p.barcode_details||[]).map(codeLabel).join('<br>')}</td><td><button onclick="editProduct('${p.id}')">Modifier</button></td></tr>`}).join('')||'<tr><td colspan="12" class="mu">Aucun article.</td></tr>';
+ renderStockAlerts();$('art-count').textContent=l.length+' article(s)'+(l.length>300?' · 300 premiers affichés, utilisez la recherche':'');
+ const counts=new Map();for(const p of l){const cip=cipOf(p);if(cip){if(!counts.has(cip))counts.set(cip,[]);counts.get(cip).push(p)}}
+ const repeated=[...counts.values()].filter(x=>x.length>1);
+ $('cip-audit').textContent=l.filter(p=>programName(p)==='CMU').length+' article(s) CMU · '+l.filter(p=>!cipOf(p)).length+' CIP manquant(s) · '+repeated.length+' CIP partagé(s) ou répété(s). Détails dans l’onglet Contrôle CIP de l’export.'};
+function openForm(p){editing=p?p.id:crypto.randomUUID();$('art-title').textContent=p?'Modifier l’article':'Nouvel article';$('f-name').value=p?.name||'';$('f-cip').value=p?cipOf(p):'';$('f-prog').value=p?.program_id||'';$('f-unit').value=p?.unit||'';$('f-price').value=p?Number(p.unit_price_fcfa||0):'';$('f-condition-months').value=p?Number(p.mois_conditionnement||1):1;$('f-codes').value=p?(p.barcode_details||[]).map(codeLine).join('\n'):'';$('art-form').hidden=false;$('f-name').focus()}
 window.newProduct=()=>openForm(null);window.editProduct=id=>openForm(products.find(p=>p.id===id));
-window.saveProduct=e=>{e.preventDefault();run(async()=>{const details=parseCodes($('f-codes').value),months=Number($('f-condition-months').value);if(!details.length)throw Error('Saisissez au moins un code-barres.');if(!Number.isFinite(months)||months<=0||months>120)throw Error('Le conditionnement doit être compris entre 0,01 et 120 mois.');
- const r=await api('/barcodes/sync','POST',{replace_barcodes:true,items:[{id:editing,name:$('f-name').value.trim(),unit:$('f-unit').value.trim(),program_id:$('f-prog').value||null,unit_price_fcfa:Number($('f-price').value||0),mois_conditionnement:months,barcodes:[...new Set(details.map(x=>x.code))],barcode_details:details}]});
+window.saveProduct=e=>{e.preventDefault();run(async()=>{const details=parseCodes($('f-codes').value),months=Number($('f-condition-months').value);const cip=$('f-cip').value.trim();if(!cip&&!details.length)throw Error('Saisissez un CIP ou au moins un code-barres.');if(!Number.isFinite(months)||months<=0||months>120)throw Error('Le conditionnement doit être compris entre 0,01 et 120 mois.');
+ const r=await api('/barcodes/sync','POST',{replace_barcodes:true,items:[{id:editing,cip,name:$('f-name').value.trim(),unit:$('f-unit').value.trim(),program_id:$('f-prog').value||null,unit_price_fcfa:Number($('f-price').value||0),mois_conditionnement:months,barcodes:[...new Set(details.map(x=>x.code))],barcode_details:details}]});
  if((r.conflicts||[]).length)throw Error('Code déjà lié à un autre article : '+r.conflicts.map(c=>c.barcode+' → '+c.linked_product_name).join(' ; '));
  $('art-form').hidden=true;msg('Article enregistré : le conditionnement et les alertes seront disponibles après actualisation.');await refresh()})();return false};
 
-/* Excel */
-window.exportXlsx=()=>{const wb=XLSX.utils.book_new(),A=[],C=[],L=[];
- for(const p of products){const prim=(p.barcode_details||[]).find(d=>typeOf(d)==='PRODUCT')||(p.barcode_details||[])[0];if(!prim)continue;
-  A.push({code:prim.code,designation:p.name,programme:p.program_id?p.program_name:'',unite:p.unit,prix_fcfa:Number(p.unit_price_fcfa||0),mois_conditionnement:Number(p.mois_conditionnement||1)});
-  for(const d of p.barcode_details||[]){if(d===prim)continue;if(typeOf(d)==='LOT')L.push({code_article:prim.code,code_lot:d.code,lot:d.lot_number||'',peremption:d.expiry_date||''});else C.push({code_article:prim.code,code_colis:d.code,libelle:d.label||'',facteur:Number(d.factor||1)})}}
- const add=(n,a)=>XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(a),n);add('Articles',A);add('Colis',C);add('Lots',L);add('Programmes',programs.map(p=>({programme:p.name})));
- XLSX.writeFile(wb,'catalogue-inventaire-'+new Date().toISOString().slice(0,10)+'.xlsx')};
-const nk=s=>String(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLowerCase().replace(/\s+/g,'_');
-const dt=v=>typeof v==='number'?new Date(Math.round((v-25569)*864e5)).toISOString().slice(0,10):String(v||'').trim();
-window.importXlsx=inp=>{const f=inp.files[0];if(!f)return;const r=new FileReader();r.onload=run(async e=>{
- const wb=XLSX.read(e.target.result,{type:'array'});
- const sh=n=>{const k=wb.SheetNames.find(x=>nk(x)===n);return k?XLSX.utils.sheet_to_json(wb.Sheets[k],{defval:''}).map(r=>Object.fromEntries(Object.entries(r).map(([a,b])=>[nk(a),typeof b==='string'?b.trim():b]))):[]};
- let rows=sh('articles');const colis=sh('colis'),lots=sh('lots');
- if(rows.length&&'cip' in rows[0]&&'dci' in rows[0]){
-  const byCip=new Map();
-  for(const row of rows){
-   const code=String(row.cip??'').trim();if(!code||!row.dci)throw Error('CIP ou DCI manquant. Vérifiez le fichier mobile.');
-   if(!byCip.has(code))byCip.set(code,{code,designation:row.dci,programme:row.programme,unite:row.unite,prix_fcfa:row.prix_de_vente,extra:new Set()});
-   const current=byCip.get(code);
-   if(current.designation!==row.dci)throw Error('Deux désignations pour le CIP '+code);
-   for(const c of String(row['codes-barres']||'').split(/[;,\s]+/))if(c&&c!==code)current.extra.add(c);
+/* Excel : le CIP et le programme sont indépendants des codes-barres. */
+const nk=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'');
+const pk=s=>nk(s).replace(/_/g,'');
+const canonicalProgram=s=>{const name=String(s||'').trim(),k=pk(name);
+ if(/^(recouvrables?|medicaments?essentiels?|medicaments?essentiels?(et)?recouvrables?|recouvrables?(et)?medicaments?essentiels?)$/.test(k))return 'Recouvrables';
+ if(/^(cmu|medicaments?cmu|cmumedicaments?|couverturemaladieuniverselle|cmucouverturemaladieuniverselle|couverturemaladieuniversellecmu)$/.test(k))return 'CMU';
+ return k==='nonrenseigne'?'':name};
+const programName=p=>canonicalProgram(p.program_id?p.program_name:'');
+const primary=p=>(p.barcode_details||[]).find(d=>typeOf(d)==='PRODUCT'&&d.code);
+// Compatibilité des anciens serveurs seulement : une valeur CIP vide explicite n'est jamais inventée.
+const cipOf=p=>typeof p.cip==='string'?p.cip.trim():String(primary(p)?.code||'').trim();
+const articleRef=p=>({identifiant_article:p.id,cip:cipOf(p),programme:programName(p)});
+function catalogueWorkbook(){
+ const wb=XLSX.utils.book_new(),A=[],C=[],L=[];
+ for(const p of products){
+  const ref=articleRef(p);
+  A.push({...ref,designation:p.name,unite:p.unit,prix_fcfa:Number(p.unit_price_fcfa||0),mois_conditionnement:Number(p.mois_conditionnement||1),codes_barres:(p.barcode_details||[]).filter(d=>typeOf(d)==='PRODUCT').map(d=>d.code).join(';')});
+  for(const d of p.barcode_details||[]){
+   if(typeOf(d)==='LOT')L.push({...ref,code_article:ref.cip,code_lot:d.code,lot:d.lot_number||'',peremption:d.expiry_date||''});
+   if(typeOf(d)==='PACK')C.push({...ref,code_article:ref.cip,code_colis:d.code,libelle:d.label||'',facteur:Number(d.factor||1)});
   }
-  rows=[...byCip.values()];
-  if(!confirm('Mettre à jour '+rows.length+' article(s) depuis le téléphone ? Les lots et quantités des inventaires se transmettent séparément avec ⇅.')){inp.value='';return}
  }
- if(rows.length&&!rows.some(x=>x.code))throw Error('Aucun code article reconnu. Utilisez un export du catalogue ou de l’application mobile.');
-if(!rows.length)throw Error('Feuille « Articles » vide ou absente.');
- const names=new Set([...sh('programmes').map(x=>x.programme),...rows.map(x=>x.programme)].map(x=>String(x||'').trim()).filter(Boolean));
- for(const n of names)if(!programs.some(p=>p.name.toLowerCase()===n.toLowerCase()))await api('/programs','POST',{name:n}).catch(()=>{});
- programs=(await api('/programs')).programs;
- const items=[];
- for(const row of rows){const code=String(row.code||'').trim();if(!code)continue;
-  const old=products.find(p=>(p.barcodes||[]).includes(code)),det=(old?.barcode_details||[]).map(d=>({code:d.code,type:d.type,factor:Number(d.factor||1),label:d.label||'',lot_number:d.lot_number||'',expiry_date:d.expiry_date||null}));
-  const put=d=>{const i=det.findIndex(x=>x.code===d.code);if(i>=0)det[i]=d;else det.push(d)};
-  if(!det.some(d=>d.code===code))put({code,type:'PRODUCT',factor:1,label:''});
-  for(const alias of row.extra||[])if(!det.some(d=>d.code===alias))put({code:alias,type:'PRODUCT',factor:1,label:''});
-  colis.filter(x=>String(x.code_article).trim()===code&&String(x.code_colis||'').trim()).forEach(x=>put({code:String(x.code_colis).trim(),type:'PACK',factor:Number(x.facteur)||1,label:String(x.libelle||'')}));
-  lots.filter(x=>String(x.code_article).trim()===code&&String(x.code_lot||'').trim()).forEach(x=>put({code:String(x.code_lot).trim(),type:'LOT',factor:1,label:String(x.lot||''),lot_number:String(x.lot||''),expiry_date:dt(x.peremption)||null}));
-  const pr=programs.find(p=>p.name.toLowerCase()===String(row.programme||'').toLowerCase());
-  items.push({id:old?.id||crypto.randomUUID(),name:String(row.designation||old?.name||code),unit:String(row.unite||old?.unit||''),program_id:pr?pr.id:(old?.program_id||null),unit_price_fcfa:Number(row.prix_fcfa??old?.unit_price_fcfa??0)||0,mois_conditionnement:Number(row.mois_conditionnement??row.mois_de_conditionnement??old?.mois_conditionnement??1)||1,barcodes:det.map(d=>d.code),barcode_details:det})}
- const conflicts=[];for(let i=0;i<items.length;i+=100){const r=await api('/barcodes/sync','POST',{items:items.slice(i,i+100)});conflicts.push(...(r.conflicts||[]))}
- inp.value='';await refresh();
- msg(items.length+' article(s) importé(s).'+(conflicts.length?' Codes déjà liés à un autre article (non modifiés) : '+conflicts.slice(0,5).map(c=>c.barcode+' → '+c.linked_product_name).join(' ; '):''),conflicts.length>0)});r.readAsArrayBuffer(f)};
+ const add=(n,a)=>XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(a),n);
+ add('Articles',A);add('Colis',C);add('Lots',L);add('Programmes',programs.map(p=>({programme:canonicalProgram(p.name),articles:products.filter(x=>String(x.program_id)===String(p.id)).length,sans_cip:products.filter(x=>String(x.program_id)===String(p.id)&&!cipOf(x)).length})));
+ const index=new Map();for(const a of A){if(!a.cip)continue;if(!index.has(a.cip))index.set(a.cip,[]);index.get(a.cip).push(a)}
+ const report=A.filter(a=>!a.cip).map(a=>({...a,anomalie:'CIP manquant'}));
+ for(const rows of index.values())if(rows.length>1){const programSet=new Set(rows.map(a=>a.programme.toLowerCase()));for(const a of rows)report.push({...a,anomalie:programSet.size===rows.length?'CIP partagé entre programmes':'CIP répété à contrôler'})}
+ if(report.length)add('Controle_CIP',report);
+ return wb;
+}
+window.exportXlsx=()=>{XLSX.writeFile(catalogueWorkbook(),'catalogue-inventaire-'+new Date().toISOString().slice(0,10)+'.xlsx')};
+const dt=v=>{if(typeof v==='number')return new Date(Math.round((v-25569)*864e5)).toISOString().slice(0,10);const t=String(v||'').trim(),m=t.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/);return m?m[3]+'-'+m[2].padStart(2,'0')+'-'+m[1].padStart(2,'0'):t};
+const value=(row,...keys)=>{for(const k of keys)if(row[k]!==undefined&&row[k]!=='')return row[k];return ''};
+const txt=(row,...keys)=>String(value(row,...keys)).trim();
+const money=v=>v===''?'':typeof v==='number'?v:Number(String(v).replace(/\s/g,'').replace(',','.'));
+function readRows(wb,name){
+ const sheet=wb.Sheets[name],raw=XLSX.utils.sheet_to_json(sheet,{defval:''}),formatted=XLSX.utils.sheet_to_json(sheet,{defval:'',raw:false});
+ return raw.map((r,i)=>Object.fromEntries(Object.entries(r).map(([k,v])=>{
+  const key=nk(k),isCode=/(^cip$|^code(_|$)|^codes_|^identifiant_article$|^article_id$)/.test(key);
+  return [key,isCode?String(formatted[i]?.[k]??v).trim():typeof v==='string'?v.trim():v];
+ })));
+}
+function parseCatalogue(wb){
+ const reserved=new Set(['colis','lots','programmes','controle','anomalies','sans_cip','cip_partages','controle_cip']);
+ const grouped=new Map(),list=[];
+ for(const sheetName of wb.SheetNames){
+  if(reserved.has(nk(sheetName)))continue;
+  const rows=readRows(wb,sheetName);
+  if(!rows.length)continue;
+  const first=rows[0];
+  if(!['cip','code_cip','code','code_article','identifiant_article','article_id'].some(k=>k in first)||!['dci','designation','denomination','nom','nom_article'].some(k=>k in first))continue;
+  const sheetProgram=programs.find(p=>canonicalProgram(p.name).toLowerCase()===canonicalProgram(sheetName).toLowerCase())?.name;
+  const inferred=sheetProgram||(['CMU','Recouvrables'].includes(canonicalProgram(sheetName))?canonicalProgram(sheetName):'');
+  for(const row of rows){
+   if(!Object.values(row).some(v=>String(v||'').trim()))continue;
+   const id=txt(row,'identifiant_article','article_id'),cip=txt(row,'cip','code_cip','code','code_article'),name=txt(row,'designation','dci','denomination','nom','nom_article');
+   if(!cip&&!id)throw Error('CIP manquant dans « '+sheetName+' » : '+(name||'ligne sans désignation'));
+   const program_name=canonicalProgram(txt(row,'programme','prog','famille','nom_famille')||inferred);
+   const key=id?'id:'+id:program_name.toLowerCase()+'\0'+cip;
+   const unit=txt(row,'unite','unite_de_comptage','unite_comptage'),price=money(value(row,'prix_fcfa','prix_de_vente','prix_vente','prix','pv')),months=money(value(row,'mois_conditionnement','mois_de_conditionnement'));
+   let item=grouped.get(key);
+   if(!item){item={id,cip,name,program_name,unit,unit_price_fcfa:price,mois_conditionnement:months,barcode_details:[]};grouped.set(key,item);list.push(item)}
+   else{
+    for(const [k,v] of Object.entries({cip,name,program_name,unit,unit_price_fcfa:price,mois_conditionnement:months})){
+     if(v!==''&&item[k]!==''&&String(v)!==String(item[k]))throw Error('Informations différentes pour le CIP '+cip+' ('+program_name+').');
+     if(item[k]==='')item[k]=v;
+    }
+   }
+   const codeList=txt(row,'codes_barres','code_barres','code_barre','codesbarres','codebarre','codebarres');
+   // Ancien export du bureau : « code » était un code-barres. Un vrai CIP ne devient pas automatiquement un code-barres.
+   const oldCode=(!('cip' in row)&&!('code_cip' in row)&&('code' in row))?txt(row,'code'):'';
+   for(const code of (codeList+';'+oldCode).split(/[;,\s]+/).filter(Boolean))if(!item.barcode_details.some(d=>d.code===code))item.barcode_details.push({code});
+  }
+ }
+ if(!list.length)throw Error('Aucune feuille d’articles reconnue. Colonnes attendues : CIP, DCI (ou désignation), Programme.');
+ for(const sheetName of wb.SheetNames){
+  const type=nk(sheetName);if(!['colis','lots'].includes(type))continue;
+  for(const row of readRows(wb,sheetName)){
+   const barcode=txt(row,type==='colis'?'code_colis':'code_lot');if(!barcode)continue;
+   const id=txt(row,'identifiant_article','article_id'),cip=txt(row,'cip','code_article'),pr=canonicalProgram(txt(row,'programme','prog'));
+   const matches=id?list.filter(x=>x.id===id):list.filter(x=>x.cip===cip&&(!pr||x.program_name.toLowerCase()===pr.toLowerCase()));
+   if(matches.length!==1)throw Error('Code '+barcode+' : article absent ou CIP ambigu ; renseignez le programme ou l’identifiant article.');
+   const a=matches[0],d=type==='colis'?{code:barcode,type:'PACK',factor:money(value(row,'facteur'))||1,label:txt(row,'libelle')}:{code:barcode,type:'LOT',factor:1,label:txt(row,'lot'),lot_number:txt(row,'lot'),expiry_date:dt(value(row,'peremption','date_peremption'))||null};
+   const i=a.barcode_details.findIndex(x=>x.code===barcode);if(i>=0)a.barcode_details[i]=d;else a.barcode_details.push(d);
+  }
+ }
+ for(const a of list){
+  if(!a.name&&!a.id)throw Error('DCI manquante pour le CIP '+a.cip);
+  if(!a.program_name&&!a.id)throw Error('Programme manquant pour le CIP '+a.cip+'. Renseignez le programme, notamment CMU ou Recouvrables.');
+  if([a.unit_price_fcfa,a.mois_conditionnement].some(v=>typeof v==='number'&&!Number.isFinite(v)))throw Error('Prix ou mois de conditionnement invalide pour '+a.cip);
+ }
+ return list;
+}
+let importMode='add',pendingImport=null,backupDone=false;
+window.chooseImport=mode=>{cancelImport();importMode=mode;$('xfile').click()};
+function cancelImport(){pendingImport=null;backupDone=false;$('import-preview').hidden=true;$('import-confirm').disabled=false;$('xfile').value=''}
+window.cancelImport=cancelImport;
+window.importXlsx=inp=>{const f=inp.files[0];if(!f)return;const mode=importMode,r=new FileReader();r.onload=run(async e=>{
+ cancelImport();
+ const items=parseCatalogue(XLSX.read(e.target.result,{type:'array'}));
+ const preview=await api('/catalog/import','POST',{mode,items});
+ pendingImport={mode,items,token:preview.token,removed:preview.removed};
+ $('import-totals').textContent=preview.added+' nouveaux · '+preview.updated+' actualisés · '+preview.unchanged+' identiques · '+preview.removed+' à supprimer'+ (preview.without_cip?' · '+preview.without_cip+' sans CIP':'');
+ const names=[...new Set([...Object.keys(preview.before||{}),...Object.keys(preview.after||{})])].sort();
+ $('import-programs').innerHTML=names.map(n=>'<tr><td>'+esc(n)+'</td><td>'+Number(preview.before?.[n]||0)+'</td><td>'+Number(preview.after?.[n]||0)+'</td></tr>').join('');
+ $('import-backup').hidden=mode!=='replace';$('import-confirm').disabled=mode==='replace';
+ jump('catalogue');$('import-preview').hidden=false;$('import-preview').scrollIntoView({behavior:'smooth'});
+ });r.readAsArrayBuffer(f)};
+window.backupImport=()=>{XLSX.writeFile(catalogueWorkbook(),'sauvegarde-catalogue-'+new Date().toISOString().slice(0,10)+'.xlsx');backupDone=true;$('import-confirm').disabled=false};
+window.applyImport=run(async()=>{
+ const p=pendingImport;if(!p)return;
+ if(p.mode==='replace'&&(!backupDone||!confirm('Remplacer définitivement le catalogue ? '+p.removed+' article(s) absent(s) seront supprimés. Les inventaires historiques seront conservés.')) )return;
+ $('import-confirm').disabled=true;
+ try{
+  const result=await api('/catalog/import','POST',{mode:p.mode,items:p.items,token:p.token,apply:true,confirm_replace:p.mode==='replace'});
+  cancelImport();await refresh();msg(result.added+' ajouté(s), '+result.updated+' actualisé(s), '+result.unchanged+' identique(s), '+result.removed+' supprimé(s).');
+ }finally{if(pendingImport)$('import-confirm').disabled=p.mode==='replace'&&!backupDone}
+});
 
 /* 6 · Inventaires */
 window.loadInventories=run(async()=>{const q=new URLSearchParams();for(const [k,id] of [['structure','inv-struct'],['agent','inv-agent'],['from','inv-from'],['to','inv-to'],['validated','inv-valid']])if($(id).value)q.set(k,$(id).value);
@@ -207,7 +285,7 @@ function overview(){
  $('recent').innerHTML=recent.map(i=>'<tr><td>'+esc(i.structure)+'</td><td>'+esc(i.agent||'—')+'</td><td>'+day(i.inventory_date)+'</td><td>'+stamp(i.updated_at)+'</td><td>'+fmt(i.line_count)+'</td><td><span class="tag '+(i.validated?'ok':'')+'">'+(i.validated?'Validé':'Non validé')+'</span></td><td><button>Consulter →</button></td></tr>').join('')||'<tr><td colspan="7" class="empty">Aucun inventaire reçu sur cette période.</td></tr>';
  $('recent').querySelectorAll('button').forEach((b,k)=>b.onclick=async()=>{await periodList();await showInventory(recent[k].id)});
  $('scope').textContent=(all.length>=500?'Indicateurs limités aux 500 derniers inventaires. ':'')+'Période selon la date d’inventaire. Horaires de réception en heure de Côte d’Ivoire.';
- $('mobileCount').textContent=products.filter(p=>primary(p)).length+' articles avec code produit sur '+products.length+'. Les articles sans code produit ne sont pas exportés.';
+ $('mobileCount').textContent=products.length+' articles exportables, dont '+products.filter(p=>programName(p)==='CMU').length+' CMU. '+products.filter(p=>!cipOf(p)).length+' sans CIP à compléter avant l’import Android.';
  renderTeam();
 }
 function renderTeam(){
@@ -219,16 +297,22 @@ function renderTeam(){
  $('team').querySelectorAll('button').forEach((b,i)=>b.onclick=()=>{clearInv();$('inv-struct').value=list[i].name;jump('receptions');loadInventories()});
 }
 $('findTeam').oninput=renderTeam;$('period').onchange=overview;
-const primary=p=>(p.barcode_details||[]).find(d=>typeOf(d)==='PRODUCT'&&d.code);
 window.mobileExport=run(async()=>{
- const rows=[['CIP','Programme','DCI','Unité','Lot','Péremption','Prix de vente','Codes-barres']];
+ const rows=[['CIP','Programme','DCI','Unité','Lot','Péremption','Prix de vente','Codes-barres','Identifiant article','Mois de conditionnement']];
+ const byCip=new Map(),missing=[];
  for(const p of products){
-  const main=primary(p);if(!main)continue;
-  const items=p.barcode_details, lots=items.filter(d=>typeOf(d)==='LOT');
-  for(const lot of lots.length?lots:[{}])rows.push([String(main.code),p.program_name||'',p.name,p.unit||'',lot.lot_number||'',lot.expiry_date||'',Number(p.unit_price_fcfa||0),items.filter(d=>typeOf(d)==='PRODUCT'||d===lot).map(d=>d.code).join(';')]);
+  const cip=cipOf(p);if(!cip)missing.push([programName(p),p.name,p.id]);
+  else{if(!byCip.has(cip))byCip.set(cip,new Set());byCip.get(cip).add(programName(p))}
+  const items=p.barcode_details||[],lots=items.filter(d=>typeOf(d)==='LOT');
+  for(const lot of lots.length?lots:[{}])rows.push([cip,programName(p),p.name,p.unit||'',lot.lot_number||'',lot.expiry_date||'',Number(p.unit_price_fcfa||0),items.filter(d=>typeOf(d)==='PRODUCT'||d===lot).map(d=>d.code).join(';'),p.id,Number(p.mois_conditionnement||1)]);
  }
- if(rows.length===1)throw Error('Ajoutez un code produit au catalogue avant de l’exporter.');
- const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(rows),'Articles');XLSX.writeFile(wb,'Catalogue-Inventaire-DS.xlsx');
+ if(rows.length===1)throw Error('Le catalogue est vide.');
+ const shared=[...byCip].filter(([,ps])=>ps.size>1).map(([cip,ps])=>[cip,[...ps].join(' / ')]);
+ const wb=XLSX.utils.book_new(),add=(n,a)=>XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(a),n);
+ add('Articles',rows);if(missing.length)add('Sans_CIP',[['Programme','DCI','Identifiant article'],...missing]);if(shared.length)add('CIP_partages',[['CIP','Programmes'],...shared]);
+ add('Programmes',[['Programme','Articles'],...programs.map(p=>[p.name,products.filter(x=>String(x.program_id)===String(p.id)).length])]);
+ XLSX.writeFile(wb,'Catalogue-Inventaire-DS.xlsx');
+ if(missing.length||shared.length)msg('Tous les articles exportés. À vérifier avant import Android 2.0 : '+missing.length+' sans CIP et '+shared.length+' CIP partagés entre programmes (voir les onglets).',true);
 });
 for(const el of document.querySelectorAll('.legacy'))if(localStorage.getItem('inv2'))el.innerHTML='<a href="archives-v1.html">Retrouver mes anciens comptages</a>';
 $('msg').onclick=()=>msg('');

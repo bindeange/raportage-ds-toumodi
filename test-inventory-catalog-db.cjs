@@ -1,0 +1,68 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),{randomUUID}=require('node:crypto');
+const URL=process.env.TEST_DATABASE_URL;
+test('Catalogue CMU et Recouvrables : migration, import atomique et conservation des comptages', {skip:!URL}, async t=>{
+ const express=require('express'),{Pool}=require('pg'),{installInventoryApi}=require('./inventory-api');
+ const pool=new Pool({connectionString:URL});let server;
+ t.after(async()=>{server?.close();await pool.end()});
+ await pool.query(`
+ CREATE TABLE familles(id bigint PRIMARY KEY,nom_famille text NOT NULL);
+ CREATE TABLE medicaments(id bigint PRIMARY KEY,famille_id bigint,dci text,unite_comptage text,code1 text,code2 text,code3 text,code4 text,code5 text,cmm_theorique numeric);
+ CREATE TABLE cmm_structures(code_structure text,medicament_id bigint,valeur_cmm_theorique numeric);
+ CREATE TABLE entites(id bigint PRIMARY KEY,code_structure text,role text);
+ CREATE TABLE inventory_programs(id bigserial PRIMARY KEY,name text NOT NULL,updated_at timestamptz NOT NULL DEFAULT now(),updated_by bigint);
+ INSERT INTO inventory_programs(name) VALUES('Médicaments essentiels'),('Recouvrables'),('CMU');
+ INSERT INTO familles VALUES(1,'Médicaments essentiels'),(2,'Recouvrables'),(3,'CMU');
+ INSERT INTO medicaments(id,famille_id,dci,unite_comptage,code1) VALUES
+ (10,1,'R1','Boîte','00123'),(11,2,'R2','Boîte','00456'),(12,3,'C1','Boîte','00123'),(13,3,'C2 sans code','Boîte',NULL);
+ `);
+ const start=async()=>{
+  const app=express();app.use(express.json({limit:'12mb'}));app.use((req,_res,next)=>{req.clinicalActor={id:1,role:req.headers['x-role']||'ADMIN'};next()});
+  installInventoryApi(app,pool);
+  server=await new Promise(r=>{const s=app.listen(0,'127.0.0.1',()=>r(s))});
+ };
+ const call=async(path,method='GET',body,role='ADMIN')=>{
+  const r=await fetch('http://127.0.0.1:'+server.address().port+'/api/inventory'+path,{method,headers:{'Content-Type':'application/json','x-role':role},body:body?JSON.stringify(body):undefined});
+  const data=await r.json();return {status:r.status,data};
+ };
+ await start();
+ let programs=(await call('/programs')).data.programs;
+ assert.ok(programs.filter(p=>p.name==='CMU').length===1);
+ assert.ok(programs.filter(p=>p.name==='Recouvrables').length===1);
+ assert.equal(programs.find(p=>p.name==='Recouvrables').product_count,2);
+ assert.equal(programs.find(p=>p.name==='CMU').product_count,2);
+ assert.equal(programs.some(p=>p.name==='Médicaments essentiels'),false);
+ assert.equal((await call('/programs','POST',{name:'Médicaments essentiels'})).status,409);
+ let cat=await call('/catalog');assert.equal(cat.status,200,JSON.stringify(cat.data));
+ let products=cat.data.products;
+ const rec=products.find(p=>p.name==='R1'),cmu=products.find(p=>p.name==='C1');
+ assert.equal(rec.cip,'00123');assert.equal(cmu.cip,'00123');assert.notEqual(rec.id,cmu.id);
+ assert.equal(rec.program_name,'Recouvrables');assert.equal(cmu.program_name,'CMU');
+ assert.equal(products.find(p=>p.name==='C2 sans code').cip,'');
+ // Les deux articles portant le même CIP n'ont pas été écrasés, même avec un code-barres unique.
+ assert.equal([rec,cmu].filter(p=>p.barcodes.includes('00123')).length,1);
+ const items=[{cip:'00123',program_name:'CMU',name:'C1 actualisé'},{cip:'03000',program_name:'Médicaments essentiels',name:'R3',unit:'Boîte',barcode_details:[{code:'B03000'}]}];
+ assert.equal((await call('/catalog/import','POST',{mode:'add',items},'USER')).status,403);
+ const preview=await call('/catalog/import','POST',{mode:'add',items});assert.equal(preview.status,200,JSON.stringify(preview.data));assert.equal(preview.data.added,1);assert.equal(preview.data.updated,1);
+ assert.equal(preview.data.after.CMU,2);assert.equal(preview.data.after.Recouvrables,3);
+ const applied=await call('/catalog/import','POST',{mode:'add',items,token:preview.data.token,apply:true});assert.equal(applied.status,200,JSON.stringify(applied.data));
+ products=(await call('/catalog')).data.products;
+ assert.equal(products.find(p=>p.id===rec.id).name,'R1');assert.equal(products.find(p=>p.id===cmu.id).name,'C1 actualisé');assert.equal(products.length,5);
+ // Une ligne de comptage historique conserve ses valeurs même si le produit est retiré.
+ const inv=randomUUID(),line=randomUUID();
+ await pool.query("INSERT INTO inventories(id,structure,inventory_date) VALUES($1,'ESPC test',CURRENT_DATE)",[inv]);
+ await pool.query("INSERT INTO inventory_lines(id,inventory_id,product_id,product_name,program_name,quantity,unit_price_fcfa) VALUES($1,$2,$3,'R1','Recouvrables',12,50)",[line,inv,rec.id]);
+ const replaceItems=[{id:cmu.id,cip:'00123',program_name:'CMU',name:'C1 actualisé'}];
+ const repl=await call('/catalog/import','POST',{mode:'replace',items:replaceItems});
+ assert.equal(repl.status,200,JSON.stringify(repl.data));assert.equal(repl.data.removed,4);
+ assert.equal((await call('/catalog/import','POST',{mode:'replace',items:replaceItems,apply:true,token:repl.data.token})).status,400);
+ assert.equal((await call('/catalog')).data.products.length,5);
+ const removed=await call('/catalog/import','POST',{mode:'replace',items:replaceItems,apply:true,token:repl.data.token,confirm_replace:true});
+ assert.equal(removed.status,200,JSON.stringify(removed.data));
+ assert.equal((await call('/catalog')).data.products.length,1);
+ const old=(await pool.query('SELECT product_id,product_name,quantity::text,unit_price_fcfa::text FROM inventory_lines WHERE id=$1',[line])).rows[0];
+ assert.equal(old.product_id,null);assert.equal(old.product_name,'R1');assert.equal(Number(old.quantity),12);assert.equal(Number(old.unit_price_fcfa),50);
+ await new Promise(r=>server.close(r));await start();
+ assert.equal((await call('/catalog')).data.products.length,1,'les articles supprimés ne reviennent pas après redémarrage');
+ programs=(await call('/programs')).data.programs;assert.equal(programs.some(p=>p.name==='Médicaments essentiels'),false);
+});

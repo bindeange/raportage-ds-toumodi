@@ -8,11 +8,15 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  page.on('pageerror',e=>{console.error(e.message);errors.push(e.message)});
  const user={id:1,role:'ADMIN',nom_entite:'District test'},structure='Centre de test',now=new Date().toISOString();
  const row={id:'abcd',structure,agent:'Agent test',updated_at:now,inventory_date:now.slice(0,10),line_count:1,validated:true,total_value_fcfa:600};
- const product={id:'article',name:'Article test',unit:'Boîte',program_id:1,program_name:'PNLP',barcodes:['101'],barcode_details:[{code:'101',type:'PRODUCT'}],lignes_inventaire:1,stock_disponible:0};
- const mock={'clinical/bootstrap':{structures:[user,{id:2,nom_entite:structure,role:'USER'}]},'clinical/login':{token:'test',user},'inventory/inventories':{inventories:[row]},'inventory/inventories/abcd':{inventory:{...row,lines:[{product_name:product.name,quantity:2,unit_price_fcfa:300}]}},'inventory/settings':{settings:{}},'inventory/programs':{programs:[{name:'PNLP',id:1,product_count:1}]},'inventory/catalog':{products:[product]}};
+ const product={id:'article',cip:'101',name:'Article test',unit:'Boîte',program_id:1,program_name:'PNLP',barcodes:['101'],barcode_details:[{code:'101',type:'PRODUCT'}],lignes_inventaire:1,stock_disponible:0};
+ const productCMU={id:'article-cmu',cip:'101',name:'Article CMU sans code-barres',unit:'Boîte',program_id:2,program_name:'CMU',barcodes:[],barcode_details:[],lignes_inventaire:0};
+ const mock={'clinical/bootstrap':{structures:[user,{id:2,nom_entite:structure,role:'USER'}]},'clinical/login':{token:'test',user},'inventory/inventories':{inventories:[row]},'inventory/inventories/abcd':{inventory:{...row,lines:[{product_name:product.name,quantity:2,unit_price_fcfa:300}]}},'inventory/settings':{settings:{}},'inventory/programs':{programs:[{name:'PNLP',id:1,product_count:1},{name:'CMU',id:2,product_count:1},{name:'Recouvrables',id:3,product_count:0}]},'inventory/catalog':{products:[product,productCMU]}};
  await page.route('**/*',async r=>{
   const u=new URL(r.request().url()),path=u.pathname;
-  if(path==='/api/inventory/barcodes/sync')posted=r.request().postDataJSON();
+  if(path==='/api/inventory/catalog/import'){
+   posted=r.request().postDataJSON();
+   return r.fulfill({json:{ok:true,token:'test',added:2,updated:0,unchanged:0,removed:0,before:{PNLP:1,CMU:1},after:{PNLP:2,CMU:2}}});
+  }
   if(path.startsWith('/api/'))return r.fulfill({json:{ok:true,...mock[path.slice(5)]}});
   const name=path.split('/').pop()||'index.html';
   if(!['index.html','bureau.css','bureau.js','xlsx.min.js','mobile.html'].includes(name))return r.abort();
@@ -46,15 +50,26 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  const wait=page.waitForEvent('download');await click('#mobile button.p');const file=await wait;
  const x=require('../inventaire/xlsx.min.js'),book=x.read(fs.readFileSync(await file.path()),{type:'buffer'});
  assert.equal(book.Sheets.Articles.A2.v,'101');
+ const exported=x.utils.sheet_to_json(book.Sheets.Articles,{defval:''});
+ assert.ok(exported.some(r=>r.Programme==='CMU'&&r.CIP==='101'&&r['Codes-barres']===''));
+ assert.ok(book.Sheets.CIP_partages);
  const mobile=x.utils.book_new();
  x.utils.book_append_sheet(mobile,x.utils.aoa_to_sheet([['CIP','DCI','Programme','Prix de vente','Codes-barres','Lot'],['0123','Aspirine','PNLP',123,'0045;test56','Lot 1'],['0123','Aspirine','PNLP',123,'','Lot 2']]),'Articles');
- page.once('dialog',d=>d.accept());
- 
- await page.setInputFiles('#xfile',{name:'articles.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:Buffer.from(x.write(mobile,{type:'buffer',bookType:'xlsx'}))});
- await page.waitForFunction(()=>document.querySelector('#msg').textContent.length>0);
- assert.match(await page.innerText('#msg'),/importé/);
- assert.equal(posted.items.length,1);assert.equal(posted.items[0].unit_price_fcfa,123);
- assert.deepEqual(posted.items[0].barcodes,['0123','0045','test56']);
+ x.utils.book_append_sheet(mobile,x.utils.aoa_to_sheet([['Code CIP','DCI'],['0123','Aspirine CMU']]),'CMU');
+ const uploaded={name:'articles.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:Buffer.from(x.write(mobile,{type:'buffer',bookType:'xlsx'}))};
+ await page.setInputFiles('#xfile',uploaded);
+ await visible('#import-preview');assert.match(await page.innerText('#import-programs'),/CMU/);
+ assert.equal(posted.items.length,2);assert.equal(posted.items[0].unit_price_fcfa,123);
+ assert.deepEqual(posted.items[0].barcode_details.map(d=>d.code),['0045','test56']);
+ assert.equal(posted.items[1].program_name,'CMU');assert.equal(posted.items[1].cip,'0123');
+ await click('#import-confirm');
+ await page.waitForFunction(()=>document.querySelector('#msg').textContent.includes('ajouté(s)'));
+ assert.equal(posted.apply,true);assert.equal(posted.mode,'add');
+ await page.locator('button[onclick="chooseImport(\'replace\')"]').evaluate(el=>el.click());
+ await page.setInputFiles('#xfile',uploaded);
+ await visible('#import-preview');assert.equal(await page.locator('#import-confirm').isEnabled(),false);
+ const backup=page.waitForEvent('download');await click('#import-backup');await backup;assert.equal(await page.locator('#import-confirm').isEnabled(),true);
+ await click('#import-preview button[onclick="cancelImport()"]');
  await click('footer button');await visible('#login-card');
  await page.goto('https://district.test/inventaire/mobile.html');await visible('#initGo');
  assert.deepEqual(errors,[]);console.log('Bureau 1024/1366/1920, filtres, transmission, catalogue Excel et saisie mobile vérifiés');
