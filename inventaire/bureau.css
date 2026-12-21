@@ -15,3 +15,8 @@ main{margin-left:var(--rail)}header,.line,.bar{display:flex;align-items:center;g
 .apk-install{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,216px);gap:20px;align-items:start}.apk-qr{margin:0;text-align:center}.apk-qr img{display:block;width:100%;max-width:216px;height:auto;margin:auto;border:1px solid var(--bd);border-radius:8px;image-rendering:pixelated}.apk-qr figcaption{margin-top:8px;color:var(--mu);font-size:12px}.apk-install .bar{align-items:stretch}.apk-install p{overflow-wrap:anywhere}
 @media(max-width:1500px) and (min-width:1151px){.apk-install{grid-template-columns:1fr}.apk-qr{text-align:left}.apk-qr img{margin-left:0}}
 @media(max-width:650px){.apk-install{grid-template-columns:1fr}.apk-qr{max-width:216px;margin:0 auto}}
+
+/* Saisie groupée des données articles */
+.articles-table{max-height:65vh}.articles-table th:nth-child(1){width:48%}.articles-table th:nth-child(2){width:27%}.articles-table th:nth-child(3){width:25%}
+.articles-table input{width:100%;min-width:0}.articles-table td:nth-child(3){font-variant-numeric:tabular-nums}.articles-table td:first-child{overflow-wrap:anywhere}.article-cip{display:block;font-size:11px;font-weight:500;letter-spacing:0;color:var(--mu);margin-top:3px}.articles-actions{margin:14px 0 0;justify-content:space-between}.articles-actions #articles-save{min-width:125px}.article-sheet input:disabled{opacity:.7}button:disabled{cursor:not-allowed;opacity:.55}
+@media(max-width:640px){.articles-table table{min-width:480px}.articles-actions{align-items:flex-start}}

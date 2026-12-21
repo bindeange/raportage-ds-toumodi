@@ -4,15 +4,21 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  try{
  const page=await browser.newPage({viewport:{width:1440,height:900},serviceWorkers:'block'});
  page.setDefaultTimeout(6000);
- let posted;const errors=[];
+ let posted,bulkPosted;const errors=[];
  page.on('pageerror',e=>{console.error(e.message);errors.push(e.message)});
  const user={id:1,role:'ADMIN',nom_entite:'District test'},structure='Centre de test',now=new Date().toISOString();
  const row={id:'abcd',structure,agent:'Agent test',updated_at:now,inventory_date:now.slice(0,10),line_count:1,validated:true,total_value_fcfa:600};
  const product={id:'article',cip:'101',name:'Article test',unit:'Boîte',program_id:1,program_name:'PNLP',barcodes:['101'],barcode_details:[{code:'101',type:'PRODUCT'}],lignes_inventaire:1,stock_disponible:0};
  const productCMU={id:'article-cmu',cip:'101',name:'Article CMU sans code-barres',unit:'Boîte',program_id:2,program_name:'CMU',barcodes:[],barcode_details:[],lignes_inventaire:0};
- const mock={'clinical/bootstrap':{structures:[user,{id:2,nom_entite:structure,role:'USER'}]},'clinical/login':{token:'test',user},'inventory/inventories':{inventories:[row]},'inventory/inventories/abcd':{inventory:{...row,lines:[{product_name:product.name,quantity:2,unit_price_fcfa:300}]}},'inventory/settings':{settings:{}},'inventory/programs':{programs:[{name:'PNLP',id:1,product_count:1},{name:'CMU',id:2,product_count:1},{name:'Recouvrables',id:3,product_count:0}]},'inventory/catalog':{products:[product,productCMU]}};
+ const productAlpha={id:'article-alpha',cip:'100',name:'Alpha',unit:'Comprimé',unit_price_fcfa:20,program_id:1,program_name:'PNLP',barcodes:[],barcode_details:[],lignes_inventaire:0};
+ const mock={'clinical/bootstrap':{structures:[user,{id:2,nom_entite:structure,role:'USER'}]},'clinical/login':{token:'test',user},'inventory/inventories':{inventories:[row]},'inventory/inventories/abcd':{inventory:{...row,lines:[{product_name:product.name,quantity:2,unit_price_fcfa:300}]}},'inventory/settings':{settings:{}},'inventory/programs':{programs:[{name:'PNLP',id:1,product_count:2},{name:'CMU',id:2,product_count:1},{name:'Recouvrables',id:3,product_count:0}]},'inventory/catalog':{products:[product,productCMU,productAlpha]}};
  await page.route('**/*',async r=>{
   const u=new URL(r.request().url()),path=u.pathname;
+  if(path==='/api/inventory/catalog/articles/bulk'){
+   bulkPosted=r.request().postDataJSON();
+   for(const item of bulkPosted.items){const target=mock['inventory/catalog'].products.find(p=>p.id===item.id);Object.assign(target,{name:item.name,unit:item.unit,unit_price_fcfa:item.unit_price_fcfa})}
+   return r.fulfill({json:{ok:true,updated:bulkPosted.items.length}});
+  }
   if(path==='/api/inventory/catalog/import'){
    posted=r.request().postDataJSON();
    return r.fulfill({json:{ok:true,token:'test',added:2,updated:0,unchanged:0,removed:0,before:{PNLP:1,CMU:1},after:{PNLP:2,CMU:2}}});
@@ -34,11 +40,24 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  await click('#art-body button');await visible('#art-form');assert.equal(await page.inputValue('#f-name'),'Article test');
  for(const width of [1366,1024,1920]){
   await page.setViewportSize({width,height:880});
-  for(const key of ['bord','receptions','structures','catalogue','programmes','mobile','parametres']){
+  for(const key of ['bord','receptions','structures','articles','catalogue','programmes','mobile','parametres']){
    await click('nav a[href="#'+key+'"]');await visible('#'+key);
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),key+' overflow '+width);
   }
  }
+ await click('nav a[href="#articles"]');await page.selectOption('#articles-program','1');
+ assert.equal(await page.locator('#articles-body tr').count(),2);assert.match(await page.locator('#articles-body tr').first().innerText(),/Alpha/);
+ assert.equal(await page.locator('#articles-body button').count(),0);
+ assert.equal(await page.locator('#articles button#articles-edit').count(),1);
+ await click('#articles-edit');
+ assert.equal(await page.locator('#articles-body input').count(),6);
+ await page.locator('#articles-body tr').first().locator('[data-field=name]').fill('A Alpha actualisé');
+ await page.locator('#articles-body tr').last().locator('[data-field=price]').fill('200');
+ assert.equal(await page.locator('#articles-save').isEnabled(),true);await click('#articles-save');
+ await page.waitForFunction(()=>document.querySelector('#msg').textContent.includes('enregistré(s)'));
+ assert.equal(bulkPosted.items.length,2);assert.equal(bulkPosted.items[0].name,'A Alpha actualisé');
+ assert.equal(bulkPosted.items[1].unit_price_fcfa,200);
+ assert.equal(await page.locator('#articles-body input').count(),0);
  await click('nav a[href="#structures"]');await click('#team button');await visible('#receptions');assert.equal(await page.inputValue('#inv-struct'),structure);
  await click('nav a[href="#mobile"]');
  assert.equal(await page.locator('#link').getAttribute('href'),'/inventaire/telecharger-apk');
