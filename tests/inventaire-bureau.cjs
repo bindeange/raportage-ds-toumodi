@@ -67,7 +67,8 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  assert.match(await page.locator('#mobile').innerText(),/21\/12\/2026/);
  assert.equal(await page.locator('#mobile a[href="https://github.com/bindeange/raportage-ds-toumodi/releases/download/inventaire-ds-v3/Inventaire-DS.apk"]').count(),1);
  assert.equal(await page.locator('#mobile a[href="https://github.com/bindeange/raportage-ds-toumodi/releases/download/inventaire-ds-v2/Inventaire-DS.apk"]').count(),1);
- assert.match(await page.locator('#mobile').innerText(),/Synchroniser les prix et codes-barres/);
+ assert.equal(await page.locator('#mobile a[href="https://github.com/bindeange/raportage-ds-toumodi/releases/download/inventaire-ds-v4/Inventaire-DS.apk"]').count(),1);
+ assert.match(await page.locator('#mobile').innerText(),/Synchroniser avec le District/);
  const wait=page.waitForEvent('download');await click('#mobile button.p');const file=await wait;
  const x=require('../inventaire/xlsx.min.js'),book=x.read(fs.readFileSync(await file.path()),{type:'buffer'});
  assert.equal(book.Sheets.Articles.A2.v,'101');
