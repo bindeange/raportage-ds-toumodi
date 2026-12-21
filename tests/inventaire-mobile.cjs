@@ -33,7 +33,7 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
   await page.locator('#init1').fill('test-password');await page.locator('#init2').fill('test-password');await click('Créer le compte admin');
   await page.locator('#lp').fill('test-password');await click('Connexion');
   await click('⇅ Synchroniser avec le District');await page.locator('#ca').selectOption('0');await page.locator('#cp').fill('password');await click('Synchroniser');
-  await page.getByText(/Dernière synchronisation/).waitFor();
+  await page.locator('.md').waitFor({state:'hidden'});await page.getByText(/Dernière synchronisation/).waitFor();
   await click('+ Nouvel inventaire');await page.locator('#ss').selectOption({label:'CSU BINAVA'});await page.locator('#sp').selectOption('CMU');await click('Commencer l’inventaire');
   await page.locator('#inventory-products').getByText('Article CMU',{exact:true}).waitFor();
   assert.deepEqual(await page.locator('#inventory-products .product-card .ln b').allTextContents(),['Alpha CMU','Article CMU']);
@@ -49,9 +49,9 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
   await page.getByText('Total : 16 Flacon').waitFor();
   // Sync from the home button, verifies both code types and independent lots.
   await page.getByRole('button',{name:'←'}).click();await click('⇅ Synchroniser avec le District');await page.locator('#ca').selectOption('0');await page.locator('#cp').fill('password');await click('Synchroniser');
-  await page.getByText(/Dernière synchronisation/).waitFor();
+  await page.locator('.md').waitFor({state:'hidden'});await page.getByText(/Dernière synchronisation/).waitFor();
   const sent=requests.flatMap(x=>x.barcodes||[]);
-  assert.ok(sent.some(b=>b.code==='BARLOT'&&b.type==='LOT'&&b.lot_number==='L-2027'&&b.product_id==='c'));
+  assert.ok(sent.some(b=>b.code==='BARLOT'&&b.type==='LOT'&&b.lot_number==='L-2027'&&b.product_id==='c'),JSON.stringify(requests));
   assert.ok(sent.some(b=>b.code==='BARDCl'&&b.type==='PRODUCT'&&b.product_id==='c'));
   assert.ok(requests.flatMap(x=>x.lots||[]).some(l=>l.lot_number==='L-2028'&&l.product_id==='c'));
   // Selected structure is retained when transmitting, no re-selection.
