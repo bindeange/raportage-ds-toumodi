@@ -1,0 +1,254 @@
+/* Inventaire DS — salon local distinct du mode individuel. */
+'use strict';
+const InvCollab = (() => {
+ const storage='invds-collab-1', pendingStorage=storage+'-pending';
+ const fresh=()=>crypto.randomUUID();
+ const normalize=v=>String(v??'').normalize('NFKC').trim().toUpperCase();
+ const has=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
+ const lotKey=(product,lot)=>JSON.stringify([product,normalize(lot)]);
+ // Compare-and-set: a stale absolute quantity is never silently added or overwritten.
+ function apply(h,op,commit){
+  const {catalog,state}=h;
+  if(!op||!(/^[a-f0-9-]{36}$/i).test(op.id||''))return {error:'Opération non valide.'};
+  if(has(state.acks,op.id))return state.acks[op.id];
+  if(state.closed)return {error:'Inventaire clôturé.'};
+  if(typeof op.product!=='string'||!has(catalog,op.product)||typeof op.lot!=='string'||op.lot.trim().length>120||
+     !Number.isSafeInteger(op.base)||op.base<0||typeof op.exp!=='string'||(op.exp&&!validDate(op.exp))||
+     typeof op.qty!=='number'||!Number.isFinite(op.qty)||op.qty<0||op.qty>99999999999.999)
+    return {error:'Produit, lot, date ou quantité non valide.'};
+  const key=lotKey(op.product,op.lot),prior=state.rows[key],rev=prior?.rev??0;
+  if(rev!==op.base)return {conflict:true,row:prior, message:'Ce lot a été modifié par un autre appareil. Vérifiez la quantité enregistrée avant de ressaisir.'};
+  if(Object.keys(state.acks).length>=20000||(!prior&&Object.keys(state.rows).length>=3500))return {error:'Capacité de session atteinte ; clôturez cet inventaire.'};
+  const row={id:prior?.id??op.id,product:op.product,lot:prior?.lot??op.lot.trim(),exp:op.exp,qty:op.qty,rev:state.seq+1,by:String(op.by||'Agent').slice(0,60)};
+  const receipt={ok:true,rev:row.rev};
+  const next={...state,seq:row.rev,rows:{...state.rows,[key]:row},acks:{...state.acks,[op.id]:receipt}};
+  commit(next); // Persist first. A failed write cannot be acknowledged.
+  h.state=next;return receipt;
+ }
+ function validDate(raw){if(!/^\d{4}-\d{2}-\d{2}$/.test(raw))return false;const d=new Date(raw+'T00:00:00Z');return !isNaN(d)&&d.toISOString().slice(0,10)===raw;}
+ function read(key){try{return JSON.parse(localStorage.getItem(key)||'null')}catch{return null}}
+ function storeHost(h){localStorage.setItem(storage,JSON.stringify(h))}
+ function snapshot(h,prev){
+  const full=prev==null||prev<0||prev>h.state.seq;
+  return {id:h.id,seq:h.state.seq,closed:h.state.closed,rows:Object.values(h.state.rows).filter(row=>full||row.rev>prev),...(full?{full:true,meta:h.meta,catalog:h.catalog}:{} )};
+ }
+ const native=()=>window.InventaireAndroid;
+ const enabled=()=>typeof native()?.lanStart==='function';
+ let host=null,room=null,role=null,invite=null,pending=null,busy=false,poll=null,generation=0, online=false;
+ let productQuery='';
+ const calls=new Map();
+ window.invLanResult=(id,raw,error)=>{const c=calls.get(id);if(!c)return;calls.delete(id);clearTimeout(c.timer);if(error)c.reject(Error(error));else try{c.resolve(JSON.parse(raw))}catch(e){c.reject(e)}};
+ function call(method,...args){return new Promise((resolve,reject)=>{
+  const id=fresh(),timer=setTimeout(()=>{calls.delete(id);reject(Error('Le réseau local ne répond pas.'))},8000);
+  calls.set(id,{resolve,reject,timer});try{native()[method](id,...args);}catch(e){clearTimeout(timer);calls.delete(id);reject(e)}
+ })}
+ function deliver(req){
+  if(!host)return {error:'Session inactive.'};
+  if(req.id&&req.id!==host.id)return {error:'Ce QR code ne correspond pas à la session.'};
+  if(req.kind==='state')return snapshot(host,Number.isSafeInteger(req.seq)?req.seq:null);
+  if(req.kind==='write'&&req.id===host.id){
+   const result=apply(host,req.op,state=>storeHost({...host,state}));
+   return {...result,update:snapshot(host,req.seq)};
+  }
+  return {error:'Requête non valide.'};
+ }
+ window.invLanHostRequest=(id,hostId,raw)=>{
+  let result;
+  try{result=host?.id===hostId?deliver(JSON.parse(raw)):{error:"Session inactive."};if(role==='host'&&result.ok){refresh(snapshot(host,room.seq));}}
+  catch{result={retry:true,error:'Enregistrement impossible sur le téléphone hôte. La saisie sera retentée.'}}
+  native().lanReply(id,JSON.stringify(result));
+ };
+ async function exchange(req){return call('lanSend',invite,JSON.stringify(req))}
+ function refresh(packet, redraw=true){
+  if(!packet||(!packet.full&&(!room||packet.id!==room.id))||(!packet.full&&packet.seq<room.seq))return;
+  if(packet.full)room={id:packet.id,meta:packet.meta,catalog:packet.catalog,seq:packet.seq,rows:new Map()};
+  room.seq=packet.seq;room.closed=packet.closed;
+  for(const row of packet.rows)room.rows.set(lotKey(row.product,row.lot),row);
+  if(redraw&&view==='collab'&&!document.querySelector('.md'))render();
+ }
+ function menu(){
+  const h=read(storage);
+  stockSheet(sheetHeader('Type d’inventaire','Les autres appareils se connectent au même Wi-Fi local.')+
+   (native()?.isPilot?.()?'<p class=notice>Version pilote isolée. Utilisez exclusivement des produits et comptages fictifs.</p><button class="b alt" onclick="InvCollab.seed()">Charger les données fictives</button>':'')+
+   '<button class=b onclick="closeM();newSess(true)">Inventaire individuel</button>'+
+   '<button class=b onclick="InvCollab.collaborationMenu()">Inventaire collaboratif</button>');
+ }
+ function collaborationMenu(){
+  const h=read(storage);
+  stockSheet(sheetHeader('Inventaire collaboratif','Même réseau Wi-Fi, sans Internet.')+
+   '<button class=b onclick="closeM();newSess(true,true)">Héberger une session</button>'+
+   '<button class="b alt" onclick="InvCollab.joinDialog()">Rejoindre avec un QR code</button>'+
+   (h&&!h.state.closed?'<button class="b alt" onclick="InvCollab.resume()">Reprendre mon salon hôte</button>':
+    h?.state.closed?'<button class="b alt" onclick="InvCollab.recoverClosed()">Retrouver le dernier inventaire clôturé</button>':''));
+ }
+ function seed(){
+  if(!native()?.isPilot?.())return;
+  if(!S.str.some(x=>x.id==='pilot-espc'))S.str.push({id:'pilot-espc',nom:'ESPC FICTIF'});
+  if(!S.cat['pilot-0001'])S.cat['pilot-0001']={cip:'0001',dci:'Produit fictif',prog:'CMU (essai)',unit:'Boîte',prix:100,lots:{'PILOTE-A':{exp:'2030-05-31'},'PILOTE-B':{exp:'2030-08-31'}}};
+  save();closeM();menu();
+ }
+ function clear(){
+  generation++;clearTimeout(poll);poll=null;
+  if(role==='host')native().lanClose();
+  host=null;room=null;role=null;invite=null;pending=null;busy=false;online=false;
+ }
+ function leave(){if(busy)return alert('Attendez la fin de l’enregistrement.');clear();closeM();go('h');}
+ async function start(s){
+  const saved=read(storage);
+  if(saved&&!saved.state.closed)return alert('Un salon hôte existe déjà. Reprenez-le avant de créer un autre.');
+  if(saved?.state.closed&&!S.sess.some(x=>x.id===saved.id)){
+   try{archive(saved)}catch{return alert('L’inventaire précédent n’a pas pu être archivé. Récupérez-le avant de créer un salon.')}
+  }
+  const catalog=Object.create(null);
+  for(const [key,c] of productsFor(s))catalog[key]={cip:c.cip||'',name:c.dci||key,unit:c.unit||'',price:num(c.prix),districtId:c.districtId||null,lots:Object.entries(c.lots||{}).map(([lot,x])=>[lot,x.exp||'']),codes:[]};
+  for(const [code,key] of Object.entries(S.bc))if(has(catalog,key)){
+   const d=S.codeDetails[code];catalog[key].codes.push([code,d?.lot_number||'',d?.expiry_date||'']);
+  }
+  if(!Object.keys(catalog).length)return alert('Aucun article dans ce programme.');
+  await openHost({id:fresh(),meta:{name:s.name,date:s.date,str:s.str,structureName:s.structureName,prog:s.prog,user:U.n},catalog,state:{seq:0,rows:{},acks:{},closed:false}});
+ }
+ async function openHost(h){
+  if(busy)return;clear();busy=true;
+  try{
+   host=h;role='host';
+   if(new TextEncoder().encode(JSON.stringify(snapshot(host,null))).length>3900000)throw Error('Le catalogue est trop volumineux pour une session locale.');
+   const result=await call('lanStart',h.id);
+   storeHost(h);invite=result;online=true;refresh(snapshot(host,null),false);
+   closeM();go('collab');showInvite();
+  }catch(e){clear();alert(e.message)}finally{busy=false}
+ }
+ function resume(){const h=read(storage);if(h&&!h.state.closed)openHost(h)}
+ function recoverClosed(){const h=read(storage);if(!h?.state.closed)return;try{archive(h);closeM();go('s',h.id)}catch(e){alert(e.message)}}
+ function showInvite(){
+  if(role!=='host'||!invite)return;
+  stockSheet(sheetHeader('QR de la session',room.meta.structureName+' · '+room.meta.prog)+
+   '<p>Connectez les téléphones au même Wi-Fi, ou au point d’accès de l’hôte. Gardez l’application ouverte sur l’hôte.</p>'+
+   '<img width="250" height="250" alt="QR code de connexion" src="data:image/png;base64,'+esc(invite.qr)+'">'+
+   '<details><summary>Code à saisir manuellement</summary><input readonly value="'+esc(invite.invite)+'"></details><button class=b onclick="closeM()">Compter</button>');
+ }
+ function joinDialog(){
+  stockSheet(sheetHeader('Rejoindre un inventaire','Connectez-vous d’abord au Wi-Fi de l’hôte.')+
+   '<button class=b onclick="InvCollab.scanInvite()">Scanner le QR de l’hôte</button>'+
+   '<label>Ou saisir le code de connexion</label><input id=collab-invite autocomplete=off placeholder="INVDS1:…"><button class="b alt" onclick="InvCollab.join(document.querySelector(\'#collab-invite\').value)">Rejoindre</button>');
+ }
+ function scanInvite(){closeM();scan(raw=>{if(raw)join(raw.trim());else joinDialog()});}
+ async function join(raw){
+  if(busy)return;
+  if(!/^INVDS1:[0-9.]+:[0-9]+:[A-Za-z0-9_-]{43}$/.test(raw.trim()))return alert('Ce QR code ne correspond pas à une invitation Inventaire DS.');
+  clear();busy=true;invite=raw.trim();role='guest';
+  try{
+   const p=await exchange({kind:'state'});
+   if(p.error)throw Error(p.error);
+   refresh(p,false);online=true;pending=read(pendingStorage)?.[room.id]??null;
+   closeM();go('collab');schedule();
+  }catch(e){clear();alert(e.message)}finally{busy=false}
+ }
+ function schedule(){
+  clearTimeout(poll);const gen=generation;
+  if(role!=='guest'||!room||room.closed)return;
+  poll=setTimeout(async()=>{
+   if(gen!==generation||role!=='guest')return;
+   if(!busy){busy=true;try{
+    if(pending)await sendPending(gen);
+    else{const data=await exchange({kind:'state',id:room.id,seq:room.seq});
+     if(gen!==generation)return;if(data.error)throw Error(data.error);
+     const changed=data.seq!==room.seq||!!data.closed!==!!room.closed||!online;
+     online=true;refresh(data,changed);
+    }
+   }catch{if(gen===generation&&online){online=false;if(!document.querySelector('.md'))render()}}
+    finally{if(gen===generation)busy=false}
+   }
+   if(gen===generation)schedule();
+  },850);
+ }
+ function forgetPending(){
+  const all=read(pendingStorage)||{};delete all[room.id];localStorage.setItem(pendingStorage,JSON.stringify(all));pending=null;
+ }
+ async function sendPending(gen=generation){
+  const data=await exchange({kind:'write',id:room.id,seq:room.seq,op:pending});
+  if(gen!==generation)return;
+  online=true;refresh(data.update,false);
+  const op=pending;
+  if(data.retry)throw Error(data.error);
+  if(data.ok||data.conflict||data.error)forgetPending();
+  if(data.conflict){
+   const q=data.row?.qty,exp=data.row?.exp;
+   alert(data.message+'\nQuantité enregistrée : '+q+(exp?' · DLC '+exp:'')+'\nVotre saisie : '+op.qty+'.');
+  }else if(data.error)alert(data.error);
+  if(!document.querySelector('.md'))render();
+ }
+ function render(){
+  if(!room)return home();
+  const rows=[...room.rows.values()].sort((a,b)=>room.catalog[a.product].name.localeCompare(room.catalog[b.product].name,'fr')||a.lot.localeCompare(b.lot));
+  const meta=room.meta;
+  app.innerHTML='<header class=stock-header><button type=button aria-label="Retour" onclick="InvCollab.leave()">←</button><div><b>Inventaire collaboratif</b><small>'+esc(meta.structureName)+' · '+esc(meta.prog)+'</small></div><span class=tag>'+(room.closed?'Clôturé':online?'Réseau local':'Hôte indisponible')+'</span></header>'+
+   '<main class=stock-screen><section class=stock-overview><h2>'+esc(meta.name)+'</h2><p>'+rows.length+' lot(s) · '+new Set(rows.map(l=>l.product)).size+' article(s)</p>'+(role==='host'?'<button class="b alt" onclick="InvCollab.showInvite()">Afficher le QR code</button>':'')+
+   (pending?'<p role=status>Une saisie attend la confirmation de l’hôte.</p>':'')+'</section><h3>Lots comptés</h3>'+
+   (rows.map(l=>'<button type=button class=counted-card '+(room.closed?'disabled':'onclick="InvCollab.edit('+arg(l.product)+','+arg(l.lot)+')"')+'><div class=head><b>'+esc(room.catalog[l.product].name)+'</b><b>'+esc(l.qty)+' '+esc(room.catalog[l.product].unit)+'</b></div><div class=sub>'+esc(l.lot||'Sans lot')+' · DLC '+esc(l.exp||'—')+' · '+esc(l.by)+'</div></button>').join('')||'<p>Aucun comptage enregistré.</p>')+'</main>'+
+   (room.closed?'':'<div class=stock-dock role=group aria-label="Actions flottantes de l’inventaire">'+dockButton('scan','Scanner','InvCollab.scanProduct()')+
+     (role==='host'?dockButton('check','Clôturer','InvCollab.finish()','last'):'')+dockButton('add','Ajouter article','InvCollab.picker()','primary')+'</div>');
+ }
+ function picker(){
+  if(room.closed||pending)return alert('Attendez la confirmation de la saisie en cours.');
+  productQuery='';stockSheet(sheetHeader('Ajouter un article',room.meta.prog)+'<input id=collab-query class=picker-search placeholder="Rechercher par DCI ou CIP" oninput="InvCollab.drawPicker()"><div class=picker-list id=collab-picker></div>');drawPicker();
+ }
+ function drawPicker(){
+  productQuery=searchKey($('#collab-query').value);const el=$('#collab-picker');
+  const entries=Object.entries(room.catalog).filter(([k,c])=>searchKey(c.name+' '+c.cip).includes(productQuery)).sort((a,b)=>a[1].name.localeCompare(b[1].name,'fr'));
+  el.innerHTML=entries.slice(0,100).map(([k,c])=>'<button class=picker-row type=button onclick="InvCollab.edit('+arg(k)+')"><b>'+esc(c.name)+'</b><small>'+esc(c.cip)+' · '+fmt(c.price)+'</small></button>').join('')+(entries.length>100?'<small>Affinez la recherche pour afficher les autres articles.</small>':'');
+ }
+ function scanProduct(){
+  if(room.closed||pending)return;
+  scan(raw=>{if(!raw)return;const p=parseScan(raw),matches=[];
+   for(const [k,c] of Object.entries(room.catalog)){
+    const found=c.codes.find(x=>x[0]===p.code);
+    if(found||c.cip===p.code)matches.push([k,p.lot||found?.[1],p.exp||found?.[2]]);
+   }
+   if(matches.length===1)edit(...matches[0]);else{alert(matches.length?'Plusieurs articles correspondent. Choisissez la DCI.':'Code inconnu dans le catalogue du salon.');picker()}
+  });
+ }
+ function edit(key,lot,expiry){
+  if(room.closed||pending)return;
+  const c=room.catalog[key],existing=typeof lot==='string'?room.rows.get(lotKey(key,lot)):null;
+  const found=new Map(c.lots);for(const l of room.rows.values())if(l.product===key)found.set(l.lot,l.exp);
+  // Capture the revisions visible when the edit form opens, not when it is submitted.
+  const revisions=new Map([...room.rows].filter(([,row])=>row.product===key).map(([k,row])=>[k,row.rev]));
+  stockSheet(sheetHeader(c.name,'Saisissez le total observé pour ce lot.')+
+   '<label>Lot</label><input id=collab-lot list=collab-lots maxlength=120 value="'+esc(lot)+'" '+(existing?'readonly':'')+'><datalist id=collab-lots>'+
+   [...found.keys()].filter(Boolean).map(l=>'<option value="'+esc(l)+'"></option>').join('')+'</datalist>'+
+   '<label>Péremption</label><input id=collab-exp type=date value="'+esc(existing?.exp||expiry||found.get(lot)||'')+'">'+
+   '<p>Prix unitaire : '+fmt(c.price)+'</p><label>Quantité physique</label><input id=collab-qty type=number min=0 step=0.001 inputmode=decimal value="'+esc(existing?.qty)+'"><button class=b id=collab-save>Enregistrer</button>');
+  $('#collab-lot').addEventListener('change',()=>{const val=$('#collab-lot').value;const row=room.rows.get(lotKey(key,val));if(row){closeM();edit(key,row.lot,row.exp);}else if(found.has(val))$('#collab-exp').value=found.get(val);});
+  $('#collab-save').onclick=()=>{
+   if(busy||pending)return;
+   const val=$('#collab-lot').value.trim(),raw=$('#collab-qty').value,qty=Number(raw),exp=$('#collab-exp').value;
+   if(!raw||!Number.isFinite(qty)||qty<0||qty>99999999999.999)return alert('Quantité valide requise.');
+   if(!existing&&revisions.has(lotKey(key,val)))return alert('Ce lot est déjà compté. Ouvrez la ligne existante pour la modifier.');
+   const op={id:fresh(),product:key,lot:val,qty,exp,base:revisions.get(lotKey(key,val))??0,by:U.n};
+   if(role==='host'){
+    try{const reply=deliver({kind:'write',id:room.id,seq:room.seq,op});if(!reply.ok){if(reply.conflict){refresh(reply.update,false);closeM();render();}return alert(reply.error||reply.message);}
+     closeM();refresh(reply.update);
+    }catch(e){alert('Impossible d’enregistrer le comptage local.')}return;
+   }
+   try{const all=read(pendingStorage)||{};all[room.id]=op;localStorage.setItem(pendingStorage,JSON.stringify(all));pending=op;}catch{return alert('Impossible de conserver la saisie en attente.');}
+   closeM();render();schedule();
+  };
+ }
+ function archive(h){
+  if(S.sess.some(x=>x.id===h.id))return;
+  const {meta,catalog,state}=h;
+  const lines=Object.values(state.rows).map(r=>{const c=catalog[r.product];return {id:r.id,ic:r.product,productId:c.districtId,name:c.name,p:meta.prog,u:c.unit,lot:r.lot,exp:r.exp,q:r.qty,pv:c.price,by:r.by};});
+  const entry={...meta,id:h.id,lines,strict:true,syncRevision:null,sy:0,val:1};
+  freeze(entry);S.sess.unshift(entry);
+  try{save();}catch(e){S.sess.shift();throw e}
+ }
+ function finish(){
+  if(role!=='host'||!room.rows.size||!confirm('Clôturer l’inventaire collaboratif ? Vérifiez que tous les participants ont reçu confirmation de leurs saisies. Le résultat restera sur cet appareil.'))return;
+  try{const state={...host.state,closed:true,seq:host.state.seq+1};storeHost({...host,state});host.state=state;
+   archive(host);closeM();refresh(snapshot(host,room.seq));
+   alert('Inventaire clôturé et archivé sur l’hôte. Aucun envoi au District.');
+  }catch{if(host?.state.closed){refresh(snapshot(host,room.seq));alert('Session clôturée, mais l’archive n’a pas pu être créée. Utilisez « Retrouver le dernier inventaire clôturé ».');}else alert('Clôture non enregistrée.');}
+ }
+ return {enabled,menu,collaborationMenu,seed,start,resume,recoverClosed,joinDialog,scanInvite,join,showInvite,leave,render,picker,drawPicker,edit,scanProduct,finish,apply,snapshot,lotKey,clear};
+})();
+window.InvCollab=InvCollab;

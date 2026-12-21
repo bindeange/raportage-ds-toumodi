@@ -27,7 +27,7 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
    if(path==='/api/inventory/inventories/pull')return route.fulfill({json:{ok:true,inventories:[{id:'remote',structure:'CSU BINAVA',inventory_date:'2026-12-20',programs:'CMU',line_count:1,total_value_fcfa:'50',validated:true}],next_cursor:null}});
    if(path==='/api/inventory/inventories/sync'){transmitted=req.postDataJSON().inventory;return route.fulfill({json:{ok:true,inventory_id:transmitted.id,lines:transmitted.lines.length,sync_revision:'1'}})}
    if(path.startsWith('/api/'))return route.fulfill({json:{ok:true,...mocks[path.slice(5)]}});
-   const name=path.split('/').pop();if(!['mobile.html','xlsx.min.js','manifest.json'].includes(name))return route.abort();
+   const name=path.split('/').pop();if(!['mobile.html','xlsx.min.js','manifest.json','collaboratif.js'].includes(name))return route.abort();
    return route.fulfill({path:'inventaire/'+name});
   });
   const click=name=>page.getByRole('button',{name,exact:true}).click();

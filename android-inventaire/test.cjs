@@ -55,3 +55,53 @@ assert.throws(()=>register('00123','LOT-CMU','LOT','X','2027-12-31'),/déjà ass
 const pending=refresh(remote);assert.ok(pending.proposals.some(b=>b.code==='LOT-CMU'&&b.type==='LOT'&&b.lot_number==='L2027'));
 assert.ok(pending.lotProposals.some(l=>l.lot_number==='L2027'));
 console.log('Structures, programme, lots et associations distinctes vérifiés');
+
+
+// Transfert hors ligne de v4 : les identifiants, quantités, lots et prix restent exacts.
+ctx.XLSX=XLSX;
+vm.runInContext(`S.sess=[{id:'FICTIF-1',name:'Inventaire fictif',str:'S1',prog:'CMU',date:'2026-12-21',lines:[
+{id:'a',ic:'district:c',lot:'LOT-A',q:0,exp:'2028-01-01',pv:50},{id:'b',ic:'district:c',lot:'LOT-B',q:7.25,exp:'2028-02-01',pv:50}]}];S.oms={token:'SECRET-FICTIF'};S.users=[{n:'admin',h:'SECRET-LOCAL',r:'admin'}]`,ctx);
+const wbMigration=vm.runInContext('migrationWorkbook()',ctx);
+const reread=XLSX.read(XLSX.write(wbMigration,{type:'buffer',bookType:'xlsx'}),{type:'buffer'});
+const restored=vm.runInContext('migrationRead',ctx)(reread);
+assert.equal(restored.sess[0].lines[0].q,0);
+assert.equal(restored.sess[0].lines[1].q,7.25);
+assert.equal(restored.sess[0].lines[1].lot,'LOT-B');
+assert.equal(restored.sess[0].lines[1].pv,50);
+assert.ok(!JSON.stringify(restored).includes('SECRET'));
+assert.throws(()=>vm.runInContext('migrationRestore',ctx)(restored),/installation vide/);
+vm.runInContext("S.sess=[];S.cat={};S.users=[{n:'nouvel-admin',r:'admin',h:'NOUVEAU'}]",ctx);
+const report=vm.runInContext('migrationRestore',ctx)(restored);
+assert.equal(report.inventories,1);assert.equal(report.lines,2);
+assert.equal(vm.runInContext('S.users[0].n',ctx),'nouvel-admin');
+assert.equal(vm.runInContext('JSON.stringify(S.sess)',ctx),JSON.stringify(restored.sess));
+assert.throws(()=>vm.runInContext('migrationRestore',ctx)(restored),/installation vide/);
+reread.Sheets['Sauvegarde DS'].C1.v='BAD';
+assert.throws(()=>vm.runInContext('migrationRead',ctx)(reread),/SHA-256/);
+console.log('Migration fictive V4 : Excel, deux lots, quantité zéro, décimale, prix, identifiants, contrôle SHA-256, protection des données existantes et absence de mots de passe vérifiés');
+
+// Contrôles du protocole collaboratif sans dépendance au navigateur.
+const collabCtx={window:{},crypto:require('node:crypto').webcrypto,localStorage:store,console};
+vm.createContext(collabCtx);
+vm.runInContext(fs.readFileSync('inventaire/collaboratif.js','utf8'),collabCtx);
+const apply=collabCtx.window.InvCollab.apply;
+const h={catalog:{C1:{name:'Produit fictif'}},state:{seq:0,rows:{},acks:{},closed:false}};
+const op=(lot,qty,base=0)=>({id:require('node:crypto').randomUUID(),product:'C1',lot,qty,base,exp:'2028-01-01',by:'Agent fictif'});
+const a1=op('LOT A',11), b1=op('LOT B',7);
+assert.equal(apply(h,a1,()=>{}).ok,true);
+assert.equal(apply(h,b1,()=>{}).ok,true);
+assert.equal(Object.keys(h.state.rows).length,2);
+const edit1=op('lot a',15,1),edit2=op('LOT A',25,1);
+assert.equal(apply(h,edit1,()=>{}).ok,true);
+assert.equal(apply(h,edit2,()=>{}).conflict,true);
+const retry=op('LOT A',19,3);
+assert.equal(apply(h,retry,()=>{}).ok,true);
+assert.equal(apply(h,retry,()=>{throw Error('ne doit pas réécrire')}).ok,true);
+assert.equal(h.state.seq,4);
+assert.equal(Object.keys(h.state.rows).length,2);
+assert.equal(h.state.rows['["C1","LOT A"]'].qty,19);
+const fail=op('LOT C',8);
+assert.throws(()=>apply(h,fail,()=>{throw Error('disque plein')}),/disque plein/);
+assert.equal(h.state.seq,4);
+assert.ok(!h.state.acks[fail.id]);
+console.log('Collaboration fictive : deux lots distincts, concurrence, relance idempotente et erreur de persistance vérifiées');

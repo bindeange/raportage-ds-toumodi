@@ -21,6 +21,30 @@ import java.util.*;
 public final class Main extends Activity {
  static final String HOST="raportage-ds-toumodi.onrender.com", BASE="https://"+HOST+"/inventaire/";
  WebView web;
+ LocalCount localCount;
+ final ExecutorService lanClient=Executors.newSingleThreadExecutor();
+ final ConcurrentHashMap<String,CompletableFuture<String>> lanReplies=new ConcurrentHashMap<>();
+ void lanStop(){if(localCount!=null){localCount.close();localCount=null;}getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);}
+ String lanHandle(String hostId,String raw)throws Exception{
+  String id=UUID.randomUUID().toString();CompletableFuture<String> result=new CompletableFuture<>();
+  lanReplies.put(id,result);
+  try {
+   runOnUiThread(()->web.evaluateJavascript("window.invLanHostRequest("+org.json.JSONObject.quote(id)+","+org.json.JSONObject.quote(hostId)+","+org.json.JSONObject.quote(raw)+")",null));
+   return result.get(3,TimeUnit.SECONDS);
+  } finally {lanReplies.remove(id);}
+ }
+ void lanResult(String id,String body,String error){
+  runOnUiThread(()->web.evaluateJavascript("window.invLanResult("+org.json.JSONObject.quote(id)+","+org.json.JSONObject.quote(body)+","+org.json.JSONObject.quote(error)+")",null));
+ }
+ String qrImage(String invite)throws Exception{
+  com.google.zxing.common.BitMatrix m=new com.google.zxing.qrcode.QRCodeWriter().encode(invite,BarcodeFormat.QR_CODE,320,320);
+  android.graphics.Bitmap b=android.graphics.Bitmap.createBitmap(320,320,android.graphics.Bitmap.Config.ARGB_8888);
+  int[] pixels=new int[320*320];
+  for(int y=0;y<320;y++)for(int x=0;x<320;x++)pixels[y*320+x]=m.get(x,y)?0xff000000:0xffffffff;
+  b.setPixels(pixels,0,320,0,0,320,320);
+  ByteArrayOutputStream out=new ByteArrayOutputStream();b.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out);b.recycle();
+  return android.util.Base64.encodeToString(out.toByteArray(),android.util.Base64.NO_WRAP);
+ }
  ValueCallback<Uri[]> chooser;
  PermissionRequest camera;
  byte[] pending;
@@ -31,12 +55,13 @@ public final class Main extends Activity {
  final EnumMap<DecodeHintType,Object> hints=new EnumMap<>(DecodeHintType.class);
  static final int MAX_HTML=2_000_000;
  @Override protected void onPause(){super.onPause();if(scannerDialog!=null)scannerDialog.dismiss();}
- @Override protected void onDestroy(){if(scannerDialog!=null)scannerDialog.dismiss();decoding.shutdownNow();super.onDestroy();}
+ @Override protected void onDestroy(){if(scannerDialog!=null)scannerDialog.dismiss();decoding.shutdownNow();lanStop();lanClient.shutdownNow();super.onDestroy();}
  // Même origine HTTPS, cache privé de la dernière interface valide, puis version embarquée.
  // Les comptages restent dans le stockage WebView, indépendamment des mises à jour d'interface.
  boolean validPage(byte[] bytes){String html=new String(bytes,StandardCharsets.UTF_8);return html.contains("name=\"inventaire-app\"")&&html.contains("id=\"app\"")&&html.trim().endsWith("</html>");}
  byte[] readPage(InputStream in)throws IOException{ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buffer=new byte[8192];int n;while((n=in.read(buffer))!=-1){if(out.size()+n>MAX_HTML)throw new IOException("interface too large");out.write(buffer,0,n);}return out.toByteArray();}
  InputStream mobilePage()throws IOException{
+  if(getPackageName().endsWith(".pilot")||getPackageName().endsWith(".unified"))return getAssets().open("index.html");
   AtomicFile cache=new AtomicFile(new File(getFilesDir(),"mobile-interface.html"));
   HttpsURLConnection connection=null;
   try{
@@ -103,17 +128,34 @@ public final class Main extends Activity {
     Uri u=req.getUrl();String url=u.toString();
     if(url.startsWith(BASE)){
      String file=url.substring(BASE.length());
-     if(Arrays.asList("index.html","xlsx.min.js","manifest.json").contains(file)){
+     if(Arrays.asList("index.html","xlsx.min.js","manifest.json","collaboratif.js").contains(file)){
       try{return new WebResourceResponse(file.endsWith("html")?"text/html":file.endsWith("js")?"application/javascript":"application/json","UTF-8",file.equals("index.html")?mobilePage():getAssets().open(file));}
       catch(IOException e){return blocked();}
      }
     }
-    if(req.isForMainFrame()||!"https".equals(u.getScheme()))return blocked();
+    if(getPackageName().endsWith(".pilot")||req.isForMainFrame()||!"https".equals(u.getScheme()))return blocked();
     return null;
    }
    WebResourceResponse blocked(){return new WebResourceResponse("text/plain","UTF-8",403,"Forbidden",null,new ByteArrayInputStream(new byte[0]));}
   });
   web.addJavascriptInterface(new Object(){
+   @JavascriptInterface public boolean isPilot(){return getPackageName().endsWith(".pilot");}
+   @JavascriptInterface public void lanStart(String id,String hostId){
+    runOnUiThread(()->{
+     try {
+      lanStop();localCount=new LocalCount(LocalCount.lanAddress(),raw->lanHandle(hostId,raw));
+      getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+      String invite=localCount.invite();
+      lanResult(id,new org.json.JSONObject().put("invite",invite).put("qr",qrImage(invite)).toString(),"");
+     } catch(Exception e){lanStop();lanResult(id,"",e.getMessage()==null?"Impossible de démarrer le réseau local.":e.getMessage());}
+    });
+   }
+   @JavascriptInterface public void lanClose(){runOnUiThread(()->lanStop());}
+   @JavascriptInterface public void lanReply(String id,String body){CompletableFuture<String> f=lanReplies.get(id);if(f!=null)f.complete(body);}
+   @JavascriptInterface public void lanSend(String id,String invitation,String body){
+    if(body.length()>LocalCount.LIMIT||invitation.length()>100){lanResult(id,"","Message invalide.");return;}
+    lanClient.execute(()->{try{lanResult(id,LocalCount.request(invitation,body),"");}catch(Exception e){lanResult(id,"","Hôte indisponible : vérifiez le réseau local.");}});
+   }
    @JavascriptInterface public void scanBarcode(){runOnUiThread(()->beginScanner());}
    @JavascriptInterface public void exportExcel(String data){
     runOnUiThread(()->{
@@ -156,5 +198,5 @@ public final class Main extends Activity {
    pending=null;
   }
  }
- public void onBackPressed(){web.evaluateJavascript("if(document.querySelector('.md')){if(document.querySelector('#vd'))stopScan();else closeM()}else if(U&&view!='h')go('h');else 'quit'",v->{if("\"quit\"".equals(v))moveTaskToBack(true);});}
+ public void onBackPressed(){web.evaluateJavascript("if(document.querySelector('.md')){if(document.querySelector('#vd'))stopScan();else closeM()}else if(U&&view==='collab'&&window.InvCollab)InvCollab.leave();else if(U&&view!='h')go('h');else 'quit'",v->{if("\"quit\"".equals(v))moveTaskToBack(true);});}
 }

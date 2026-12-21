@@ -108,25 +108,115 @@ const opts=(a,v)=>a.map(x=>`<option ${x==v?'selected':''}>${esc(x)}</option>`).j
 const fab=a=>`<div class=fab>${a.map(([t,f])=>`<button onclick="${f}">${t}</button>`).join('')}</div>`;
 const hdr=(t,back)=>`<header>${back?'<button onclick="go(\'h\')">←</button>':'<span></span>'}<b>${esc(t)}</b><span><button onclick="logout()">⏻</button></span></header>`;
 function go(v,id){view=v;if(id)cur=id;R()}
-function logout(){sessionStorage.removeItem('u');U=null;neonSession=null;R()}
-function R(){if(!U)return login();({s:sessView,set:setView,p:prodView,st:strView,c:cptView}[view]||home)();if(view!='s')app.insertAdjacentHTML('beforeend',nav())}
+function logout(){window.InvCollab?.clear();sessionStorage.removeItem('u');U=null;neonSession=null;R()}
+function R(){if(!U)return login();if(view==='collab'&&window.InvCollab)return InvCollab.render();({s:sessView,set:setView,p:prodView,st:strView,c:cptView}[view]||home)();if(view!='s')app.insertAdjacentHTML('beforeend',nav())}
 
 /* Connexion */
 function linksDS(){return window.InventaireAndroid?'':(localStorage.getItem('inv2')?'<p><a href="archives-v1.html">Retrouver mes anciens comptages</a></p>':'')+'<p><a style="color:#0f766e" href="/inventaire/telecharger-apk">Télécharger Inventaire DS pour Android</a></p><a href="/">Rapportage</a> · <a href="gestion.html">Gestion du district</a>'}
 function login(){if(!S.users.length){app.innerHTML='<div class=lg><h1>Inventaire DS</h1><p>Créez le mot de passe administrateur de cet appareil.</p><input id=init1 type=password placeholder="8 caractères minimum"><input id=init2 type=password placeholder="Confirmer le mot de passe"><button class=b id=initGo>Créer le compte admin</button>'+linksDS()+'</div>';$('#initGo').onclick=()=>{const pass=$('#init1').value;if(pass.length<8||pass!==$('#init2').value)return alert('Vérifiez les deux mots de passe (8 caractères minimum).');S.users.push({n:'admin',h:sha('admin:'+pass),r:'admin'});save();login();$('#ln').value='admin'};return;}app.innerHTML=`<div class=lg><h1>Inventaire DS</h1><input id=ln placeholder="Utilisateur" autocapitalize=off><input id=lp type=password placeholder="Mot de passe"><button class=b onclick=doLogin()>Connexion</button><small>Compte local de cet appareil. Le compte du district sert à la synchronisation.</small>${linksDS()}</div>`}
 function doLogin(){const n=$('#ln').value.trim(),u=S.users.find(x=>x.n==n&&x.h==sha(n+':'+$('#lp').value));if(!u)return alert('Identifiants incorrects');U=u;sessionStorage.setItem('u',n);view='h';R()}
 
+
+/* Transfert v4 vers application unifiée. Aucun mot de passe ni jeton inclus. */
+const MIG_KEYS=['progs','units','prods','sess','items','cat','bc','str','cpt','pendingArticles','codeDetails','pendingCodes','pendingLots','neonLotKeys','neonCodeKeys','neonInventoryCount','districtStructureKeys','catalogProductIds','districtPrograms','catalogSyncAt','neonInventories'];
+function migrationPayload(){
+ const payload={};for(const k of MIG_KEYS)if(S[k]!==undefined)payload[k]=S[k];
+ return JSON.stringify(payload);
+}
+function migrationStats(d){return {inventories:d.sess.length,lines:d.sess.reduce((n,s)=>n+s.lines.length,0),articles:Object.keys(d.cat).length}}
+function migrationSafe(o,depth=0){
+ if(depth>50)throw Error('Sauvegarde trop complexe.');
+ if(o&&typeof o==='object')for(const k of Object.keys(o)){
+  if(['__proto__','constructor','prototype'].includes(k))throw Error('Clé de sauvegarde non autorisée.');
+  migrationSafe(o[k],depth+1);
+ }
+}
+function migrationValidate(json){
+ if(typeof json!=='string'||json.length>18000000)throw Error('Sauvegarde trop volumineuse.');
+ const data=JSON.parse(json);migrationSafe(data);
+ if(!data||typeof data!=='object'||Array.isArray(data)||Object.keys(data).some(k=>!MIG_KEYS.includes(k)))throw Error('Format de sauvegarde non reconnu.');
+ for(const k of ['sess','str','progs','units'])if(!Array.isArray(data[k]))throw Error('Sauvegarde incomplète : '+k);
+ for(const k of ['cat','bc','items','codeDetails','pendingArticles','pendingCodes','pendingLots'])if(!data[k]||typeof data[k]!=='object'||Array.isArray(data[k]))throw Error('Sauvegarde incomplète : '+k);
+ const ids=new Set();
+ for(const s of data.sess){
+  if(!s||typeof s.id!=='string'||!s.id||ids.has(s.id)||!Array.isArray(s.lines))throw Error('Inventaire invalide ou doublon.');
+  ids.add(s.id);const lineIds=new Set();
+  for(const l of s.lines){
+   if(!l||typeof l.id!=='string'||!l.id||lineIds.has(l.id))throw Error('Identifiant de comptage invalide ou répété.');
+   if(l.q!==''&&l.q!=null&&(!Number.isFinite(Number(l.q))||Number(l.q)<0))throw Error('Quantité invalide.');
+   lineIds.add(l.id);
+  }
+ }
+ return data;
+}
+function migrationWorkbook(){
+ const json=migrationPayload(),digest=sha(json),d=migrationValidate(json),rows=[['INVENTAIRE-DS-SAUVEGARDE',1,digest]];
+ // XLSX limite chaque cellule à 32 767 caractères. Enregistrer par blocs.
+ for(let i=0,j=0;i<json.length;j++){let end=Math.min(i+20000,json.length);if(end<json.length&&/^[\uD800-\uDBFF]$/.test(json[end-1]))end--;rows.push([j,json.slice(i,end)]);i=end;}
+ const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(rows),'Sauvegarde DS');
+ const stats=migrationStats(d);XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['Inventaires','Lignes','Articles'],[stats.inventories,stats.lines,stats.articles]]),'Contrôle');
+ return wb;
+}
+function migrationRead(wb){
+ const sheet=wb.Sheets['Sauvegarde DS'];if(!sheet)throw Error('Ce fichier n’est pas une sauvegarde Inventaire DS.');
+ const rows=XLSX.utils.sheet_to_json(sheet,{header:1,raw:true});const head=rows.shift();
+ if(head?.[0]!=='INVENTAIRE-DS-SAUVEGARDE'||Number(head[1])!==1||typeof head[2]!=='string')throw Error('Version de sauvegarde inconnue.');
+ const json=rows.map((r,i)=>{if(r[0]!==i||typeof r[1]!=='string'||r[1].length>20000)throw Error('Bloc manquant ou invalide.');return r[1]}).join('');
+ if(sha(json)!==head[2])throw Error('Fichier incomplet ou altéré (contrôle SHA-256).');
+ const d=migrationValidate(json),summary=XLSX.utils.sheet_to_json(wb.Sheets['Contrôle'],{header:1,raw:true})[1],stats=migrationStats(d);
+ if(!summary||summary[0]!==stats.inventories||summary[1]!==stats.lines||summary[2]!==stats.articles)throw Error('Les totaux de contrôle ne correspondent pas.');
+ return d;
+}
+function migrationRestore(d){
+ if(S.sess.length||Object.keys(S.cat).length||localStorage.getItem('invds-collab-1')||localStorage.getItem('invds-collab-1-pending'))throw Error('Import réservé à une nouvelle installation vide. Aucun comptage existant ne sera écrasé.');
+ const previous=S,next={...S};for(const k of MIG_KEYS)if(Object.prototype.hasOwnProperty.call(d,k))next[k]=d[k];
+ // Ne pas réutiliser l’autorisation de la v4 avec un autre compte local.
+ delete next.districtRole;delete next.districtLocalUser;
+ const encoded=JSON.stringify(next);
+ try{
+  localStorage.setItem('inv',encoded);
+  if(localStorage.getItem('inv')!==encoded)throw Error('Échec de la vérification de l’écriture.');
+  S=next;return migrationStats(d);
+ }catch(e){localStorage.setItem('inv',JSON.stringify(previous));S=previous;throw e;}
+}
+function migrationDialog(){
+ if(U?.r!=='admin')return alert('Réservé à l’administrateur local.');
+ const stats=migrationStats(S);
+ stockSheet(sheetHeader('Sauvegarde et transfert','Conservez l’ancienne application jusqu’au contrôle de migration.')+
+ '<p>'+stats.inventories+' inventaire(s) · '+stats.lines+' ligne(s) · '+stats.articles+' article(s)</p>'+
+ '<p>La sauvegarde contient les comptages, les lots, les prix et le catalogue, mais aucun mot de passe. Gardez-la dans un dossier privé.</p>'+
+ '<button class=b onclick="migrationExport()">Exporter une sauvegarde complète (.xlsx)</button>'+
+ '<label>Importer sur une nouvelle installation vide</label><input type=file id=migration-file accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onchange="migrationImport(this.files[0])">'+
+ '<p class=muted>Ne désinstallez pas la v4 avant d’avoir comparé les nombres d’inventaires et de lignes dans les deux applications.</p>');
+}
+function migrationExport(){
+ try{const wb=migrationWorkbook();
+  if(window.InventaireAndroid)InventaireAndroid.exportExcel(XLSX.write(wb,{type:'base64',bookType:'xlsx'}));
+  else XLSX.writeFile(wb,'Sauvegarde-Inventaire-DS.xlsx');
+  if(window.InventaireAndroid)alert('Enregistrez le fichier dans Documents. Vous pouvez le renommer Sauvegarde-Inventaire-DS.xlsx.');
+ }catch(e){alert('Export impossible : '+e.message)}
+}
+async function migrationImport(file){
+ if(!file)return;
+ try{
+  if(file.size>25000000)throw Error('Fichier trop volumineux.');
+  const d=migrationRead(XLSX.read(await file.arrayBuffer(),{type:'array'})),n=migrationStats(d);
+  if(!confirm('Importer '+n.inventories+' inventaire(s), '+n.lines+' ligne(s) et '+n.articles+' article(s) ? L’ancienne application restera intacte.'))return;
+  migrationRestore(d);closeM();R();alert('Transfert vérifié : '+n.inventories+' inventaire(s), '+n.lines+' ligne(s) et '+n.articles+' article(s). Comparez avec votre v4 avant toute désinstallation.');
+ }catch(e){alert('Import refusé : '+e.message)}
+}
+
 /* Accueil */
 function syncStatus(){return S.catalogSyncAt?'Dernière synchronisation Neon : '+new Date(S.catalogSyncAt).toLocaleString('fr-FR')+' · '+activeProducts().length+' articles · '+availableStructures().length+' structures':'Aucune synchronisation. Récupérez d’abord le catalogue du District.'}
-function home(){app.innerHTML=hdr('Inventaire DS 4')+`<div class=ct><div class=hero-actions><button class=b onclick="districtCatalogueSync()">⇅ Synchroniser avec le District</button><small class=sync-info>${esc(syncStatus())}</small><button class="b alt" onclick="newSess()">+ Nouvel inventaire</button><button class="b alt" onclick="syncAll()">Envoyer les inventaires au District</button></div><h3 class=section-title>Mes inventaires</h3>${S.sess.map(s=>`<div class=cd onclick="go('s',${arg(s.id)})"><b>${esc(s.name)}</b><span>${esc(s.structureName||strName(s.str)||'Sans structure')} · ${esc(s.prog)} · ${s.lines.length} lignes · ${esc(s.date)}</span>${s.sy?'<i class=ok>✓ synchronisé</i>':'<i>● local, non synchronisé</i>'}${s.syncError?'<small class=ex>'+esc(s.syncError)+'</small>':''}</div>`).join('')||'<p class=em>Aucun inventaire.</p>'}<h3 class=section-title>Inventaires sur Neon</h3>${remoteInventoryCards()}<button class="b alt" onclick="pullOms()">Récupérer un inventaire Open mSupply</button><button class="b alt" onclick="scanSrv()">Configurer le serveur local</button></div>`}
+function home(){app.innerHTML=hdr('Inventaire DS 4')+`<div class=ct><div class=hero-actions><button class=b onclick="districtCatalogueSync()">⇅ Synchroniser avec le District</button><small class=sync-info>${esc(syncStatus())}</small><button class="b alt" onclick="newSess()">+ Nouvel inventaire</button><button class="b alt" onclick="syncAll()">Envoyer les inventaires au District</button><button class="b alt" onclick="migrationDialog()">Sauvegarde / transfert des comptages</button></div><h3 class=section-title>Mes inventaires</h3>${S.sess.map(s=>`<div class=cd onclick="go('s',${arg(s.id)})"><b>${esc(s.name)}</b><span>${esc(s.structureName||strName(s.str)||'Sans structure')} · ${esc(s.prog)} · ${s.lines.length} lignes · ${esc(s.date)}</span>${s.sy?'<i class=ok>✓ synchronisé</i>':'<i>● local, non synchronisé</i>'}${s.syncError?'<small class=ex>'+esc(s.syncError)+'</small>':''}</div>`).join('')||'<p class=em>Aucun inventaire.</p>'}<h3 class=section-title>Inventaires sur Neon</h3>${remoteInventoryCards()}<button class="b alt" onclick="pullOms()">Récupérer un inventaire Open mSupply</button><button class="b alt" onclick="scanSrv()">Configurer le serveur local</button></div>`}
 function availableStructures(){const ids=S.districtStructureKeys;return S.str.filter(x=>!Array.isArray(ids)||ids.includes(x.id)).sort((a,b)=>a.nom.localeCompare(b.nom,'fr'))}
 function activeProducts(){return Object.entries(S.cat).filter(([k,c])=>!Array.isArray(S.catalogProductIds)||S.catalogProductIds.includes(c.districtId)||!!S.pendingArticles[k])}
 function availablePrograms(){const names=new Map((S.districtPrograms||[]).filter(p=>progKey(p)).map(p=>[progKey(p),p]));for(const [k,c] of activeProducts()){if(c.prog&&progKey(c.prog))names.set(progKey(c.prog),c.prog)}return [...names.values()].sort((a,b)=>a.localeCompare(b,'fr'))}
 function productsFor(s){const rows=s?.strict?activeProducts():Object.entries(S.cat);return rows.filter(([k,c])=>!s||s.prog==='Tous programmes'||progKey(c.prog)===progKey(s.prog)).sort((a,b)=>(a[1].dci||'').localeCompare(b[1].dci||'','fr'))}
-function newSess(){const structures=availableStructures(),programmes=availablePrograms();if(!structures.length||!programmes.length){if(confirm('La liste des structures ou des articles est vide. Synchroniser avec le District maintenant ?'))return districtCatalogueSync();return}
- modal(`<h3>Nouvel inventaire</h3><label>Structure *</label><select id=ss><option value="">Choisir la structure…</option>${structures.map(x=>`<option value="${esc(x.id)}">${esc(x.nom)}</option>`).join('')}</select><label>Programme *</label><select id=sp><option value="">Choisir le programme…</option>${programmes.map(p=>`<option value="${esc(p)}">${esc(p)} (${productsFor({strict:true,prog:p}).length} articles)</option>`).join('')}</select><label>Date de l’inventaire</label><input id=sd type=date value="${localDate()}" required><label>Nom</label><input id=sn placeholder="Nom facultatif de l’inventaire"><button class=b onclick=mkSess()>Commencer l’inventaire</button><button class="b secondary" onclick=closeM()>Annuler</button>`)}
+function newSess(selection=false,collab=false){if(!selection&&window.InvCollab?.enabled())return InvCollab.menu();const structures=availableStructures(),programmes=availablePrograms();if(!structures.length||!programmes.length){if(confirm('La liste des structures ou des articles est vide. Synchroniser avec le District maintenant ?'))return districtCatalogueSync();return}
+ modal(`<h3>Nouvel inventaire</h3><label>Structure *</label><select id=ss><option value="">Choisir la structure…</option>${structures.map(x=>`<option value="${esc(x.id)}">${esc(x.nom)}</option>`).join('')}</select><label>Programme *</label><select id=sp><option value="">Choisir le programme…</option>${programmes.map(p=>`<option value="${esc(p)}">${esc(p)} (${productsFor({strict:true,prog:p}).length} articles)</option>`).join('')}</select><label>Date de l’inventaire</label><input id=sd type=date value="${localDate()}" required><label>Nom</label><input id=sn placeholder="Nom facultatif de l’inventaire"><button class=b onclick="mkSess(${collab})">Commencer l’inventaire</button><button class="b secondary" onclick=closeM()>Annuler</button>`)}
 function localDate(){const d=new Date();return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10)}
-function mkSess(){const str=availableStructures().find(x=>x.id===$('#ss').value),prog=$('#sp').value;if(!str||!availablePrograms().includes(prog)||!$('#sd').value)return alert('Choisissez une structure, un programme et une date.');const s={id:uid(),name:$('#sn').value.trim()||'Inventaire '+prog+' — '+new Date().toLocaleDateString('fr-FR'),prog,str:str.id,structureName:str.nom,strict:true,syncRevision:null,user:U.n,date:$('#sd').value,lines:[],sy:0};S.sess.unshift(s);save();closeM();go('s',s.id)}
+function mkSess(collab=false){const str=availableStructures().find(x=>x.id===$('#ss').value),prog=$('#sp').value;if(!str||!availablePrograms().includes(prog)||!$('#sd').value)return alert('Choisissez une structure, un programme et une date.');const s={id:uid(),name:$('#sn').value.trim()||'Inventaire '+prog+' — '+new Date().toLocaleDateString('fr-FR'),prog,str:str.id,structureName:str.nom,strict:true,syncRevision:null,user:U.n,date:$('#sd').value,lines:[],sy:0};if(collab)return InvCollab.start(s);S.sess.unshift(s);save();closeM();go('s',s.id)}
 
 /* Inventaire */
 const SS=()=>S.sess.find(s=>s.id==cur);
@@ -709,4 +799,5 @@ function delU(i){const u=S.users[i];if(u.n==U.n)return alert('Impossible de supp
 
 if(typeof window.addEventListener==='function')window.addEventListener('online',async()=>{if(U&&neonSession?.owner===U){try{await syncNeon(neonSession.token,neonSession.user);R()}catch(e){console.warn('Synchronisation Neon à reprendre',e.message)}}});
 R();if(!window.InventaireAndroid && 'serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
-</script></body></html>
+</script><script src="collaboratif.js"></script></body></html>
+
