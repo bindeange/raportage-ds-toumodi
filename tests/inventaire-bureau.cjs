@@ -19,6 +19,7 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
   return r.fulfill({path:'inventaire/'+name});
  });
  await page.goto('https://district.test/inventaire/');
+ assert.equal(await page.locator('#login-card a[href="/inventaire/telecharger-apk"]').count(),1);
  const click=s=>page.locator(s).first().click(),visible=s=>page.locator(s).first().waitFor({state:'visible'});
  await page.waitForSelector('#account option:nth-child(2)',{state:'attached'});
  await page.selectOption('#account','1');await page.fill('#password','test');await click('.auth button');
@@ -35,7 +36,14 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
   }
  }
  await click('nav a[href="#structures"]');await click('#team button');await visible('#receptions');assert.equal(await page.inputValue('#inv-struct'),structure);
- await click('nav a[href="#mobile"]');const wait=page.waitForEvent('download');await click('#mobile button.p');const file=await wait;
+ await click('nav a[href="#mobile"]');
+ assert.equal(await page.locator('#link').getAttribute('href'),'/inventaire/telecharger-apk');
+ assert.equal(await page.locator('#mobile a[href="mobile.html"].p').count(),1);
+ await visible('.apk-qr img');
+ assert.ok(await page.locator('.apk-qr img').evaluate(img=>img.complete&&img.naturalWidth>0));
+ assert.match(await page.locator('#mobile').innerText(),/20\/12\/2026/);
+ assert.equal(await page.locator('#mobile a[href="https://github.com/bindeange/raportage-ds-toumodi/releases/download/inventaire-ds-v2/Inventaire-DS.apk"]').count(),1);
+ const wait=page.waitForEvent('download');await click('#mobile button.p');const file=await wait;
  const x=require('../inventaire/xlsx.min.js'),book=x.read(fs.readFileSync(await file.path()),{type:'buffer'});
  assert.equal(book.Sheets.Articles.A2.v,'101');
  const mobile=x.utils.book_new();
