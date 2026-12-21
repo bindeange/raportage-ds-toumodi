@@ -48,6 +48,21 @@ test('Catalogue CMU et Recouvrables : migration, import atomique et conservation
  const applied=await call('/catalog/import','POST',{mode:'add',items,token:preview.data.token,apply:true});assert.equal(applied.status,200,JSON.stringify(applied.data));
  products=(await call('/catalog')).data.products;
  assert.equal(products.find(p=>p.id===rec.id).name,'R1');assert.equal(products.find(p=>p.id===cmu.id).name,'C1 actualisé');assert.equal(products.length,5);
+ // Modification groupée atomique : uniquement DCI, unité et prix, sans toucher aux CIP/programmes.
+ const a=products.find(p=>p.id===rec.id),b=products.find(p=>p.id===cmu.id);
+ const expected=p=>({name:p.name,unit:p.unit,unit_price_fcfa:Number(p.unit_price_fcfa)});
+ const edit=[{id:a.id,name:'R1 ajusté',unit:'Flacon',unit_price_fcfa:100,expected:expected(a)},{id:b.id,name:b.name,unit:'Comprimé',unit_price_fcfa:50,expected:expected(b)}];
+ assert.equal((await call('/catalog/articles/bulk','POST',{items:edit},'USER')).status,403);
+ let bulk=await call('/catalog/articles/bulk','POST',{items:edit});assert.equal(bulk.status,200,JSON.stringify(bulk.data));assert.equal(bulk.data.updated,2);
+ const edited=(await call('/catalog')).data.products;
+ assert.equal(edited.find(p=>p.id===rec.id).name,'R1 ajusté');assert.equal(edited.find(p=>p.id===rec.id).unit,'Flacon');
+ assert.equal(Number(edited.find(p=>p.id===cmu.id).unit_price_fcfa),50);assert.equal(edited.find(p=>p.id===cmu.id).cip,'00123');
+ assert.equal(edited.find(p=>p.id===cmu.id).program_name,'CMU');assert.deepEqual(edited.find(p=>p.id===rec.id).barcodes,a.barcodes);
+ assert.equal((await call('/catalog/articles/bulk','POST',{items:edit})).status,409,'un autre enregistrement rend les anciennes valeurs obsolètes');
+ const invalid=[{id:rec.id,name:'Ne pas enregistrer',unit:'Boîte',unit_price_fcfa:1,expected:expected(edited.find(p=>p.id===rec.id))},{id:cmu.id,name:'Invalide',unit:'X',unit_price_fcfa:-1,expected:expected(edited.find(p=>p.id===cmu.id))}];
+ assert.equal((await call('/catalog/articles/bulk','POST',{items:invalid})).status,400);
+ assert.equal((await call('/catalog')).data.products.find(p=>p.id===rec.id).name,'R1 ajusté');
+
  // Une ligne de comptage historique conserve ses valeurs même si le produit est retiré.
  const inv=randomUUID(),line=randomUUID();
  await pool.query("INSERT INTO inventories(id,structure,inventory_date) VALUES($1,'ESPC test',CURRENT_DATE)",[inv]);

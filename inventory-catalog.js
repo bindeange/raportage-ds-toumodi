@@ -136,6 +136,52 @@ async function readState(client) {
 }
 
 function installCatalogImport(app, pool, ready, admin) {
+    // Saisie groupée des seules données commerciales ; les CIP, programmes,
+    // codes-barres, lots, CMM et inventaires ne sont pas touchés.
+    app.post('/api/inventory/catalog/articles/bulk', async (req, res) => {
+        if (!admin(req, res)) return;
+        let client;
+        try {
+            const input=req.body?.items;
+            if (!Array.isArray(input)||!input.length||input.length>5000) throw fail('Liste d’articles invalide (1 à 5 000 articles).');
+            const ids=new Set();
+            const items=input.map(r=>{
+                const id=String(r?.id||'');
+                if(!UUID.test(id)||ids.has(id))throw fail('Identifiant article invalide ou répété.');
+                ids.add(id);
+                const name=inputText(r.name,300,'DCI'),unit=inputText(r.unit,80,'Unité de comptage');
+                const price=numeric(r.unit_price_fcfa,null,0,999999999999,'Prix de vente');
+                if(!name||price===null||Math.abs(price*100-Math.round(price*100))>0.001)throw fail('DCI ou prix de vente à deux décimales maximum invalide.');
+                const e=r.expected;
+                if(!e||typeof e.name!=='string'||typeof e.unit!=='string'||e.unit_price_fcfa==null)throw fail('Les données initiales sont manquantes. Actualisez le catalogue.');
+                return {id,name,unit,unit_price_fcfa:price,expected:e};
+            });
+            await ready;
+            client=await pool.connect();
+            await client.query('BEGIN');
+            const result=await client.query('SELECT id::text,name,unit,unit_price_fcfa::text FROM inventory_products WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE',[[...ids]]);
+            if(result.rowCount!==items.length)throw Object.assign(new Error('Un article a été supprimé. Actualisez la liste.'),{status:409});
+            const existing=new Map(result.rows.map(p=>[p.id,p]));
+            const changed=[];
+            for(const p of items){
+                const old=existing.get(p.id),e=p.expected;
+                if(old.name!==e.name||old.unit!==e.unit||Number(old.unit_price_fcfa)!==Number(e.unit_price_fcfa))
+                    throw Object.assign(new Error('Un article a été modifié depuis l’ouverture de la liste. Annulez et actualisez avant de recommencer.'),{status:409});
+                if(old.name!==p.name||old.unit!==p.unit||Number(old.unit_price_fcfa)!==p.unit_price_fcfa)changed.push(p);
+            }
+            if(changed.length)await client.query(`
+                UPDATE inventory_products p SET name=x.name,unit=x.unit,unit_price_fcfa=x.unit_price_fcfa,updated_at=NOW(),updated_by=$2
+                FROM jsonb_to_recordset($1::jsonb) AS x(id uuid,name text,unit text,unit_price_fcfa numeric)
+                WHERE p.id=x.id
+            `,[JSON.stringify(changed),req.clinicalActor.id]);
+            await client.query('COMMIT');
+            res.json({ok:true,updated:changed.length});
+        }catch(error){
+            if(client)await client.query('ROLLBACK').catch(()=>{});
+            console.error('Inventory articles bulk:',error.message);
+            res.status(error.status||500).json({ok:false,error:error.status?error.message:'Enregistrement impossible : aucune ligne modifiée.'});
+        }finally{if(client)client.release()}
+    });
     app.post('/api/inventory/catalog/import', async (req, res) => {
         if (!admin(req, res)) return;
         const mode = req.body?.mode, items = req.body?.items;

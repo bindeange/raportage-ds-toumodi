@@ -22,12 +22,12 @@ window.login=run(async()=>{const id=Number($('account').value),password=$('passw
  if(!r.ok||!d.token)throw Error(d.error||'Connexion refusée.');
  if(d.user?.role!=='ADMIN')throw Error('Cette page est réservée au District admin.');
  auth={token:d.token,user:d.user};sessionStorage.setItem(AUTH_KEY,JSON.stringify(auth));$('password').value='';await show()});
-window.logout=(silent)=>{cancelImport();tick++;auth=null;all=[];inventories=[];products=[];programs=[];for(const id of ['metrics','chart','recent','alerts','team','inv-body','detail-body','art-body','prog-body','who','syncstate'])$(id).textContent='';$('art-form').hidden=true;clearInv();sessionStorage.removeItem(AUTH_KEY);$('admin').hidden=true;$('login-card').hidden=false;if(silent!==true)msg('Déconnecté.')};
+window.logout=(silent)=>{cancelImport();resetArticleEditor();tick++;auth=null;all=[];inventories=[];products=[];programs=[];for(const id of ['metrics','chart','recent','alerts','team','inv-body','detail-body','art-body','prog-body','who','syncstate'])$(id).textContent='';$('art-form').hidden=true;clearInv();sessionStorage.removeItem(AUTH_KEY);$('admin').hidden=true;$('login-card').hidden=false;if(silent!==true)msg('Déconnecté.')};
 async function show(){if(auth?.user?.role!=='ADMIN'){$('admin').hidden=true;$('login-card').hidden=false;return}
  $('login-card').hidden=true;$('admin').hidden=false;$('who').textContent=auth.user.nom_entite||'';await refresh()}
 window.refresh=run(async()=>{$('syncstate').textContent='Actualisation en cours…';
  const seq=++tick;const [s,p,c,h]=await Promise.all([api('/settings'),api('/programs'),api('/catalog'),api('/inventories')]);if(seq!==tick)return;all=h.inventories;
- programs=p.programs;products=c.products;renderSettings(s.settings||{});renderPrograms();renderProducts();overview();await loadInventories();
+ programs=p.programs;products=c.products;renderSettings(s.settings||{});renderPrograms();renderProducts();renderArticlePrograms();overview();await loadInventories();
  $('syncstate').textContent=`${programs.length} programme(s) · ${products.length} article(s) · actualisé à ${new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})}`});
 
 /* 3 · Paramètres */
@@ -45,7 +45,58 @@ window.saveProgram=run(async()=>{const name=$('prog-name').value.trim();if(!name
 window.renameProgram=run(async id=>{const p=programs.find(x=>Number(x.id)===id),name=$('prog-name').value.trim();if(!name){$('prog-name').focus();throw Error('Saisissez le nouveau nom dans le champ « Nouveau programme », puis cliquez sur Renommer.')}await api('/programs','POST',{id,name});$('prog-name').value='';await refresh()});
 window.deleteProgram=run(async id=>{const p=programs.find(x=>Number(x.id)===id);if(!p.product_count&&!confirm('Supprimer le programme '+p.name+' ?'))return;if(p.product_count&&!window.__armed?.[id]){(window.__armed=window.__armed||{})[id]=true;throw Error('« '+p.name+' » contient '+p.product_count+' article(s) : ils seront conservés sans programme. Cliquez de nouveau sur Supprimer pour confirmer.')}await api('/programs/'+id,'DELETE');await refresh()});
 
-/* 5 · Articles */
+/* Liste des articles : modification groupée par programme */
+let articleDraft=null;
+const articleCollator=new Intl.Collator('fr',{sensitivity:'base',numeric:true});
+function selectedArticles(){const id=$('articles-program').value;return id?products.filter(p=>String(p.program_id)===id).sort((a,b)=>articleCollator.compare(a.name,b.name)||articleCollator.compare(a.cip||'',b.cip||'')):[]}
+function renderArticlePrograms(){
+ if(articleDraft)return;
+ const select=$('articles-program'),keep=select.value;
+ select.innerHTML='<option value="">Choisir un programme</option>'+[...programs].sort((a,b)=>articleCollator.compare(a.name,b.name)).map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
+ select.value=keep;renderArticleList();
+}
+function renderArticleList(){
+ const editing=!!articleDraft,rows=editing?articleDraft:selectedArticles(),selection=$('articles-program').value;
+ $('articles-program').disabled=editing;$('articles-edit').hidden=editing;$('articles-edit').disabled=!selection||!rows.length;
+ $('articles-cancel').hidden=!editing;$('articles-save').disabled=true;
+ $('articles-count').textContent=selection?rows.length+' article(s) · classement alphabétique par DCI':'Choisissez un programme pour afficher ses articles.';
+ $('articles-body').innerHTML=rows.map(p=>editing?
+  `<tr data-id="${esc(p.id)}"><td><input data-field="name" aria-label="DCI ${esc(p.name)}" value="${esc(p.name)}" maxlength="300" required></td><td><input data-field="unit" aria-label="Unité ${esc(p.name)}" value="${esc(p.unit||'')}" maxlength="80"></td><td><input data-field="price" aria-label="Prix ${esc(p.name)}" type="number" inputmode="decimal" min="0" max="999999999999" step="0.01" required value="${Number(p.unit_price_fcfa||0)}"></td></tr>`:
+  `<tr><td>${esc(p.name)}${p.cip?`<small class="article-cip">CIP ${esc(p.cip)}</small>`:''}</td><td>${esc(p.unit||'—')}</td><td>${Number(p.unit_price_fcfa||0).toLocaleString('fr-FR',{maximumFractionDigits:2})}</td></tr>`
+ ).join('')||'<tr><td colspan="3" class="empty">'+(selection?'Aucun article pour ce programme.':'Choisissez un programme.')+'</td></tr>';
+ $('articles-changes').textContent=editing?'Modifiez les cellules nécessaires, puis enregistrez.':'';
+}
+window.renderArticleList=renderArticleList;
+function articleChanges(){
+ if(!articleDraft)return [];
+ const originals=new Map(articleDraft.map(p=>[String(p.id),p]));
+ return [...$('articles-body').querySelectorAll('tr[data-id]')].map(tr=>{
+  const old=originals.get(tr.dataset.id),name=tr.querySelector('[data-field=name]').value.trim(),unit=tr.querySelector('[data-field=unit]').value.trim(),unit_price_fcfa=Number(tr.querySelector('[data-field=price]').value);
+  const expected={name:old.name,unit:old.unit||'',unit_price_fcfa:Number(old.unit_price_fcfa||0)};
+  return {id:old.id,name,unit,unit_price_fcfa,expected};
+ }).filter(p=>p.name!==p.expected.name||p.unit!==p.expected.unit||p.unit_price_fcfa!==p.expected.unit_price_fcfa);
+}
+function updateArticleChanges(){if(!articleDraft)return;const n=articleChanges().length;$('articles-save').disabled=!n;$('articles-changes').textContent=n?n+' article(s) modifié(s), non enregistré(s).':'Aucune modification.'}
+$('articles-form').addEventListener('input',updateArticleChanges);
+window.startArticleEdit=()=>{articleDraft=selectedArticles().map(p=>({...p}));if(!articleDraft.length){articleDraft=null;return}renderArticleList();$('articles-body').querySelector('input')?.focus()};
+function resetArticleEditor(){articleDraft=null;$('articles-program').disabled=false;$('articles-edit').hidden=false;$('articles-save').disabled=true;$('articles-body').innerHTML='';$('articles-changes').textContent='';$('articles-cancel').hidden=true}
+window.cancelArticleEdit=()=>{if(articleChanges().length&&!confirm('Annuler les modifications non enregistrées ?'))return;articleDraft=null;renderArticlePrograms()};
+window.saveArticleBatch=e=>{e.preventDefault();run(async()=>{
+ if(!articleDraft)return;
+ const items=articleChanges();if(!items.length)return;
+ $('articles-save').disabled=true;$('articles-cancel').disabled=true;
+ // Conserver les valeurs à envoyer ; éviter les modifications pendant la requête.
+ for(const x of $('articles-body').querySelectorAll('input'))x.disabled=true;
+ try{
+  const result=await api('/catalog/articles/bulk','POST',{items});
+  articleDraft=null;await refresh();msg(result.updated+' article(s) enregistré(s).');
+ }finally{
+  $('articles-cancel').disabled=false;for(const x of $('articles-body').querySelectorAll('input'))x.disabled=false;
+  if(articleDraft)updateArticleChanges();
+ }
+ })();return false};
+
+/* 5 · Articles et fiches techniques */
 const typeOf=d=>String(d.type||'PRODUCT').toUpperCase();
 function codeLabel(d){const t=typeOf(d);return t==='PACK'?esc(d.code)+` <small>(colis ×${Number(d.factor||1)}${d.label?' · '+esc(d.label):''})</small>`:t==='LOT'?esc(d.code)+` <small>(lot ${esc(d.lot_number||d.label||'?')}${d.expiry_date?' · DLC '+esc(d.expiry_date):''})</small>`:esc(d.code)}
 function codeLine(d){const t=typeOf(d);return t==='PACK'?[d.code,'COLIS',d.label||'',Number(d.factor||1)].join(';'):t==='LOT'?[d.code,'LOT',d.lot_number||d.label||'',d.expiry_date||''].join(';'):d.code}
@@ -83,7 +134,7 @@ function renderStockAlerts(){
 }
 window.renderProducts=()=>{const pid=$('art-prog').value,q=$('art-q').value.toLowerCase();
  const l=products.filter(p=>(!pid||String(p.program_id)===pid)&&(!$('risk').value||stockStatus(p).labels.some(x=>x.tone===$('risk').value))&&(p.name+' '+(p.cip||'')+' '+(p.barcodes||[]).join(' ')).toLowerCase().includes(q));
- $('art-body').innerHTML=l.slice(0,300).map(p=>{const s=stockStatus(p);return `<tr><td>${esc(p.program_name)}</td><td>${esc(cipOf(p)||'—')}</td><td>${esc(p.name)}</td><td>${Number(p.mois_conditionnement||1).toLocaleString('fr-FR')} mois</td><td>${Number(p.cmm_theorique||0).toLocaleString('fr-FR',{maximumFractionDigits:2})}</td><td>${s.stock===null?'—':Number(s.stock).toLocaleString('fr-FR',{maximumFractionDigits:2})}</td><td>${s.cover===null?'—':s.cover.toLocaleString('fr-FR',{maximumFractionDigits:1})}</td><td>${s.labels.map(badge).join(' ')}</td><td>${esc(p.unit)}</td><td>${Number(p.unit_price_fcfa||0).toLocaleString('fr-FR')}</td><td>${(p.barcode_details||[]).map(codeLabel).join('<br>')}</td><td><button onclick="editProduct('${p.id}')">Modifier</button></td></tr>`}).join('')||'<tr><td colspan="12" class="mu">Aucun article.</td></tr>';
+ $('art-body').innerHTML=l.slice(0,300).map(p=>{const s=stockStatus(p);return `<tr><td>${esc(p.program_name)}</td><td>${esc(cipOf(p)||'—')}</td><td>${esc(p.name)}</td><td>${Number(p.mois_conditionnement||1).toLocaleString('fr-FR')} mois</td><td>${Number(p.cmm_theorique||0).toLocaleString('fr-FR',{maximumFractionDigits:2})}</td><td>${s.stock===null?'—':Number(s.stock).toLocaleString('fr-FR',{maximumFractionDigits:2})}</td><td>${s.cover===null?'—':s.cover.toLocaleString('fr-FR',{maximumFractionDigits:1})}</td><td>${s.labels.map(badge).join(' ')}</td><td>${esc(p.unit)}</td><td>${Number(p.unit_price_fcfa||0).toLocaleString('fr-FR')}</td><td>${(p.barcode_details||[]).map(codeLabel).join('<br>')}</td><td><button onclick="editProduct('${p.id}')">Fiche technique</button></td></tr>`}).join('')||'<tr><td colspan="12" class="mu">Aucun article.</td></tr>';
  renderStockAlerts();$('art-count').textContent=l.length+' article(s)'+(l.length>300?' · 300 premiers affichés, utilisez la recherche':'');
  const counts=new Map();for(const p of l){const cip=cipOf(p);if(cip){if(!counts.has(cip))counts.set(cip,[]);counts.get(cip).push(p)}}
  const repeated=[...counts.values()].filter(x=>x.length>1);
