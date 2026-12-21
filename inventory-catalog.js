@@ -15,7 +15,7 @@ const itemKey = (program, cip) => programKey(program) + '\0' + cip;
 const fail = message => Object.assign(new Error(message), { status: 400 });
 function inputText(value, limit, label) {
     const result = String(value ?? '').trim();
-    if (result.length > limit) throw fail(label + ' trop long.');
+    if (result.length > limit || result.includes('\0')) throw fail(label + ' invalide ou trop long.');
     return result;
 }
 function numeric(value, fallback, min, max, label) {
@@ -155,7 +155,7 @@ function installCatalogImport(app, pool, ready, admin) {
             }
             if (req.body.token !== token) throw Object.assign(new Error('Le catalogue ou le fichier a changé. Relancez l’aperçu avant de valider.'), { status: 409 });
             if (mode === 'replace' && req.body.confirm_replace !== true) throw fail('Confirmation du remplacement obligatoire.');
-            const changed = plan.records.filter(p => p.changed).map(p => ({...p, id:p.id || crypto.randomUUID()}));
+            const changed = plan.records.filter(p => p.changed).map(({target,changed,...p}) => ({...p, id:p.id || crypto.randomUUID()}));
             const names = [...new Set(changed.map(p=>p.program_name).filter(Boolean))];
             await client.query(`INSERT INTO inventory_programs(name,updated_by)
                 SELECT x,$2 FROM unnest($1::text[]) AS t(x) ON CONFLICT DO NOTHING`, [names,req.clinicalActor.id]);
