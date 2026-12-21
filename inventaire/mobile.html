@@ -36,7 +36,8 @@ const app=document.getElementById('app'),$=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 let S=JSON.parse(localStorage.getItem('inv')||'null')||{users:[],progs:['PNLP','PEV','PNLS','PNSME','PNSR'],units:['Boîte','Plaquette','Comprimé','Flacon'],prods:{},sess:[],server:''};
 const save=()=>localStorage.setItem('inv',JSON.stringify(S));
-S.oms=S.oms||{store:'51D5E6E0858F994EAC2EA2BA9CF50574',user:'',token:''};S.items=S.items||{};S.cat=S.cat||{};S.bc=S.bc||{};S.str=S.str||[];S.cpt=S.cpt||[];S.neon=S.neon||'';S.codeDetails=S.codeDetails||{};S.pendingCodes=S.pendingCodes||{};S.pendingLots=S.pendingLots||{};
+S.oms=S.oms||{store:'51D5E6E0858F994EAC2EA2BA9CF50574',user:'',token:''};S.items=S.items||{};S.cat=S.cat||{};S.bc=S.bc||{};S.str=S.str||[];S.cpt=S.cpt||[];if('neon' in S){delete S.neon;save()}S.pendingArticles=S.pendingArticles||{};S.neonInventories=S.neonInventories||[];S.codeDetails=S.codeDetails||{};S.pendingCodes=S.pendingCodes||{};S.pendingLots=S.pendingLots||{};
+let neonSession=null,neonBusy=false;
 let U=S.users.find(u=>u.n==sessionStorage.getItem('u')),view='h',cur=null;
 const arg=v=>esc(JSON.stringify(String(v??'')));
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,5);
@@ -46,7 +47,7 @@ const opts=(a,v)=>a.map(x=>`<option ${x==v?'selected':''}>${esc(x)}</option>`).j
 const fab=a=>`<div class=fab>${a.map(([t,f])=>`<button onclick="${f}">${t}</button>`).join('')}</div>`;
 const hdr=(t,back)=>`<header>${back?'<button onclick="go(\'h\')">←</button>':'<span></span>'}<b>${esc(t)}</b><span><button onclick="logout()">⏻</button></span></header>`;
 function go(v,id){view=v;if(id)cur=id;R()}
-function logout(){sessionStorage.removeItem('u');U=null;R()}
+function logout(){sessionStorage.removeItem('u');U=null;neonSession=null;R()}
 function R(){if(!U)return login();({s:sessView,set:setView,p:prodView,st:strView,c:cptView}[view]||home)();if(view!='s')app.insertAdjacentHTML('beforeend',nav())}
 
 /* Connexion */
@@ -55,15 +56,15 @@ function login(){if(!S.users.length){app.innerHTML='<div class=lg><h1>Inventaire
 function doLogin(){const n=$('#ln').value.trim(),u=S.users.find(x=>x.n==n&&x.h==sha(n+':'+$('#lp').value));if(!u)return alert('Identifiants incorrects');U=u;sessionStorage.setItem('u',n);view='h';R()}
 
 /* Accueil */
-function syncStatus(){return S.catalogSyncAt?'Dernière synchronisation : '+new Date(S.catalogSyncAt).toLocaleString('fr-FR')+' · '+activeProducts().length+' articles · '+availableStructures().length+' structures':'Aucune synchronisation. Récupérez d’abord le catalogue du District.'}
-function home(){app.innerHTML=hdr('Inventaire DS 4')+`<div class=ct><div class=hero-actions><button class=b onclick="districtCatalogueSync()">⇅ Synchroniser avec le District</button><small class=sync-info>${esc(syncStatus())}</small><button class="b alt" onclick="newSess()">+ Nouvel inventaire</button><button class="b alt" onclick="syncAll()">Envoyer les inventaires au District</button></div><h3 class=section-title>Mes inventaires</h3>${S.sess.map(s=>`<div class=cd onclick="go('s',${arg(s.id)})"><b>${esc(s.name)}</b><span>${esc(s.structureName||strName(s.str)||'Sans structure')} · ${esc(s.prog)} · ${s.lines.length} lignes · ${esc(s.date)}</span>${s.sy?'<i class=ok>✓ synchronisé</i>':'<i>● local, non synchronisé</i>'}</div>`).join('')||'<p class=em>Aucun inventaire.</p>'}<button class="b alt" onclick="pullOms()">Récupérer un inventaire Open mSupply</button><button class="b alt" onclick="scanSrv()">Configurer le serveur local</button></div>`}
+function syncStatus(){return S.catalogSyncAt?'Dernière synchronisation Neon : '+new Date(S.catalogSyncAt).toLocaleString('fr-FR')+' · '+activeProducts().length+' articles · '+availableStructures().length+' structures':'Aucune synchronisation. Récupérez d’abord le catalogue du District.'}
+function home(){app.innerHTML=hdr('Inventaire DS 4')+`<div class=ct><div class=hero-actions><button class=b onclick="districtCatalogueSync()">⇅ Synchroniser avec le District</button><small class=sync-info>${esc(syncStatus())}</small><button class="b alt" onclick="newSess()">+ Nouvel inventaire</button><button class="b alt" onclick="syncAll()">Envoyer les inventaires au District</button></div><h3 class=section-title>Mes inventaires</h3>${S.sess.map(s=>`<div class=cd onclick="go('s',${arg(s.id)})"><b>${esc(s.name)}</b><span>${esc(s.structureName||strName(s.str)||'Sans structure')} · ${esc(s.prog)} · ${s.lines.length} lignes · ${esc(s.date)}</span>${s.sy?'<i class=ok>✓ synchronisé</i>':'<i>● local, non synchronisé</i>'}${s.syncError?'<small class=ex>'+esc(s.syncError)+'</small>':''}</div>`).join('')||'<p class=em>Aucun inventaire.</p>'}<h3 class=section-title>Inventaires sur Neon</h3>${remoteInventoryCards()}<button class="b alt" onclick="pullOms()">Récupérer un inventaire Open mSupply</button><button class="b alt" onclick="scanSrv()">Configurer le serveur local</button></div>`}
 function availableStructures(){const ids=S.districtStructureKeys;return S.str.filter(x=>!Array.isArray(ids)||ids.includes(x.id)).sort((a,b)=>a.nom.localeCompare(b.nom,'fr'))}
-function activeProducts(){return Object.entries(S.cat).filter(([k,c])=>!Array.isArray(S.catalogProductIds)||S.catalogProductIds.includes(c.districtId))}
-function availablePrograms(){const names=new Map();for(const [k,c] of activeProducts()){if(c.prog&&progKey(c.prog))names.set(progKey(c.prog),c.prog)}return [...names.values()].sort((a,b)=>a.localeCompare(b,'fr'))}
+function activeProducts(){return Object.entries(S.cat).filter(([k,c])=>!Array.isArray(S.catalogProductIds)||S.catalogProductIds.includes(c.districtId)||!!S.pendingArticles[k])}
+function availablePrograms(){const names=new Map((S.districtPrograms||[]).filter(p=>progKey(p)).map(p=>[progKey(p),p]));for(const [k,c] of activeProducts()){if(c.prog&&progKey(c.prog))names.set(progKey(c.prog),c.prog)}return [...names.values()].sort((a,b)=>a.localeCompare(b,'fr'))}
 function productsFor(s){const rows=s?.strict?activeProducts():Object.entries(S.cat);return rows.filter(([k,c])=>!s||s.prog==='Tous programmes'||progKey(c.prog)===progKey(s.prog)).sort((a,b)=>(a[1].dci||'').localeCompare(b[1].dci||'','fr'))}
 function newSess(){const structures=availableStructures(),programmes=availablePrograms();if(!structures.length||!programmes.length){if(confirm('La liste des structures ou des articles est vide. Synchroniser avec le District maintenant ?'))return districtCatalogueSync();return}
  modal(`<h3>Nouvel inventaire</h3><label>Structure *</label><select id=ss><option value="">Choisir la structure…</option>${structures.map(x=>`<option value="${esc(x.id)}">${esc(x.nom)}</option>`).join('')}</select><label>Programme *</label><select id=sp><option value="">Choisir le programme…</option>${programmes.map(p=>`<option value="${esc(p)}">${esc(p)} (${productsFor({strict:true,prog:p}).length} articles)</option>`).join('')}</select><label>Nom</label><input id=sn placeholder="Nom facultatif de l’inventaire"><button class=b onclick=mkSess()>Commencer l’inventaire</button><button class="b secondary" onclick=closeM()>Annuler</button>`)}
-function mkSess(){const str=availableStructures().find(x=>x.id===$('#ss').value),prog=$('#sp').value;if(!str||!availablePrograms().includes(prog))return alert('Choisissez une structure et un programme.');const s={id:uid(),name:$('#sn').value.trim()||'Inventaire '+prog+' — '+new Date().toLocaleDateString('fr-FR'),prog,str:str.id,structureName:str.nom,strict:true,user:U.n,date:new Date().toISOString().slice(0,10),lines:[],sy:0};S.sess.unshift(s);save();closeM();go('s',s.id)}
+function mkSess(){const str=availableStructures().find(x=>x.id===$('#ss').value),prog=$('#sp').value;if(!str||!availablePrograms().includes(prog))return alert('Choisissez une structure et un programme.');const s={id:uid(),name:$('#sn').value.trim()||'Inventaire '+prog+' — '+new Date().toLocaleDateString('fr-FR'),prog,str:str.id,structureName:str.nom,strict:true,syncRevision:null,user:U.n,date:new Date().toISOString().slice(0,10),lines:[],sy:0};S.sess.unshift(s);save();closeM();go('s',s.id)}
 
 /* Inventaire */
 const SS=()=>S.sess.find(s=>s.id==cur);
@@ -80,7 +81,7 @@ function inventoryProducts(){
  if(retired.length&&!q)el.innerHTML+='<h3 class=section-title>Comptages antérieurs / articles retirés</h3>'+retired.map(l=>`<div class=cd><b>${esc(l.name)}</b>${inventoryLine(l,true)}</div>`).join('');
  const n=$('#inventory-count');if(n)n.textContent=selected.length+' article(s) affiché(s) · '+new Set(s.lines.filter(l=>l.q!==''&&keys.has(l.ic)).map(l=>l.ic)).size+'/'+rows.length+' compté(s)';
 }
-function sessView(){const s=SS(),lk=s.val;if(s.strict){app.innerHTML=hdr(s.name,1)+`<div class=ct><div class=session-info><b>${esc(s.structureName||strName(s.str))}</b><div>${esc(s.prog)} ${lk?' · VALIDÉ':''}</div><small id=inventory-count></small></div>${banner(s)}${lk?'':`<div class=session-actions><button class=b onclick=scanLine()>📷 Scanner</button><button class="b alt" onclick=manualScanLine()>Saisir code</button><button class="b alt" onclick=validate()>Valider</button></div>`}<label>Rechercher dans ${esc(s.prog)}</label><input id=inventory-search placeholder="DCI ou CIP" oninput=inventoryProducts()><div id=inventory-products></div><button class="b alt" onclick="syncAll([SS()])">Envoyer au District</button></div>`;inventoryProducts();return}
+function sessView(){const s=SS(),lk=s.val;if(s.strict){app.innerHTML=hdr(s.name,1)+`<div class=ct><div class=session-info><b>${esc(s.structureName||strName(s.str))}</b><div>${esc(s.prog)} ${lk?' · VALIDÉ':''}</div><small id=inventory-count></small></div>${banner(s)}${lk?'':`<div class=session-actions><button class=b onclick=scanLine()>📷 Scanner</button><button class="b alt" onclick=manualScanLine()>Saisir code</button><button class="b alt" onclick=validate()>Valider</button></div>${U.r==='admin'?'<button class="b alt" onclick=createInventoryArticle()>+ Créer un article</button>':''}`}<label>Rechercher dans ${esc(s.prog)}</label><input id=inventory-search placeholder="DCI ou CIP" oninput=inventoryProducts()><div id=inventory-products></div><button class="b alt" onclick="syncAll([SS()])">Envoyer au District</button></div>`;inventoryProducts();return}
  app.innerHTML=hdr(s.name,1)+`<div class=ct><small>${esc(s.prog)} · ${s.lines.length} lignes ${lk?' · VALIDÉ':''}</small>${banner(s)}${s.lines.map(l=>`<div class=cd><b>${esc(l.name)}</b>${inventoryLine(l,lk)}</div>`).join('')||'<p class=em>Scannez ou ajoutez un produit.</p>'}</div>`+fab(lk?[['⇅','syncAll([SS()])']]:[['📷','scanLine()'],['+','lineForm()'],['✔','validate()'],['⇅','syncAll([SS()])']])}
 
 function gs1(s){const o={};s=s.replace(/^\]d2/i,'');
@@ -122,6 +123,21 @@ function handleScan(raw){if(!raw)return;const p=parseScan(raw),actual=codeFor(ra
 }
 function scanLine(){scan(handleScan)}
 function manualScanLine(){const raw=prompt('Saisissez le code-barres :');if(raw)handleScan(raw)}
+function createInventoryArticle(){
+ const s=SS();if(!s?.strict||s.val||U.r!=='admin')return;
+ if(S.districtRole!=='ADMIN'||S.districtLocalUser!==U.n)return alert('Synchronisez d’abord avec un compte administrateur du District.');
+ modal(`<h3>Créer un article</h3><p>Programme : ${esc(s.prog)} · ${esc(s.structureName)}. Cet article sera partagé sur Neon.</p><label>CIP (facultatif)</label><input id=new-cip maxlength=120><label>DCI *</label><input id=new-dci maxlength=300><label>Unité de comptage *</label><input id=new-unit maxlength=80 list=new-units><datalist id=new-units>${S.units.map(x=>'<option value="'+esc(x)+'">').join('')}</datalist><label>Prix de vente (FCFA) *</label><input id=new-price type=number min=0 step=0.01><button class=b onclick=saveInventoryArticle()>Créer et compter</button><button class="b secondary" onclick=closeM()>Annuler</button>`);
+}
+function saveInventoryArticle(){
+ const s=SS();if(!s?.strict||s.val||U.r!=='admin'||S.districtRole!=='ADMIN'||S.districtLocalUser!==U.n)return;
+ const cip=$('#new-cip').value.trim(),name=$('#new-dci').value.trim(),unit=$('#new-unit').value.trim(),raw=$('#new-price').value.trim(),price=Number(raw);
+ if(!name||!unit||!raw||!Number.isFinite(price)||price<0||price>999999999999.99)return alert('Renseignez la DCI, l’unité et un prix valide (0 accepté).');
+ const existing=productsFor(s).find(([k,c])=>cip?c.cip===cip:!c.cip&&nk(c.dci)===nk(name)&&nk(c.unit)===nk(unit));
+ if(existing){if(confirm('Cet article existe déjà dans ce programme. Le compter ?')){closeM();countProduct(existing[0])}return}
+ const id=guid(),key='district:'+id;
+ S.pendingArticles[key]={id,cip,name,unit,program_name:s.prog,unit_price_fcfa:price};
+ S.cat[key]={districtId:id,cip,dci:name,unit,prog:s.prog,prix:price,lots:{}};save();closeM();R();countProduct(key);
+}
 function countProduct(key){if(!allowedProduct(key))return alert('Cet article n’appartient pas au programme choisi.');chooseLot(key,'')}
 function chooseLot(key,code){const s=SS(),m=new Map();lots(key).forEach(([k,v])=>m.set(k,v.exp||''));s.lines.filter(l=>l.ic===key&&l.lot).forEach(l=>m.set(l.lot,l.exp||m.get(l.lot)||''));
  const a=[...m].sort((x,y)=>(x[1]||'9').localeCompare(y[1]||'9'));window._ch={cip:key,code,a};modal(`<h3>${esc(S.cat[key].dci)}</h3><small>Comptez un lot existant ou ajoutez un nouveau lot.</small><div class=lots>${a.map(([k,e],i)=>`<button class="b alt" onclick="pickLot(${i})">${esc(k)} · ${esc(e||'DLC non renseignée')}</button>`).join('')||'<p class=muted>Aucun lot enregistré.</p>'}</div><button class=b onclick="pickLot(-1)">+ Nouveau lot</button><button class="b alt" onclick="pickLot(-2)">Compter sans lot</button><button class="b secondary" onclick=closeM()>Annuler</button>`)}
@@ -176,20 +192,21 @@ async function districtAPI(path,body,token){
  if(token)headers.Authorization='Bearer '+token;
  const r=await fetch('/api/'+path,{method:body?'POST':'GET',headers,body:body?JSON.stringify(body):undefined,cache:'no-store'});
  const data=await r.json();
- if(!r.ok||data.ok===false)throw Error(data.error||'Connexion refusée');
+ if(!r.ok||data.ok===false)throw Object.assign(Error(data.error||'Connexion refusée'),{status:r.status});
  return data;
 }
 function districtInventory(s,structure){
  if(!s.lines.length||s.lines.some(l=>l.q===''||l.q==null||!Number.isFinite(+l.q)||+l.q<0))throw Error('Complétez le comptage avant la transmission.');
  if(s.structureName&&s.structureName!==structure)throw Error('Ce comptage est associé à '+s.structureName);
  if(s.districtName&&s.districtName!==structure)throw Error('Déjà associé à '+s.districtName);
+ if(s.lines.some(l=>S.pendingArticles[l.ic]))throw Error('Article en attente de création sur Neon. Synchronisez avec un administrateur.');
  s.districtId ||= crypto.randomUUID();
  const lines=s.lines.map(l=>({
  id:l.districtId ||= crypto.randomUUID(),productName:l.name||S.cat[l.ic]?.dci||l.ic,
  productId:l.productId&&S.cat[l.ic]?.districtId===l.productId&&S.catalogProductIds?.includes(l.productId)?l.productId:undefined,barcode:l.code||S.cat[l.ic]?.cip||l.ic,quantity:+l.q,lot:l.lot||'',expiry:l.exp||'',unit:l.u||'',
  programName:l.p||s.prog||'',unitPriceFcfa:Number(l.pv||0)
  }));
- return {id:s.districtId,structure,agent:s.user||U.n,date:s.date,validated:!!s.val,lines};
+ return {id:s.districtId,structure,agent:s.user||U.n,date:s.date,validated:!!s.val,lines,...(s.syncRevision!==undefined?{expected_revision:s.syncRevision}:{})};
 }
 async function syncAll(list){
  const items=(list||S.sess.filter(s=>!s.sy)).filter(s=>s.lines.length);
@@ -220,15 +237,17 @@ async function syncAll(list){
   try{
    const auth=await districtAPI('clinical/login',{id:Number(a.id),password:$('#dp').value});
    if(!auth.token||!['ADMIN','USER'].includes(auth.user?.role))throw Error('Compte non autorisé.');
+   rememberNeonAuth(auth);
+   const pending=await flushPendingArticles(auth.token,auth.user);
+   let msg=await refreshDistrictCatalogue(auth.token,auth.user);
+   let sent=0;const errors=[...pending.errors];
    for(const [i,s] of items.entries()){
     if(U!==owner)break;
-    const inventory=districtInventory(s,targets[i]);save();
-    const result=await districtAPI('inventory/inventories/sync',{inventory},auth.token);
-    if(!result.ok||result.inventory_id!==inventory.id||result.lines!==inventory.lines.length)throw Error('Envoi non confirmé.');
-    s.districtName=targets[i];s.sy=1;save();
+    try{await sendInventoryWithToken(s,targets[i],auth.token);sent++}catch(e){s.syncError=e.message;save();errors.push(s.name+' : '+e.message)}
    }
-   let msg='Transmission au district confirmée.';
-   try{msg+='\n'+await refreshDistrictCatalogue(auth.token,auth.user)}catch(e){msg+='\nPrix non actualisés : '+e.message}
+   msg+='\n'+sent+' inventaire(s) envoyé(s).';
+   try{msg+='\n'+await pullNeonInventories(auth.token)}catch(e){errors.push(e.message)}
+   if(errors.length)msg+='\nEn attente : '+errors.join('\n');
    closeM();R();alert(msg);
   }catch(e){closeM();R();alert('Transmission interrompue. Les comptages restent sur cet appareil. '+e.message)}
  };
@@ -304,7 +323,7 @@ async function refreshDistrictCatalogue(token,user){
  const [data,context,programmes]=await Promise.all([districtAPI('inventory/mobile/catalog/sync',{barcodes:[],lots:[]},token),districtAPI('clinical/context',null,token),districtAPI('inventory/programs',null,token)]);
  if(!Array.isArray(data.products)||!Array.isArray(context.structures)||!Array.isArray(programmes.programs))throw Error('Catalogue ou structures incomplets.');
  mergeDistrictStructures(context,user||context.user);S.catalogProductIds=data.products.map(p=>p.id);
- const r=mergeDistrictProducts(data.products);S.progs=[...new Set(programmes.programs.map(p=>p.name).concat(data.products.map(p=>p.program_name).filter(Boolean)))];save();
+ const r=mergeDistrictProducts(data.products);S.districtPrograms=programmes.programs.map(p=>p.name);S.progs=[...new Set(S.districtPrograms.concat(data.products.map(p=>p.program_name).filter(Boolean)))];save();
  let codes=0,lotCount=0,conflicts=r.conflicts;
  for(let i=0;i<Math.max(r.proposals.length,r.lotProposals.length);i+=500){
   const sent=await districtAPI('inventory/mobile/catalog/sync',{barcodes:r.proposals.slice(i,i+500),lots:r.lotProposals.slice(i,i+500)},token);
@@ -318,18 +337,93 @@ async function refreshDistrictCatalogue(token,user){
  S.catalogSyncAt=new Date().toISOString();save();
  return availableStructures().length+' structures · '+availablePrograms().length+' programmes · '+data.products.length+' articles · '+r.updated+' prix actualisés · '+codes+' codes-barres et '+lotCount+' lots transmis'+(conflicts?' · '+conflicts+' conflit(s) à vérifier':'')+'.';
 }
+function rememberNeonAuth(auth){
+ if(String(S.districtAccountId)!==String(auth.user.id)||S.districtLocalUser!==U.n)S.neonInventories=[];
+ S.districtAccountId=auth.user.id;S.districtRole=auth.user.role;S.districtLocalUser=U.n;
+ neonSession={token:auth.token,user:auth.user,owner:U};save();
+}
+async function flushPendingArticles(token,user){
+ const errors=[];let created=0;
+ for(const [key,a] of Object.entries(S.pendingArticles)){
+  if(user.role!=='ADMIN'){errors.push(a.name+' : compte administrateur requis');continue}
+  try{
+   const data=await districtAPI('inventory/articles/create',{article:a},token),p=data.article;
+   if(!p?.id)throw Error('Création non confirmée.');
+   const original=S.cat[key],other=Object.keys(S.cat).find(k=>k!==key&&S.cat[k].districtId===p.id),dest=other||key;
+   if(other){
+    S.cat[other].lots={...original.lots,...S.cat[other].lots};
+    for(const code of Object.keys(S.bc))if(S.bc[code]===key)S.bc[code]=other;
+    for(const b of Object.values(S.codeDetails))if(b.key===key)b.key=other;
+    for(const b of Object.values(S.pendingCodes))if(b.key===key)b.key=other;
+    for(const [sig,l] of Object.entries(S.pendingLots))if(l.key===key){delete S.pendingLots[sig];l.key=other;S.pendingLots[JSON.stringify([other,l.lot_number])]=l}
+    delete S.cat[key];
+   }
+   Object.assign(S.cat[dest],{districtId:p.id,cip:p.cip,dci:p.name,unit:p.unit,prog:p.program_name,prix:Number(p.unit_price_fcfa)});
+   for(const s of S.sess)for(const l of s.lines)if(l.ic===key){l.ic=dest;l.productId=p.id}
+   delete S.pendingArticles[key];created+=data.created?1:0;save();
+  }catch(e){errors.push(a.name+' : '+e.message)}
+ }
+ return {created,errors};
+}
+async function sendInventoryWithToken(s,structure,token){
+ const inventory=districtInventory(s,structure);save();
+ const result=await districtAPI('inventory/inventories/sync',{inventory},token);
+ if(!result.ok||result.inventory_id!==inventory.id||result.lines!==inventory.lines.length)throw Error('Envoi non confirmé.');
+ s.districtName=structure;s.sy=1;delete s.syncError;
+ if(result.sync_revision!=null)s.syncRevision=result.sync_revision;
+ save();
+}
+async function pullNeonInventories(token){
+ let cursor=null,count=0,recent=[];
+ do{
+  const data=await districtAPI('inventory/inventories/pull?summary=1&limit=100'+(cursor?'&cursor='+encodeURIComponent(cursor):''),null,token);
+  if(!Array.isArray(data.inventories)||data.next_cursor&&data.next_cursor===cursor)throw Error('Liste des inventaires Neon incomplète.');
+  count+=data.inventories.length;
+  recent=recent.concat(data.inventories).sort((a,b)=>String(b.inventory_date).localeCompare(String(a.inventory_date))||String(b.updated_at).localeCompare(String(a.updated_at))).slice(0,500);
+  cursor=data.next_cursor;
+ }while(cursor);
+ S.neonInventories=recent;S.neonInventoryCount=count;save();return count+' inventaire(s) disponible(s) sur Neon.';
+}
+function remoteInventoryCards(){
+ if(!U||S.districtLocalUser!==U.n)return '<p class=em>Synchronisez votre compte du District pour consulter ses inventaires.</p>';
+ const rows=S.neonInventories||[];
+ return (S.neonInventoryCount>rows.length?'<p>500 inventaires les plus récents sur '+esc(S.neonInventoryCount)+'. Historique complet en ligne.</p>':'')+(rows.map(s=>`<div class=cd onclick="remoteInventoryForm(${arg(s.id)})"><b>${esc(s.structure)}</b><span>${esc(s.programs||'')} · ${esc(s.inventory_date)} · ${esc(s.line_count)} lignes</span><span>${s.validated?'Validé':'Provisoire'} · ${fmt(Number(s.total_value_fcfa)||0)}</span></div>`).join('')||'<p class=em>Aucun inventaire reçu.</p>');
+}
+async function remoteInventoryForm(id){
+ if(!neonSession||neonSession.owner!==U)return alert('Connectez-vous via Synchroniser avec le District pour consulter le détail.');
+ try{
+  const data=await districtAPI('inventory/inventories/'+encodeURIComponent(id),null,neonSession.token),s=data.inventory;
+  modal(`<h3>${esc(s.structure)} — ${esc(s.inventory_date)}</h3>${s.lines.map(l=>`<div class=rw><span>${esc(l.product_name)}<small> · Lot ${esc(l.lot||'—')} · ${esc(l.expiry_date||'—')}</small></span><b>${esc(l.quantity)} ${esc(l.unit)} · ${fmt(Number(l.unit_price_fcfa)||0)}</b></div>`).join('')}<button class=b onclick=closeM()>Fermer</button>`);
+ }catch(e){alert(e.message)}
+}
+async function syncNeon(token,user){
+ if(neonBusy)return 'Synchronisation déjà en cours.';
+ neonBusy=true;
+ try{
+  const p=await flushPendingArticles(token,user);let message=await refreshDistrictCatalogue(token,user),sent=0,errors=[...p.errors];
+  for(const s of S.sess.filter(s=>!s.sy&&s.lines.length)){
+   const structure=s.structureName||s.districtName;
+   if(!structure||!availableStructures().some(x=>x.nom===structure)){errors.push(s.name+' : structure à sélectionner via Envoyer les inventaires');continue}
+   if(s.lines.some(l=>l.q===''||l.q==null)){errors.push(s.name+' : comptage incomplet');continue}
+   try{await sendInventoryWithToken(s,structure,token);sent++}catch(e){s.syncError=e.message;save();errors.push(s.name+' : '+e.message)}
+  }
+  message+='\n'+p.created+' article(s) créé(s) · '+sent+' inventaire(s) transmis.';
+  try{message+='\n'+await pullNeonInventories(token)}catch(e){errors.push(e.message)}
+  return message+(errors.length?'\nÀ vérifier / en attente :\n'+errors.join('\n'):'');
+ }finally{neonBusy=false}
+}
 async function districtCatalogueSync(){
  if(!navigator.onLine)return alert('Hors ligne. Les structures, programmes, articles, prix et lots téléchargés restent disponibles.');
  const owner=U;
  try{
   const data=await districtAPI('clinical/bootstrap');if(U!==owner)return;
   const accounts=data.structures.filter(x=>['ADMIN','USER'].includes(x.role));
-  modal('<h3>Synchroniser avec le District</h3><p>Récupérer les structures, programmes, articles, unités, prix, lots et codes-barres. Envoyer les nouveaux codes et lots. Les anciens comptages ne sont pas modifiés.</p><label>Compte de rapportage</label><select id=ca><option value="">Choisir…</option>'+accounts.map((a,i)=>'<option value="'+i+'">'+esc(a.nom_entite)+'</option>').join('')+'</select><input id=cp type=password placeholder="Mot de passe du rapportage"><button class=b id=cs>Synchroniser</button><button class=b id=cc>Fermer</button>');
+  modal('<h3>Synchroniser avec le District</h3><p>Base centrale Neon : récupérer structures, programmes, articles, unités, prix, lots, codes-barres et inventaires. Envoyer les nouveaux articles (admin), lots, codes-barres et comptages locaux. Les prix historiques restent inchangés.</p><label>Compte de rapportage</label><select id=ca><option value="">Choisir…</option>'+accounts.map((a,i)=>'<option value="'+i+'">'+esc(a.nom_entite)+'</option>').join('')+'</select><input id=cp type=password placeholder="Mot de passe du rapportage"><button class=b id=cs>Synchroniser</button><button class=b id=cc>Fermer</button>');
   $('#cc').onclick=closeM;
   $('#cs').onclick=async()=>{
    const a=accounts[$('#ca').value],password=$('#cp').value;if(!a||!password)return alert('Renseignez le compte de rapportage.');
    $('#cs').disabled=$('#cc').disabled=true;
-   try{const auth=await districtAPI('clinical/login',{id:Number(a.id),password});$('#cp').value='';if(!auth.token||!['ADMIN','USER'].includes(auth.user?.role))throw Error('Compte non autorisé.');const msg=await refreshDistrictCatalogue(auth.token,auth.user);closeM();R();alert(msg)}
+   try{const auth=await districtAPI('clinical/login',{id:Number(a.id),password});$('#cp').value='';if(!auth.token||!['ADMIN','USER'].includes(auth.user?.role))throw Error('Compte non autorisé.');rememberNeonAuth(auth);const msg=await syncNeon(auth.token,auth.user);closeM();R();alert(msg)}
    catch(e){closeM();R();alert('Synchronisation incomplète : '+e.message)}
   };
  }catch(e){alert('District inaccessible : '+e.message)}
@@ -368,10 +462,10 @@ s.fin=1;save();return{n,sk}}
 async function finish(s){if(!S.server)return alert('Validé localement. Envoi à Open mSupply dès que le serveur local est joignable.');
 try{const r=await pushOms(s);alert('Validé sur Open mSupply : '+r.n+' ligne(s) envoyée(s).'+(r.sk.length?'\nNon envoyées (article inconnu d\'Open mSupply) : '+r.sk.join(', '):''))}catch(e){alert('Envoi à Open mSupply en attente : '+e.message)}R()}
 async function validate(){const s=SS();if(s.strict&&(!s.lines.length||s.lines.some(l=>l.q===''||l.q==null)))return alert('Enregistrez au moins un comptage valide avant de valider.');
-if(!s.oms){if(!confirm('Valider cet inventaire ? Il ne sera plus modifiable.'))return;s.val=1;freeze(s);s.sy=0;save();R();return syncAll([s])}
+if(!s.oms){if(!confirm('Valider cet inventaire ? Il ne sera plus modifiable.'))return;s.val=1;freeze(s);s.sy=0;save();R();if(neonSession&&neonSession.owner===U&&navigator.onLine&&s.structureName){try{const msg=await syncNeon(neonSession.token,neonSession.user);R();alert(msg);return}catch(e){neonSession=null}}return syncAll([s])}
 const un=s.lines.filter(l=>l.q==='').length;
 if(!confirm('Valider l\'inventaire sur Open mSupply ?\n'+(s.lines.length-un)+' ligne(s) comptée(s), '+un+' non comptée(s).\nLa validation est définitive.'))return;
-s.val=1;s.sy=0;freeze(s);save();R();await finish(s)}
+s.val=1;s.sy=0;freeze(s);save();R();await finish(s);if(s.lines.length&&s.lines.every(l=>l.q!==''&&l.q!=null))return syncAll([s])}
 
 /* Données métier : produits, structures, comptes */
 const num=v=>{v=parseFloat(String(v==null?'':v).replace(/\s/g,'').replace(',','.'));return isNaN(v)?0:v};
@@ -389,7 +483,7 @@ return`<div class=dd ${s.val||s.strict?'':'onclick=setStr()'}>${esc(strName(s.st
 function setStr(){const s=SS();if(s.strict)return alert('La structure de cet inventaire a été choisie au démarrage.');modal(`<h3>Structure</h3><select id=ss2><option value="">— Aucune —</option>${S.str.map(x=>`<option value="${x.id}" ${x.id==s.str?'selected':''}>${esc(x.nom)}</option>`).join('')}</select><button class=b onclick="SS().str=$('#ss2').value;save();closeM();R()">OK</button>`)}
 
 /* Produits */
-function prodView(){app.innerHTML=hdr('Produits')+`<div class=ct><button class=b onclick=districtCatalogueSync()>⇅ Synchroniser avec le District</button><small>${S.catalogSyncAt?'Dernière synchronisation : '+new Date(S.catalogSyncAt).toLocaleString('fr-FR'):'Catalogue du District non encore synchronisé.'}</small><input id=pq placeholder="Rechercher CIP, DCI, programme" oninput=prodList()><small id=pn></small><div id=pl></div></div>`+fab([['+','prodForm()'],['⬆',"$('#xf').click()"],['⬇','xexp()'],['☁','districtCatalogueSync()']])+`<input id=xf type=file accept=".xlsx,.xls,.csv" hidden onchange="ximp(this)">`;prodList()}
+function prodView(){app.innerHTML=hdr('Produits')+`<div class=ct><button class=b onclick=districtCatalogueSync()>⇅ Synchroniser avec le District</button><small>${S.catalogSyncAt?'Dernière synchronisation Neon : '+new Date(S.catalogSyncAt).toLocaleString('fr-FR'):'Catalogue du District non encore synchronisé.'}</small><input id=pq placeholder="Rechercher CIP, DCI, programme" oninput=prodList()><small id=pn></small><div id=pl></div></div>`+fab([['+','prodForm()'],['⬆',"$('#xf').click()"],['⬇','xexp()'],['☁','districtCatalogueSync()']])+`<input id=xf type=file accept=".xlsx,.xls,.csv" hidden onchange="ximp(this)">`;prodList()}
 function prodList(){if(!$('#pq'))return;const q=($('#pq').value||'').toLowerCase(),all=Object.entries(S.cat).filter(([k,c])=>!q||(c.cip+' '+c.dci+' '+c.prog).toLowerCase().includes(q)).sort((x,y)=>(x[1].dci||'').localeCompare(y[1].dci||'')),a=all.slice(0,200);
 $('#pn').textContent=all.length+' produit(s)'+(all.length>200?' (200 premiers affichés)':'');
 $('#pl').innerHTML=a.map(([k,c])=>`<div class=cd onclick="prodForm(${arg(k)})"><b>${esc(c.dci)}</b><span>CIP ${esc(c.cip)} · ${esc(c.prog)} · ${esc(c.unit)} · ${fmt(c.prix||0)}</span><span>${Object.keys(c.lots||{}).length} lot(s) · ${bcOf(k).length} code(s)</span><button class="b alt" onclick="event.stopPropagation();barcodeForm(${arg(k)})">Codes-barres DCI / Lot</button></div>`).join('')||'<p class=em>Aucun produit. Importez un fichier Excel (⬆) ou appuyez sur +.</p>'}
@@ -422,8 +516,8 @@ const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to
 /* Structures */
 function strView(){app.innerHTML=hdr('Structures')+`<div class=ct>${S.str.map(x=>`<div class=cd onclick="strForm('${x.id}')"><b>${esc(x.nom)}</b><span>${esc(x.cat||'')}</span><span class=ex>Doit : ${fmt(solde(x.id))}</span></div>`).join('')||'<p class=em>Aucune structure. Appuyez sur +.</p>'}</div>`+fab([['+','strForm()'],['☁','neonSync()']])}
 function strForm(id){const x=S.str.find(y=>y.id==id)||{};modal(`<h3>${id?'Structure':'Nouvelle structure'}</h3><label>Nom (ex. ESPC ...)</label><input id=sn2 value="${esc(x.nom)}"><label>Code ou type (facultatif)</label><input id=sc2 value="${esc(x.cat)}"><button class=b onclick="strSave('${id||''}')">Enregistrer</button>${id?`<button class=b style="background:#b91c1c" onclick="strDel('${id}')">Supprimer</button>`:''}<button class=b style="background:#64748b" onclick=closeM()>Annuler</button>`)}
-function strSave(id){const nom=$('#sn2').value.trim();if(!nom)return alert('Nom requis');let x=S.str.find(y=>y.id==id);if(!x)S.str.push(x={id:uid()});Object.assign(x,{nom,cat:$('#sc2').value.trim()});save();closeM();R()}
-function strDel(id){if(S.cpt.some(c=>c.str==id))return alert('Cette structure a des écritures : suppression impossible.');if(confirm('Supprimer cette structure ?')){S.str=S.str.filter(y=>y.id!=id);save();closeM();R()}}
+function strSave(id){if(S.str.find(x=>x.id===id)?.districtId)return alert('Les structures officielles sont gérées dans le rapportage.');const nom=$('#sn2').value.trim();if(!nom)return alert('Nom requis');let x=S.str.find(y=>y.id==id);if(!x)S.str.push(x={id:uid()});Object.assign(x,{nom,cat:$('#sc2').value.trim()});save();closeM();R()}
+function strDel(id){if(S.str.find(x=>x.id===id)?.districtId)return alert('Les structures officielles sont gérées dans le rapportage.');if(S.cpt.some(c=>c.str==id))return alert('Cette structure a des écritures : suppression impossible.');if(confirm('Supprimer cette structure ?')){S.str=S.str.filter(y=>y.id!=id);save();closeM();R()}}
 
 /* Comptes des structures : débit (ce qu'elle doit) / crédit (ce qu'elle a payé) */
 const curStr=()=>window._cs||(S.str[0]||{}).id;
@@ -434,30 +528,17 @@ function cptForm(id,pre){const c=S.cpt.find(x=>x.id==id)||{date:new Date().toISO
 function cptSave(id){const d=num($('#cdb').value),k=num($('#ccr').value);if(!d&&!k)return alert('Saisissez un débit ou un crédit');let c=S.cpt.find(x=>x.id==id);if(!c)S.cpt.push(c={id:uid(),str:curStr()});Object.assign(c,{date:$('#cd').value,lib:$('#cl').value.trim(),deb:d,cre:k,upd:Date.now()});save();closeM();cptView()}
 function cptDel(id){if(confirm('Supprimer cette écriture ?')){S.cpt=S.cpt.filter(x=>x.id!=id);save();closeM();cptView()}}
 
-/* Synchronisation Neon (HTTP, sans dépendance) : produits, lots, codes-barres liés au CIP, structures, comptes */
-async function nsql(q,p){const u=S.neon;if(!u)throw new Error('Chaîne de connexion Neon non configurée (Réglages)');
-const r=await fetch('https://'+new URL(u).hostname.replace('-pooler','')+'/sql',{method:'POST',headers:{'Content-Type':'application/json','Neon-Connection-String':u},body:JSON.stringify({query:q,params:p||[]})});
-const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.message||'Neon HTTP '+r.status);return j.rows||[]}
-const DDL=['CREATE TABLE IF NOT EXISTS structures(id text PRIMARY KEY,nom text,cat text)','CREATE TABLE IF NOT EXISTS comptes(id text PRIMARY KEY,str text,date text,lib text,deb float8,cre float8,upd bigint)'];
-async function neonSync(){try{for(const d of DDL)await nsql(d);
-const T=S.str.map(x=>({id:x.id,nom:x.nom,cat:x.cat||''})),M=S.cpt.map(c=>({id:c.id,str:c.str,date:c.date||'',lib:c.lib||'',deb:num(c.deb),cre:num(c.cre),upd:c.upd||0}));
-const up=(t,a)=>a.length?nsql(t,[JSON.stringify(a)]):0;
-await up('INSERT INTO structures(id,nom,cat) SELECT id,nom,cat FROM jsonb_to_recordset($1::jsonb) AS x(id text,nom text,cat text) ON CONFLICT(id) DO UPDATE SET nom=EXCLUDED.nom,cat=EXCLUDED.cat',T);
-await up('INSERT INTO comptes(id,str,date,lib,deb,cre,upd) SELECT id,str,date,lib,deb,cre,upd FROM jsonb_to_recordset($1::jsonb) AS x(id text,str text,date text,lib text,deb float8,cre float8,upd bigint) ON CONFLICT(id) DO UPDATE SET str=EXCLUDED.str,date=EXCLUDED.date,lib=EXCLUDED.lib,deb=EXCLUDED.deb,cre=EXCLUDED.cre,upd=EXCLUDED.upd WHERE comptes.upd<=EXCLUDED.upd',M);
-const[rs,rm]=await Promise.all(['structures','comptes'].map(t=>nsql('SELECT * FROM '+t)));
-rs.forEach(r=>{const x=S.str.find(y=>y.id==r.id);x?Object.assign(x,{nom:r.nom,cat:r.cat}):S.str.push({id:r.id,nom:r.nom,cat:r.cat})});
-rm.forEach(r=>{const c=S.cpt.find(y=>y.id==r.id),v={id:r.id,str:r.str,date:r.date,lib:r.lib,deb:num(r.deb),cre:num(r.cre),upd:num(r.upd)};c?(num(r.upd)>(c.upd||0)&&Object.assign(c,v)):S.cpt.push(v)});
-save();R();alert('Neon synchronisé : '+S.str.length+' structure(s) et comptes. Les articles se synchronisent depuis Produits.')}
-catch(e){alert('Neon : '+e.message)}}
-
+/* Neon : exclusivement via l'API HTTPS authentifiée du District. */
+function neonSync(){return districtCatalogueSync()}
 /* Paramètres (admin) */
 const lst=k=>S[k].map((x,i)=>`<div class=rw>${esc(x)}<button onclick="del('${k}',${i})">🗑</button></div>`).join('')+`<button class=b onclick="add('${k}')">+ Ajouter</button>`;
-function setView(){app.innerHTML=hdr('Paramètres',1)+`<div class=ct>${linksDS()}<h3>Utilisateurs</h3>${S.users.map((u,i)=>`<div class=rw>${esc(u.n)} (${u.r})<span><button onclick=pw(${i})>🔑</button><button onclick=delU(${i})>🗑</button></span></div>`).join('')}<button class=b onclick=addU()>+ Utilisateur</button><h3>Programmes</h3>${lst('progs')}<h3>Unités de comptage</h3>${lst('units')}<h3>Catalogue et prix du District</h3><button class=b onclick=districtCatalogueSync()>Synchroniser avec le District</button><h3>Neon (structures et comptes)</h3><input type=password value="${esc(S.neon)}" placeholder="postgresql://utilisateur:motdepasse@ep-xxxx.neon.tech/base" onchange="S.neon=this.value.trim();save()"><button class=b onclick=neonSync()>☁ Synchroniser maintenant</button><h3>Open mSupply</h3><label>Identifiant du magasin (ou collez l'URL du site)</label><input value="${esc(S.oms.store)}" onchange="S.oms.store=(this.value.match(/[0-9A-Fa-f]{32}/)||[this.value.trim()])[0].toUpperCase();save();this.value=S.oms.store"><small>Compte : ${esc(S.oms.user||'non connecté')}</small><button class=b onclick="S.oms.token='';save();alert('Déconnecté')">Déconnecter Open mSupply</button><h3>Serveur local Open mSupply</h3><input value="${esc(S.server)}" placeholder="http://192.168.0.104:8080" onchange="S.server=this.value.trim();save()"><small>Ou scannez le QR affiché par le serveur (▦ sur l'accueil).</small></div>`}
+function setView(){app.innerHTML=hdr('Paramètres',1)+`<div class=ct>${linksDS()}<h3>Utilisateurs</h3>${S.users.map((u,i)=>`<div class=rw>${esc(u.n)} (${u.r})<span><button onclick=pw(${i})>🔑</button><button onclick=delU(${i})>🗑</button></span></div>`).join('')}<button class=b onclick=addU()>+ Utilisateur</button><h3>Programmes</h3>${lst('progs')}<h3>Unités de comptage</h3>${lst('units')}<h3>Catalogue et prix du District</h3><button class=b onclick=districtCatalogueSync()>Synchroniser avec le District</button><small>La base Neon est accessible via le District. Les écritures comptables locales restent sur l’appareil.</small><h3>Open mSupply</h3><label>Identifiant du magasin (ou collez l'URL du site)</label><input value="${esc(S.oms.store)}" onchange="S.oms.store=(this.value.match(/[0-9A-Fa-f]{32}/)||[this.value.trim()])[0].toUpperCase();save();this.value=S.oms.store"><small>Compte : ${esc(S.oms.user||'non connecté')}</small><button class=b onclick="S.oms.token='';save();alert('Déconnecté')">Déconnecter Open mSupply</button><h3>Serveur local Open mSupply</h3><input value="${esc(S.server)}" placeholder="http://192.168.0.104:8080" onchange="S.server=this.value.trim();save()"><small>Ou scannez le QR affiché par le serveur (▦ sur l'accueil).</small></div>`}
 function add(k){const v=prompt('Nom :');if(v){S[k].push(v.trim());save();R()}}
 function del(k,i){if(confirm('Supprimer '+S[k][i]+' ?')){S[k].splice(i,1);save();R()}}
 function addU(){const n=prompt('Nom d\'utilisateur :');if(!n||S.users.find(u=>u.n==n))return;const p=prompt('Mot de passe :');if(!p)return;S.users.push({n:n.trim(),h:sha(n.trim()+':'+p),r:confirm('Donner le rôle administrateur ?')?'admin':'agent'});save();R()}
 function pw(i){const u=S.users[i],p=prompt('Nouveau mot de passe pour '+u.n);if(p){u.h=sha(u.n+':'+p);save();alert('Mot de passe modifié')}}
 function delU(i){const u=S.users[i];if(u.n==U.n)return alert('Impossible de supprimer votre propre compte');if(confirm('Supprimer '+u.n+' ?')){S.users.splice(i,1);save();R()}}
 
+if(typeof window.addEventListener==='function')window.addEventListener('online',async()=>{if(U&&neonSession?.owner===U){try{await syncNeon(neonSession.token,neonSession.user);R()}catch(e){console.warn('Synchronisation Neon à reprendre',e.message)}}});
 R();if(!window.InventaireAndroid && 'serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script></body></html>

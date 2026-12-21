@@ -1,5 +1,6 @@
 'use strict';
 
+const { createHash } = require('node:crypto');
 const { canonicalProgram, installCatalogImport } = require('./inventory-catalog');
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -93,12 +94,14 @@ function installInventoryApi(app, pool) {
         ON CONFLICT (barcode) DO NOTHING;
         UPDATE inventory_products p SET cip=c.code
         FROM (SELECT product_id,MIN(barcode) AS code FROM inventory_barcodes WHERE barcode_type='PRODUCT' GROUP BY product_id) c
-        WHERE p.id=c.product_id AND p.cip='' AND p.source_medicament_id IS NULL;
+        WHERE p.id=c.product_id AND p.cip='' AND p.source_medicament_id IS NULL AND p.updated_by IS NULL;
         CREATE TABLE IF NOT EXISTS inventory_programs (id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_by BIGINT);
         CREATE UNIQUE INDEX IF NOT EXISTS inventory_programs_name_idx ON inventory_programs (LOWER(name));
         ALTER TABLE inventory_products ADD COLUMN IF NOT EXISTS program_id BIGINT REFERENCES inventory_programs(id) ON DELETE SET NULL;
         ALTER TABLE inventories ADD COLUMN IF NOT EXISTS agent TEXT NOT NULL DEFAULT '';
         ALTER TABLE inventories ADD COLUMN IF NOT EXISTS validated BOOLEAN NOT NULL DEFAULT TRUE;
+        ALTER TABLE inventories ADD COLUMN IF NOT EXISTS sync_revision BIGINT NOT NULL DEFAULT 1;
+        ALTER TABLE inventories ADD COLUMN IF NOT EXISTS sync_hash TEXT;
         CREATE OR REPLACE FUNCTION inventory_canonical_program(value text) RETURNS text LANGUAGE SQL IMMUTABLE AS $canon$
             SELECT CASE
                 WHEN k ~ '^(recouvrables?|medicaments?essentiels?|medicaments?essentiels?(et)?recouvrables?|recouvrables?(et)?medicaments?essentiels?)$' THEN 'Recouvrables'
@@ -280,6 +283,51 @@ function installInventoryApi(app, pool) {
             console.error('Inventory catalog:', error.message);
             fail(res, 'Catalogue indisponible.', 500);
         }
+    });
+
+    // Création d'un article par un administrateur authentifié (APK, web ou serveur local).
+    // Même CIP + programme : jamais de deuxième article ni d'écrasement du prix.
+    app.post('/api/inventory/articles/create', async(req,res)=>{
+        if(!admin(req,res))return;
+        const a=req.body?.article||{},name=cleanText(a.name,300),unit=cleanText(a.unit,80),
+            cip=cleanText(a.cip,120),program=canonicalProgram(cleanText(a.program_name,120)),price=Number(a.unit_price_fcfa);
+        if(!validId(a.id)||!name||!unit||!program||a.unit_price_fcfa==null||String(a.unit_price_fcfa).trim()===''||
+           !Number.isFinite(price)||price<0||price>999999999999.99||
+           String(a.name??'').trim().length>300||String(a.unit??'').trim().length>80||String(a.cip??'').trim().length>120)
+            return fail(res,'DCI, programme, unité et prix valides requis.');
+        let client;
+        try{
+            await ready;client=await pool.connect();await client.query('BEGIN');
+            await client.query('LOCK TABLE inventory_programs, inventory_products IN SHARE ROW EXCLUSIVE MODE');
+            const pr=(await client.query('SELECT id,name FROM inventory_programs WHERE LOWER(name)=LOWER($1)',[program])).rows[0];
+            if(!pr)throw Object.assign(new Error('Ce programme n’existe plus. Synchronisez le catalogue.'),{status:409});
+            const existingId=(await client.query('SELECT id::text,cip,name,unit,program_id::text,unit_price_fcfa::text FROM inventory_products WHERE id=$1',[a.id])).rows[0];
+            const duplicate=(await client.query(`SELECT id::text,cip,name,unit,program_id::text,unit_price_fcfa::text
+                FROM inventory_products WHERE program_id=$1 AND (
+                  ($2<>'' AND cip=$2) OR ($2='' AND cip='' AND LOWER(BTRIM(name))=LOWER($3) AND LOWER(BTRIM(unit))=LOWER($4))
+                ) ORDER BY id LIMIT 2`,[pr.id,cip,name,unit])).rows;
+            let chosen,created=false;
+            if(existingId){
+                if(existingId.cip!==cip||String(existingId.program_id)!==String(pr.id))throw Object.assign(new Error('Identifiant déjà utilisé pour un autre article.'),{status:409});
+                chosen=existingId; // Nouvelle tentative après une réponse perdue : prix actuel conservé.
+            }else if(duplicate.length){
+                const d=duplicate[0];
+                if(duplicate.length!==1||d.name.trim().toLowerCase()!==name.toLowerCase()||d.unit.trim().toLowerCase()!==unit.toLowerCase()||Number(d.unit_price_fcfa)!==price)
+                    throw Object.assign(new Error('Un article existe déjà avec ce CIP / programme. Vérifiez le catalogue Neon avant de le recréer.'),{status:409});
+                chosen=d;
+            }else{
+                chosen=(await client.query(`INSERT INTO inventory_products(id,cip,name,unit,program_id,unit_price_fcfa,updated_by)
+                  VALUES($1,$2,$3,$4,$5,$6,$7)
+                  RETURNING id::text,cip,name,unit,program_id::text,unit_price_fcfa::text`,[a.id,cip,name,unit,pr.id,price,req.clinicalActor.id])).rows[0];
+                created=true;
+            }
+            await client.query('COMMIT');
+            res.set('Cache-Control','no-store').json({ok:true,created,article:{...chosen,program_name:pr.name}});
+        }catch(error){
+            if(client)await client.query('ROLLBACK').catch(()=>{});
+            console.error('Article create:',error.message);
+            fail(res,error.status?error.message:'Création de l’article impossible.',error.status||500);
+        }finally{client?.release();}
     });
 
     // Synchronisation mobile : tarifs en lecture seule, nouveaux lots et codes uniquement.
@@ -535,13 +583,44 @@ function installInventoryApi(app, pool) {
         }
     });
 
+    // Pagination complète pour les répliques locales. En mode résumé l'APK ne télécharge pas
+    // toutes les lignes du District sur chaque téléphone. Un ESPC ne voit que sa structure.
+    app.get('/api/inventory/inventories/pull', async(req,res)=>{
+        if(!authenticated(req,res))return;
+        const cursor=req.query.cursor||null,summary=req.query.summary==='1';
+        if(cursor&&!validId(cursor))return fail(res,'Curseur invalide.');
+        const requested=Number(req.query.limit|| (summary?100:25));
+        if(!Number.isInteger(requested)||requested<1)return fail(res,'Limite invalide.');
+        const limit=Math.min(requested,summary?100:25),scope=req.clinicalActor.role==='ADMIN'?null:String(req.clinicalActor.nom_entite||'');
+        if(scope==='')return fail(res,'Structure du compte introuvable.',403);
+        try{
+            await ready;
+            const rows=(await pool.query(`
+              WITH page AS (
+                SELECT id,structure,agent,validated,inventory_date,updated_at,sync_revision
+                FROM inventories WHERE ($1::text IS NULL OR structure=$1)
+                  AND ($2::uuid IS NULL OR id>$2::uuid)
+                ORDER BY id LIMIT $3
+              )
+              SELECT i.id::text,i.structure,i.agent,i.validated,i.inventory_date::text,i.updated_at,i.sync_revision::text,
+                COUNT(l.id)::int AS line_count,COALESCE(SUM(l.quantity*l.unit_price_fcfa),0)::text AS total_value_fcfa,
+                COALESCE(string_agg(DISTINCT NULLIF(l.program_name,''),', ' ORDER BY NULLIF(l.program_name,'')),'') AS programs
+                ${summary?'':", COALESCE(jsonb_agg(jsonb_build_object('id',l.id::text,'product_id',l.product_id::text,'product_name',l.product_name,'unit',l.unit,'barcode',l.barcode,'lot',l.lot,'expiry_date',l.expiry_date::text,'quantity',l.quantity::text,'family_id',l.family_id::text,'program_name',l.program_name,'unit_price_fcfa',l.unit_price_fcfa::text) ORDER BY l.id) FILTER (WHERE l.id IS NOT NULL),'[]'::jsonb) AS lines"}
+              FROM page i LEFT JOIN inventory_lines l ON l.inventory_id=i.id
+              GROUP BY i.id,i.structure,i.agent,i.validated,i.inventory_date,i.updated_at,i.sync_revision ORDER BY i.id
+            `,[scope,cursor,limit+1])).rows;
+            const page=rows.slice(0,limit);
+            res.set('Cache-Control','no-store').json({ok:true,inventories:page,next_cursor:rows.length>limit?page.at(-1).id:null});
+        }catch(error){console.error('Inventory pull:',error.message);fail(res,'Récupération Neon impossible.',500);}
+    });
+
     app.get('/api/inventory/inventories/:id', async (req, res) => {
-        if (!admin(req, res)) return;
+        if (!authenticated(req, res)) return;
         if (!validId(req.params.id)) return fail(res, 'Identifiant invalide.');
         try {
             await ready;
             const [header, lines] = await Promise.all([
-                pool.query('SELECT id::text, structure, agent, validated, inventory_date::text, updated_at FROM inventories WHERE id=$1', [req.params.id]),
+                pool.query('SELECT id::text, structure, agent, validated, inventory_date::text, updated_at,sync_revision::text FROM inventories WHERE id=$1 AND ($2::text IS NULL OR structure=$2)', [req.params.id,req.clinicalActor.role==='ADMIN'?null:String(req.clinicalActor.nom_entite||'')]),
                 pool.query('SELECT id::text, product_id::text, product_name, unit, barcode, lot, expiry_date::text, quantity::text, family_id::text, program_name, unit_price_fcfa::text FROM inventory_lines WHERE inventory_id=$1 ORDER BY product_name, lot', [req.params.id])
             ]);
             if (!header.rowCount) return fail(res, 'Inventaire introuvable.', 404);
@@ -558,18 +637,30 @@ function installInventoryApi(app, pool) {
         if (!item || !validId(item.id) || !cleanText(item.structure) || !validDate(item.date) ||
             !Array.isArray(item.lines) || item.lines.length > 10000) return fail(res, 'Inventaire invalide.');
         if (req.clinicalActor.role === 'USER' && cleanText(item.structure) !== cleanText(req.clinicalActor.nom_entite)) return fail(res, 'Un utilisateur de structure ne peut enregistrer que pour sa propre structure.', 403);
+        const expected=item.expected_revision;
+        if(expected!==undefined&&expected!==null&&(!Number.isSafeInteger(Number(expected))||Number(expected)<1))return fail(res,'Version de synchronisation invalide.');
+        const fingerprint=createHash('sha256').update(JSON.stringify({structure:cleanText(item.structure),date:item.date,agent:cleanText(item.agent,120),validated:item.validated!==false,lines:item.lines})).digest('hex');
         const client = await pool.connect();
         try {
             await ready;
             await client.query('BEGIN');
+            await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',[item.id]);
+            const old=(await client.query('SELECT created_by,sync_revision::text,sync_hash FROM inventories WHERE id=$1 FOR UPDATE',[item.id])).rows[0];
+            if(old&&req.clinicalActor.role!=='ADMIN'&&String(old.created_by)!==String(req.clinicalActor.id))throw Object.assign(new Error('Cet inventaire appartient à un autre compte.'),{status:403});
+            if(old&&old.sync_hash===fingerprint){await client.query('COMMIT');return res.set('Cache-Control','no-store').json({ok:true,inventory_id:item.id,lines:item.lines.length,sync_revision:old.sync_revision});}
+            if(old&&expected!==undefined&&String(old.sync_revision)!==String(expected)){
+                throw Object.assign(new Error('Inventaire modifié sur Neon : le comptage local est conservé. Vérifiez le conflit.'),{status:409});
+            }
+            if(!old&&expected!=null)throw Object.assign(new Error('Cet inventaire n’existe plus sur Neon.'),{status:409});
             const savedHeader = await client.query(`
-                INSERT INTO inventories (id, structure, inventory_date, created_by, updated_at, agent, validated)
-                VALUES ($1,$2,$3,$4,NOW(),$6,$7)
+                INSERT INTO inventories (id, structure, inventory_date, created_by, updated_at, agent, validated,sync_hash)
+                VALUES ($1,$2,$3,$4,NOW(),$6,$7,$8)
                 ON CONFLICT (id) DO UPDATE SET structure=EXCLUDED.structure,
-                    inventory_date=EXCLUDED.inventory_date, updated_at=NOW(), agent=EXCLUDED.agent, validated=EXCLUDED.validated
+                    inventory_date=EXCLUDED.inventory_date, updated_at=NOW(), agent=EXCLUDED.agent, validated=EXCLUDED.validated,
+                    sync_revision=inventories.sync_revision+1,sync_hash=EXCLUDED.sync_hash
                 WHERE $5::boolean OR inventories.created_by=EXCLUDED.created_by
-                RETURNING id
-            `, [item.id, cleanText(item.structure), item.date, req.clinicalActor.id, req.clinicalActor.role === 'ADMIN', cleanText(item.agent, 120), item.validated !== false]);
+                RETURNING id,sync_revision::text
+            `, [item.id, cleanText(item.structure), item.date, req.clinicalActor.id, req.clinicalActor.role === 'ADMIN', cleanText(item.agent, 120), item.validated !== false,fingerprint]);
             if (!savedHeader.rowCount) throw Object.assign(new Error('Cet inventaire appartient à un autre compte.'), { status: 403 });
             await client.query('DELETE FROM inventory_lines WHERE inventory_id=$1', [item.id]);
             const lotSetting = (await client.query("SELECT value FROM inventory_settings WHERE key='require_lot_expiry'")).rows[0]?.value === 'true';
@@ -592,7 +683,7 @@ function installInventoryApi(app, pool) {
                     lineFamilyId, cleanText(line.programName, 200), linePrice]);
             }
             await client.query('COMMIT');
-            res.set('Cache-Control', 'no-store').json({ ok: true, inventory_id: item.id, lines: item.lines.length });
+            res.set('Cache-Control', 'no-store').json({ ok: true, inventory_id: item.id, lines: item.lines.length,sync_revision:savedHeader.rows[0].sync_revision });
         } catch (error) {
             await client.query('ROLLBACK').catch(() => {});
             console.error('Inventory sync:', error.message);
