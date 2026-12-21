@@ -17,7 +17,7 @@ test('Catalogue CMU et Recouvrables : migration, import atomique et conservation
  (10,1,'R1','Boîte','00123'),(11,2,'R2','Boîte','00456'),(12,3,'C1','Boîte','00123'),(13,3,'C2 sans code','Boîte',NULL);
  `);
  const start=async()=>{
-  const app=express();app.use(express.json({limit:'12mb'}));app.use((req,_res,next)=>{req.clinicalActor={id:1,role:req.headers['x-role']||'ADMIN'};next()});
+  const app=express();app.use(express.json({limit:'12mb'}));app.use((req,_res,next)=>{req.clinicalActor={id:1,role:req.headers['x-role']||'ADMIN',nom_entite:'ESPC test'};next()});
   installInventoryApi(app,pool);
   server=await new Promise(r=>{const s=app.listen(0,'127.0.0.1',()=>r(s))});
  };
@@ -104,4 +104,27 @@ test('Catalogue CMU et Recouvrables : migration, import atomique et conservation
  await new Promise(r=>server.close(r));await start();
  assert.equal((await call('/catalog')).data.products.length,1,'les articles supprimés ne reviennent pas après redémarrage');
  programs=(await call('/programs')).data.programs;assert.equal(programs.some(p=>p.name==='Médicaments essentiels'),false);
+ // Création réservée à l'administrateur et réessais sans doublon, prix central préservé.
+ const article={id:randomUUID(),cip:'00123',name:'Nouveau recouvrable',program_name:'Recouvrables',unit:'Boîte',unit_price_fcfa:125};
+ assert.equal((await call('/articles/create','POST',{article},'USER')).status,403);
+ const ac=await call('/articles/create','POST',{article});assert.equal(ac.status,200,JSON.stringify(ac.data));assert.equal(ac.data.created,true);
+ const repeat=await call('/articles/create','POST',{article});assert.equal(repeat.status,200);assert.equal(repeat.data.created,false);
+ const same=await call('/articles/create','POST',{article:{...article,id:randomUUID()}});assert.equal(same.data.article.id,article.id);
+ assert.equal((await call('/articles/create','POST',{article:{...article,id:randomUUID(),unit_price_fcfa:999}})).status,409);
+ const draft={id:randomUUID(),structure:'ESPC test',date:'2026-12-21',agent:'Test',validated:true,expected_revision:null,lines:[{id:randomUUID(),productId:article.id,productName:article.name,unit:article.unit,programName:'Recouvrables',lot:'A',expiry:'2027-12-31',quantity:4,unitPriceFcfa:125}]};
+ const first=await call('/inventories/sync','POST',{inventory:draft});assert.equal(first.status,200,JSON.stringify(first.data));assert.equal(first.data.sync_revision,'1');
+ const retry=await call('/inventories/sync','POST',{inventory:draft});assert.equal(retry.status,200,JSON.stringify(retry.data));assert.equal(retry.data.sync_revision,'1');
+ const changed={...draft,lines:[{...draft.lines[0],quantity:5}]};
+ assert.equal((await call('/inventories/sync','POST',{inventory:changed})).status,409);
+ const updated=await call('/inventories/sync','POST',{inventory:{...changed,expected_revision:'1'}});assert.equal(updated.status,200,JSON.stringify(updated.data));assert.equal(updated.data.sync_revision,'2');
+ const another={...draft,id:randomUUID(),structure:'AUTRE ESPC',lines:[{...draft.lines[0],id:randomUUID()}]};
+ assert.equal((await call('/inventories/sync','POST',{inventory:another},'USER')).status,403);
+ assert.equal((await call('/inventories/sync','POST',{inventory:another})).status,200);
+ const pull=await call('/inventories/pull?limit=25','GET',undefined,'USER');assert.equal(pull.status,200,JSON.stringify(pull.data));
+ assert.ok(pull.data.inventories.every(i=>i.structure==='ESPC test'));
+ assert.equal(Number(pull.data.inventories.find(i=>i.id===draft.id).lines[0].quantity),5);
+ assert.equal((await call('/inventories/'+another.id,'GET',undefined,'USER')).status,404);
+ const page=await call('/inventories/pull?summary=1&limit=1');assert.equal(page.status,200,JSON.stringify(page.data));assert.ok(page.data.next_cursor);assert.equal(page.data.inventories[0].lines,undefined);
+ const next=await call('/inventories/pull?summary=1&limit=1&cursor='+page.data.next_cursor);assert.equal(next.status,200);assert.notEqual(page.data.inventories[0].id,next.data.inventories[0].id);
+
 });

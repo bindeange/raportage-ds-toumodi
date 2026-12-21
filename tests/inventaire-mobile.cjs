@@ -13,7 +13,7 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
    {id:'c',cip:'00123',name:'Article CMU',program_name:'CMU',unit:'Flacon',unit_price_fcfa:'50',barcode_details:[],lots:[]},
    {id:'a',cip:'00234',name:'Alpha CMU',program_name:'CMU',unit:'Comprimé',unit_price_fcfa:'0',barcode_details:[],lots:[]}
   ];
-  let transmitted;
+  let transmitted;const published=[];
   const mocks={'clinical/bootstrap':{structures},'clinical/login':{token:'mock-token',user:admin},'clinical/context':{user:admin,structures:[centre]},'inventory/programs':{programs:[{name:'CMU'},{name:'Recouvrables'}]}};
   await page.route('**/*',async route=>{
    const req=route.request(),path=new URL(req.url()).pathname;
@@ -23,7 +23,9 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
     for(const b of body.barcodes||[]){const p=products.find(x=>x.id===b.product_id);if(p&&!p.barcode_details.some(d=>d.code===b.code))p.barcode_details.push({code:b.code,type:b.type||'PRODUCT',lot_number:b.lot_number,expiry_date:b.expiry_date});}
     return route.fulfill({json:{ok:true,products,added:body.barcodes?.length||0,lots_added:body.lots?.length||0,conflicts:[],lot_conflicts:[]}})
    }
-   if(path==='/api/inventory/inventories/sync'){transmitted=req.postDataJSON().inventory;return route.fulfill({json:{ok:true,inventory_id:transmitted.id,lines:transmitted.lines.length}})}
+   if(path==='/api/inventory/articles/create'){const a=req.postDataJSON().article;published.push(a);const article={...a,barcode_details:[],lots:[]};products.push(article);return route.fulfill({json:{ok:true,created:true,article}})}
+   if(path==='/api/inventory/inventories/pull')return route.fulfill({json:{ok:true,inventories:[{id:'remote',structure:'CSU BINAVA',inventory_date:'2026-12-20',programs:'CMU',line_count:1,total_value_fcfa:'50',validated:true}],next_cursor:null}});
+   if(path==='/api/inventory/inventories/sync'){transmitted=req.postDataJSON().inventory;return route.fulfill({json:{ok:true,inventory_id:transmitted.id,lines:transmitted.lines.length,sync_revision:'1'}})}
    if(path.startsWith('/api/'))return route.fulfill({json:{ok:true,...mocks[path.slice(5)]}});
    const name=path.split('/').pop();if(!['mobile.html','xlsx.min.js','manifest.json'].includes(name))return route.abort();
    return route.fulfill({path:'inventaire/'+name});
@@ -54,14 +56,24 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
   assert.ok(sent.some(b=>b.code==='BARLOT'&&b.type==='LOT'&&b.lot_number==='L-2027'&&b.product_id==='c'),JSON.stringify(requests));
   assert.ok(sent.some(b=>b.code==='BARDCl'&&b.type==='PRODUCT'&&b.product_id==='c'));
   assert.ok(requests.flatMap(x=>x.lots||[]).some(l=>l.lot_number==='L-2028'&&l.product_id==='c'));
+  // The central sync already sends the unsent inventory and pulls remote inventory summaries.
+  assert.equal(transmitted.structure,'CSU BINAVA');assert.equal(transmitted.expected_revision,null);
+  await page.getByText('Inventaires sur Neon',{exact:true}).waitFor();
   // Selected structure is retained when transmitting, no re-selection.
   await page.getByText(/Inventaire CMU —/).first().click();await click('Envoyer au District');await page.locator('#da').selectOption('0');await page.locator('#dp').fill('password');await click('Transmettre');
   await page.waitForFunction(()=>!document.querySelector('.md'));
   assert.equal(transmitted.structure,'CSU BINAVA');assert.deepEqual(transmitted.lines.map(l=>l.lot).sort(),['L-2027','L-2028']);assert.ok(transmitted.lines.every(l=>l.unitPriceFcfa===50&&l.programName==='CMU'));
   assert.deepEqual(errors,[]);
-  // Existing synced catalogue/structures remain available after offline reload.
+  // Create a new article with an authenticated District admin, then publish on resync.
+  await click('+ Créer un article');await page.locator('#new-cip').fill('123-NEON');await page.locator('#new-dci').fill('Nouveau CMU');await page.locator('#new-unit').fill('Boîte');await page.locator('#new-price').fill('175');await click('Créer et compter');
+  await click('+ Nouveau lot');await page.locator('#ll').fill('LOT-N');await page.locator('#le').fill('2028-12-31');await page.locator('#lq').fill('3');await click('Enregistrer le comptage');
+  await page.getByText('Total : 3 Boîte').waitFor();await page.getByRole('button',{name:'←'}).click();await click('⇅ Synchroniser avec le District');await page.locator('#ca').selectOption('0');await page.locator('#cp').fill('password');await click('Synchroniser');await page.locator('.md').waitFor({state:'hidden'});
+  assert.equal(published.length,1);assert.equal(published[0].program_name,'CMU');assert.equal(published[0].unit_price_fcfa,175);
+  assert.ok(transmitted.lines.some(l=>l.productId===published[0].id&&l.unitPriceFcfa===175&&l.quantity===3));
+  assert.deepEqual(errors,[]);
+  // Existing synced catalogue/structures remain available offline.
   await page.context().setOffline(true);
-  await page.getByRole('button',{name:'←'}).click();await click('+ Nouvel inventaire');assert.ok(await page.locator('#ss option').filter({hasText:'CSU BINAVA'}).count());
+  await click('+ Nouvel inventaire');assert.ok(await page.locator('#ss option').filter({hasText:'CSU BINAVA'}).count());
   console.log('Interface mobile : synchronisation, filtre CMU, lots multiples, codes DCI/LOT et envoi vérifiés.');
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exit(1)});

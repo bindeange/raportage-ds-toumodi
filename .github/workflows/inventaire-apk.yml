@@ -50,7 +50,7 @@ jobs:
       - name: Vérifier la version publique sur Render
         run: |
           for i in {1..15}; do
-            if curl -fsSL --max-time 12 https://raportage-ds-toumodi.onrender.com/inventaire/ -o page.html && grep -q 'bureau.js' page.html && curl -fsSL --max-time 12 https://raportage-ds-toumodi.onrender.com/inventaire/mobile.html -o mobile.html && grep -q 'Synchroniser avec le District' mobile.html && grep -q 'Compter / Ajouter un lot' mobile.html && curl -fsSL --max-time 12 https://raportage-ds-toumodi.onrender.com/inventaire/xlsx.min.js -o xlsx.min.js && grep -q 'make_xlsx_lib' xlsx.min.js; then
+            if curl -fsSL --max-time 12 https://raportage-ds-toumodi.onrender.com/inventaire/ -o page.html && grep -q 'bureau.js' page.html && curl -fsSL --max-time 12 https://raportage-ds-toumodi.onrender.com/inventaire/mobile.html -o mobile.html && grep -q 'Synchroniser avec le District' mobile.html && grep -q 'Compter / Ajouter un lot' mobile.html && grep -q 'Créer un article' mobile.html && grep -q 'inventories/pull?summary=1' mobile.html && curl -fsSL --max-time 12 https://raportage-ds-toumodi.onrender.com/inventaire/xlsx.min.js -o xlsx.min.js && grep -q 'make_xlsx_lib' xlsx.min.js; then
               echo "Inventaire DS, lien Android et Excel en ligne"
               exit 0
             fi

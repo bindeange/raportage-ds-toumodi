@@ -1,9 +1,9 @@
 name: Catalogue Inventaire (CIP et CMU)
 on:
   push:
-    paths: ['inventory-catalog.js', 'inventory-api.js', 'test-inventory-catalog*.cjs', 'inventaire/**', '.github/workflows/inventory-catalog.yml']
+    paths: ['inventory-catalog.js', 'inventory-api.js', 'test-inventory-catalog*.cjs', 'inventaire/**', 'local-inventaire/**', '.github/workflows/inventory-catalog.yml']
   pull_request:
-    paths: ['inventory-catalog.js', 'inventory-api.js', 'test-inventory-catalog*.cjs', 'inventaire/**', '.github/workflows/inventory-catalog.yml']
+    paths: ['inventory-catalog.js', 'inventory-api.js', 'test-inventory-catalog*.cjs', 'inventaire/**', 'local-inventaire/**', '.github/workflows/inventory-catalog.yml']
 permissions:
   contents: read
 jobs:
@@ -32,6 +32,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - run: php -l local-inventaire/inventory_neon.php && php -l local-inventaire/inventaires_neon.php && python3 -m py_compile local-inventaire/installer.py
       - run: node --test test-inventory-catalog-plan.cjs
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: node --test test-inventory-catalog-db.cjs
