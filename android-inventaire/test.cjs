@@ -23,3 +23,17 @@ const XLSX=require('../inventaire/xlsx.min.js');
 const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['CIP'],['123']]),'Articles');
 assert.equal(XLSX.read(XLSX.write(wb,{type:'buffer',bookType:'xlsx'}),{type:'buffer'}).Sheets.Articles.A2.v,'123');
 console.log('Connexion locale, contrôles de synchronisation et Excel vérifiés');
+
+// Catalogue du District : identité programme + CIP, y compris les tarifs zéro.
+const refresh=vm.runInContext(`S.cat={'00123':{cip:'00123',dci:'Ancien',prog:'Médicaments essentiels',prix:90,lots:{A:{exp:'2028-01-01'}}}};S.bc={'123':'00123','LOCAL':'00123'};S.sess=[{lines:[{ic:'00123',pv:90,q:2}]}];mergeDistrictProducts`,ctx);
+const remote=[{id:'r',cip:'00123',name:'Recouvrable',program_name:'Recouvrables',unit:'Boîte',unit_price_fcfa:'100',barcode_details:[{code:'00123'}]},{id:'c',cip:'00123',name:'CMU',program_name:'CMU',unit:'Flacon',unit_price_fcfa:'50',barcode_details:[{code:'CMU-BAR'}]}];
+let r=refresh(remote);assert.equal(r.updated,1);assert.equal(r.added,1);assert.equal(r.proposals[0].code,'LOCAL');
+assert.equal(vm.runInContext("S.cat['00123'].prix",ctx),100);
+assert.equal(vm.runInContext("S.cat['district:c'].prix",ctx),50);
+assert.equal(vm.runInContext("S.bc['CMU-BAR']",ctx),'district:c');
+assert.equal(vm.runInContext("S.sess[0].lines[0].pv",ctx),90);
+assert.equal(vm.runInContext("S.cat['00123'].lots.A.exp",ctx),'2028-01-01');
+remote[1].unit_price_fcfa='0';r=refresh(remote);assert.equal(r.added,0);assert.equal(r.updated,1);
+assert.equal(vm.runInContext("S.cat['district:c'].prix",ctx),0);
+assert.equal(vm.runInContext("S.sess[0].lines[0].pv",ctx),90);
+console.log('Prix District, CMU/Recouvrables, prix zéro et historique vérifiés');

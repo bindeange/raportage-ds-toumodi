@@ -67,6 +67,15 @@ test('Catalogue CMU et Recouvrables : migration, import atomique et conservation
  const inv=randomUUID(),line=randomUUID();
  await pool.query("INSERT INTO inventories(id,structure,inventory_date) VALUES($1,'ESPC test',CURRENT_DATE)",[inv]);
  await pool.query("INSERT INTO inventory_lines(id,inventory_id,product_id,product_name,program_name,quantity,unit_price_fcfa) VALUES($1,$2,$3,'R1','Recouvrables',12,50)",[line,inv,rec.id]);
+ // Mobile: same CIP in two programs, prices from the District only, barcode ownership protected.
+ const mobile=await call('/mobile/catalog/sync','POST',{barcodes:[{product_id:rec.id,code:'MOBILE-R1',unit_price_fcfa:1},{product_id:cmu.id,code:'MOBILE-R1'},{product_id:randomUUID(),code:'DELETED'}],products:[{id:rec.id,unit_price_fcfa:1}]},'USER');
+ assert.equal(mobile.status,200,JSON.stringify(mobile.data));
+ assert.equal(mobile.data.added,1);assert.equal(mobile.data.conflicts.length,2);
+ assert.equal(Number(mobile.data.products.find(p=>p.id===rec.id).unit_price_fcfa),100);
+ assert.equal(Number(mobile.data.products.find(p=>p.id===cmu.id).unit_price_fcfa),50);
+ assert.equal(mobile.data.products.find(p=>p.id===rec.id).barcode_details.some(b=>b.code==='MOBILE-R1'),true);
+ assert.equal((await call('/mobile/catalog/sync','POST',{},'OTHER')).status,403);
+ assert.equal(Number((await pool.query('SELECT unit_price_fcfa FROM inventory_lines WHERE id=$1',[line])).rows[0].unit_price_fcfa),50);
  const replaceItems=[{id:cmu.id,cip:'00123',program_name:'CMU',name:'C1 actualisé'}];
  const repl=await call('/catalog/import','POST',{mode:'replace',items:replaceItems});
  assert.equal(repl.status,200,JSON.stringify(repl.data));assert.equal(repl.data.removed,4);

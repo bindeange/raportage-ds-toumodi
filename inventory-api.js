@@ -274,6 +274,50 @@ function installInventoryApi(app, pool) {
         }
     });
 
+    // Mobile devices receive District prices; they can contribute barcode associations only.
+    app.post('/api/inventory/mobile/catalog/sync', async (req, res) => {
+        if (!authenticated(req, res)) return;
+        const entries = req.body?.barcodes ?? [];
+        if (!Array.isArray(entries) || entries.length > 1000 || entries.some(e =>
+            !validId(e?.product_id) || typeof e?.code !== 'string' || !e.code.trim() || e.code.trim().length > 120))
+            return fail(res, 'Associations de codes-barres invalides.');
+        let client;
+        try {
+            await ready;
+            client = await pool.connect();
+            await client.query('BEGIN');
+            let added = 0;
+            const conflicts = [];
+            for (const e of entries) {
+                const code = e.code.trim();
+                const saved = await client.query(`
+                    INSERT INTO inventory_barcodes(barcode,product_id,updated_by)
+                    SELECT $1,id,$3 FROM inventory_products WHERE id=$2
+                    ON CONFLICT(barcode) DO NOTHING RETURNING barcode
+                `, [code,e.product_id,req.clinicalActor.id]);
+                if (saved.rowCount) { added++; continue; }
+                const owner = (await client.query('SELECT product_id::text FROM inventory_barcodes WHERE barcode=$1',[code])).rows[0];
+                if (owner?.product_id !== e.product_id) conflicts.push({code,product_id:e.product_id,owner:owner?.product_id||null});
+            }
+            const result = await client.query(`
+                SELECT p.id::text,p.cip,p.name,p.unit,COALESCE(ip.name,'Non renseigné') AS program_name,
+                       p.unit_price_fcfa::text,
+                       COALESCE(jsonb_agg(jsonb_build_object('code',b.barcode,'type',b.barcode_type,'lot_number',b.lot_number,'expiry_date',b.expiry_date::text)
+                           ORDER BY b.barcode) FILTER (WHERE b.barcode IS NOT NULL),'[]'::jsonb) AS barcode_details
+                FROM inventory_products p
+                LEFT JOIN inventory_programs ip ON ip.id=p.program_id
+                LEFT JOIN inventory_barcodes b ON b.product_id=p.id
+                GROUP BY p.id,ip.name ORDER BY ip.name,p.name,p.id
+            `);
+            await client.query('COMMIT');
+            res.set('Cache-Control','no-store').json({ok:true,products:result.rows,added,conflicts});
+        } catch (error) {
+            if (client) await client.query('ROLLBACK').catch(()=>{});
+            console.error('Mobile catalog sync:',error.message);
+            fail(res,'Synchronisation du catalogue impossible.',500);
+        } finally { client?.release(); }
+    });
+
     app.post('/api/inventory/barcodes/sync', async (req, res) => {
         if (!authenticated(req, res)) return;
         const items = req.body?.items;
@@ -491,7 +535,7 @@ function installInventoryApi(app, pool) {
                 await client.query(`
                     INSERT INTO inventory_lines
                         (id, inventory_id, product_id, product_name, unit, barcode, lot, expiry_date, quantity, family_id, program_name, unit_price_fcfa, updated_at)
-                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NOW())
+                    VALUES ($1,$2,(SELECT id FROM inventory_products WHERE id=$3::uuid),$4,$5,$6,$7,$8,$9,$10,$11,$12,NOW())
                 `, [id, item.id, line.productId || null, cleanText(line.productName), cleanText(line.unit, 80),
                     cleanText(line.barcode, 120), cleanText(line.lot, 120), expiry, quantity,
                     lineFamilyId, cleanText(line.programName, 200), linePrice]);
