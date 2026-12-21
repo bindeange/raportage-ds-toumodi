@@ -1,0 +1,67 @@
+const {chromium}=require('playwright-core'),assert=require('node:assert/strict');
+(async()=>{
+ const browser=await chromium.launch({channel:'chrome',headless:true});
+ try{
+  const page=await browser.newPage({viewport:{width:390,height:844},serviceWorkers:'block'});
+  page.setDefaultTimeout(7000);
+  const errors=[],dialogs=[],requests=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('dialog',async d=>{dialogs.push(d.message());await (d.type()==='confirm'?d.accept():d.dismiss())});
+  const admin={id:1,nom_entite:'DIRECTION DU DISTRICT',role:'ADMIN'},centre={id:2,nom_entite:'CSU BINAVA',role:'USER'};
+  const structures=[admin,centre],products=[
+   {id:'r',cip:'00123',name:'Produit recouvrable',program_name:'Recouvrables',unit:'Boîte',unit_price_fcfa:'100',barcode_details:[],lots:[]},
+   {id:'c',cip:'00123',name:'Article CMU',program_name:'CMU',unit:'Flacon',unit_price_fcfa:'50',barcode_details:[],lots:[]},
+   {id:'a',cip:'00234',name:'Alpha CMU',program_name:'CMU',unit:'Comprimé',unit_price_fcfa:'0',barcode_details:[],lots:[]}
+  ];
+  let transmitted;
+  const mocks={'clinical/bootstrap':{structures},'clinical/login':{token:'mock-token',user:admin},'clinical/context':{user:admin,structures:[centre]},'inventory/programs':{programs:[{name:'CMU'},{name:'Recouvrables'}]}};
+  await page.route('**/*',async route=>{
+   const req=route.request(),path=new URL(req.url()).pathname;
+   if(path==='/api/inventory/mobile/catalog/sync'){
+    const body=req.postDataJSON();requests.push(body);
+    for(const lot of body.lots||[]){const p=products.find(x=>x.id===lot.product_id);if(p&&!p.lots.some(l=>l.lot_number===lot.lot_number))p.lots.push({lot_number:lot.lot_number,expiry_date:lot.expiry_date});}
+    for(const b of body.barcodes||[]){const p=products.find(x=>x.id===b.product_id);if(p&&!p.barcode_details.some(d=>d.code===b.code))p.barcode_details.push({code:b.code,type:b.type||'PRODUCT',lot_number:b.lot_number,expiry_date:b.expiry_date});}
+    return route.fulfill({json:{ok:true,products,added:body.barcodes?.length||0,lots_added:body.lots?.length||0,conflicts:[],lot_conflicts:[]}})
+   }
+   if(path==='/api/inventory/inventories/sync'){transmitted=req.postDataJSON().inventory;return route.fulfill({json:{ok:true,inventory_id:transmitted.id,lines:transmitted.lines.length}})}
+   if(path.startsWith('/api/'))return route.fulfill({json:{ok:true,...mocks[path.slice(5)]}});
+   const name=path.split('/').pop();if(!['mobile.html','xlsx.min.js','manifest.json'].includes(name))return route.abort();
+   return route.fulfill({path:'inventaire/'+name});
+  });
+  const click=name=>page.getByRole('button',{name,exact:true}).click();
+  await page.goto('https://district.test/inventaire/mobile.html');
+  await page.locator('#init1').fill('test-password');await page.locator('#init2').fill('test-password');await click('Créer le compte admin');
+  await page.locator('#lp').fill('test-password');await click('Connexion');
+  await click('⇅ Synchroniser avec le District');await page.locator('#ca').selectOption('0');await page.locator('#cp').fill('password');await click('Synchroniser');
+  await page.getByText(/Dernière synchronisation/).waitFor();
+  await click('+ Nouvel inventaire');await page.locator('#ss').selectOption({label:'CSU BINAVA'});await page.locator('#sp').selectOption('CMU');await click('Commencer l’inventaire');
+  await page.locator('#inventory-products').getByText('Article CMU',{exact:true}).waitFor();
+  assert.deepEqual(await page.locator('#inventory-products .product-card .ln b').allTextContents(),['Alpha CMU','Article CMU']);
+  assert.equal(await page.locator('#inventory-products').getByText('Produit recouvrable').count(),0);
+  const article=page.locator('.product-card').filter({has:page.getByText('Article CMU',{exact:true})});
+  await article.getByRole('button',{name:'Compter / Ajouter un lot'}).click();await click('+ Nouveau lot');
+  await page.locator('#ll').fill('L-2027');await page.locator('#le').fill('2027-12-31');await page.locator('#lq').fill('12');
+  await page.locator('summary').click();await page.locator('#lc').fill('BARLOT');await page.locator('#ltype').selectOption('LOT');await click('Enregistrer le comptage');
+  await page.getByText('Total : 12 Flacon').waitFor();
+  await article.getByRole('button',{name:'Codes-barres'}).click();await page.locator('#bcnew').fill('BARDCl');await click('Enregistrer le code-barres');
+  await page.getByText('Total : 12 Flacon').waitFor();
+  await article.getByRole('button',{name:'Compter / Ajouter un lot'}).click();await click('+ Nouveau lot');await page.locator('#ll').fill('L-2028');await page.locator('#le').fill('2028-12-31');await page.locator('#lq').fill('4');await click('Enregistrer le comptage');
+  await page.getByText('Total : 16 Flacon').waitFor();
+  // Sync from the home button, verifies both code types and independent lots.
+  await page.getByRole('button',{name:'←'}).click();await click('⇅ Synchroniser avec le District');await page.locator('#ca').selectOption('0');await page.locator('#cp').fill('password');await click('Synchroniser');
+  await page.getByText(/Dernière synchronisation/).waitFor();
+  const sent=requests.flatMap(x=>x.barcodes||[]);
+  assert.ok(sent.some(b=>b.code==='BARLOT'&&b.type==='LOT'&&b.lot_number==='L-2027'&&b.product_id==='c'));
+  assert.ok(sent.some(b=>b.code==='BARDCl'&&b.type==='PRODUCT'&&b.product_id==='c'));
+  assert.ok(requests.flatMap(x=>x.lots||[]).some(l=>l.lot_number==='L-2028'&&l.product_id==='c'));
+  // Selected structure is retained when transmitting, no re-selection.
+  await page.getByText(/Inventaire CMU —/).first().click();await click('Envoyer au District');await page.locator('#da').selectOption('0');await page.locator('#dp').fill('password');await click('Transmettre');
+  await page.waitForFunction(()=>!document.querySelector('.md'));
+  assert.equal(transmitted.structure,'CSU BINAVA');assert.deepEqual(transmitted.lines.map(l=>l.lot).sort(),['L-2027','L-2028']);assert.ok(transmitted.lines.every(l=>l.unitPriceFcfa===50&&l.programName==='CMU'));
+  assert.deepEqual(errors,[]);
+  // Existing synced catalogue/structures remain available after offline reload.
+  await page.context().setOffline(true);
+  await page.getByRole('button',{name:'←'}).click();await click('+ Nouvel inventaire');assert.ok(await page.locator('#ss option').filter({hasText:'CSU BINAVA'}).count());
+  console.log('Interface mobile : synchronisation, filtre CMU, lots multiples, codes DCI/LOT et envoi vérifiés.');
+ }finally{await browser.close()}
+})().catch(e=>{console.error(e);process.exit(1)});

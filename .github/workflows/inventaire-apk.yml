@@ -36,11 +36,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view inventaire-ds-v3 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "L’APK 3.0 publié reste inchangé."
+          if gh release view inventaire-ds-v4 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "L’APK 4.0 publié reste inchangé."
             exit 0
           fi
-          gh release create inventaire-ds-v3 Inventaire-DS.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Inventaire DS 3.0" --notes "Synchronisation des prix et codes-barres du District, CMU et Recouvrables séparés. Android 8 et plus. Installation distincte de la version 2 : conservez la version 2 pour vos anciens comptages et transmettez-les avant de changer de version." --latest
+          gh release create inventaire-ds-v4 Inventaire-DS.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Inventaire DS 4.0" --notes "Synchronisation visible des structures, programmes, articles et prix ; inventaire par programme ; lots et codes DCI/LOT ; scanner natif hors connexion. Android 8 et plus. Installation distincte : conservez vos anciens comptages dans les versions précédentes et transmettez-les avant de changer. Interface actualisable en ligne avec cache hors connexion." --latest
   render:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: publish
@@ -50,7 +50,7 @@ jobs:
       - name: Vérifier la version publique sur Render
         run: |
           for i in {1..15}; do
-            if curl -fsSL --max-time 12 https://raportage-ds-toumodi.onrender.com/inventaire/ -o page.html && grep -q 'bureau.js' page.html && curl -fsSL --max-time 12 https://raportage-ds-toumodi.onrender.com/inventaire/mobile.html -o mobile.html && grep -q 'Synchroniser les prix et codes-barres' mobile.html && curl -fsSL --max-time 12 https://raportage-ds-toumodi.onrender.com/inventaire/xlsx.min.js -o xlsx.min.js && grep -q 'make_xlsx_lib' xlsx.min.js; then
+            if curl -fsSL --max-time 12 https://raportage-ds-toumodi.onrender.com/inventaire/ -o page.html && grep -q 'bureau.js' page.html && curl -fsSL --max-time 12 https://raportage-ds-toumodi.onrender.com/inventaire/mobile.html -o mobile.html && grep -q 'Synchroniser avec le District' mobile.html && grep -q 'Compter / Ajouter un lot' mobile.html && curl -fsSL --max-time 12 https://raportage-ds-toumodi.onrender.com/inventaire/xlsx.min.js -o xlsx.min.js && grep -q 'make_xlsx_lib' xlsx.min.js; then
               echo "Inventaire DS, lien Android et Excel en ligne"
               exit 0
             fi

@@ -75,6 +75,21 @@ test('Catalogue CMU et Recouvrables : migration, import atomique et conservation
  assert.equal(Number(mobile.data.products.find(p=>p.id===cmu.id).unit_price_fcfa),50);
  assert.equal(mobile.data.products.find(p=>p.id===rec.id).barcode_details.some(b=>b.code==='MOBILE-R1'),true);
  assert.equal((await call('/mobile/catalog/sync','POST',{},'OTHER')).status,403);
+ // Lots autonomes, codes de DCI et codes de LOT: synchronisation sans modifier les tarifs.
+ const registered=await call('/mobile/catalog/sync','POST',{lots:[{product_id:cmu.id,lot_number:'L-2027',expiry_date:'2027-12-31'}],barcodes:[{product_id:cmu.id,code:'LOT-CMU-01',type:'LOT',lot_number:'L-2027',expiry_date:'2027-12-31'},{product_id:cmu.id,code:'DCI-CMU-01',type:'PRODUCT'}]},'USER');
+ assert.equal(registered.status,200,JSON.stringify(registered.data));assert.equal(registered.data.added,2);assert.equal(registered.data.lots_added,1);
+ const cm=registered.data.products.find(p=>p.id===cmu.id);
+ assert.equal(Number(cm.unit_price_fcfa),50);assert.deepEqual(cm.lots,[{lot_number:'L-2027',expiry_date:'2027-12-31'}]);
+ assert.equal(cm.barcode_details.find(b=>b.code==='LOT-CMU-01').type,'LOT');
+ assert.equal(cm.barcode_details.find(b=>b.code==='LOT-CMU-01').lot_number,'L-2027');
+ assert.equal(cm.barcode_details.find(b=>b.code==='DCI-CMU-01').type,'PRODUCT');
+ const rejected=await call('/mobile/catalog/sync','POST',{lots:[{product_id:cmu.id,lot_number:'L-2027',expiry_date:'2028-12-31'}],barcodes:[{product_id:cmu.id,code:'LOT-CMU-01',type:'PRODUCT'}]},'USER');
+ assert.equal(rejected.status,200);assert.equal(rejected.data.conflicts.length,1);assert.equal(rejected.data.lot_conflicts.length,1);
+ assert.equal(rejected.data.products.find(p=>p.id===cmu.id).lots[0].expiry_date,'2027-12-31');
+ assert.equal(rejected.data.products.find(p=>p.id===cmu.id).barcode_details.find(b=>b.code==='LOT-CMU-01').type,'LOT');
+ assert.equal((await call('/mobile/catalog/sync','POST',{barcodes:[{product_id:cmu.id,code:'BAD',type:'LOT'}]},'USER')).status,400);
+ assert.equal((await call('/mobile/catalog/sync','POST',{lots:[{product_id:cmu.id,lot_number:'INVALID',expiry_date:'2027-02-30'}]},'USER')).status,400);
+
  assert.equal(Number((await pool.query('SELECT unit_price_fcfa FROM inventory_lines WHERE id=$1',[line])).rows[0].unit_price_fcfa),50);
  const replaceItems=[{id:cmu.id,cip:'00123',program_name:'CMU',name:'C1 actualisé'}];
  const repl=await call('/catalog/import','POST',{mode:'replace',items:replaceItems});

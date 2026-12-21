@@ -18,3 +18,5 @@ jobs:
       - run: node --check inventaire/bureau.js
       - run: npm install --prefix "$RUNNER_TEMP/desk" --ignore-scripts --no-audit --no-fund playwright-core@1.55.1
       - run: NODE_PATH="$RUNNER_TEMP/desk/node_modules" node tests/inventaire-bureau.cjs
+
+      - run: NODE_PATH="$RUNNER_TEMP/desk/node_modules" node tests/inventaire-mobile.cjs

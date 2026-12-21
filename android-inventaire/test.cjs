@@ -11,7 +11,7 @@ element('#init1').value=element('#init2').value='test-password';
 nodes['#initGo'].onclick();
 element('#lp').value='test-password';
 vm.runInContext('doLogin()',ctx);
-assert.match(nodes['#app'].innerHTML,/Inventaires/);
+assert.match(nodes['#app'].innerHTML,/Synchroniser avec le District/);assert.match(nodes['#app'].innerHTML,/Nouvel inventaire/);
 const map=vm.runInContext('districtInventory',ctx);
 const inv={date:'2026-12-20',user:'Agent',lines:[{ic:'123',q:0,name:'Article',lot:'ABC'}]};
 const a=map(inv,'Centre'), b=map(inv,'Centre');
@@ -40,3 +40,18 @@ console.log('Prix District, CMU/Recouvrables, prix zéro et historique vérifié
 assert.equal(vm.runInContext("resolveArticle('00123','CMU')",ctx),'district:c');
 assert.equal(vm.runInContext("resolveArticle('00123','Tous programmes')",ctx),null);
 assert.equal(vm.runInContext("resolveArticle(articleLabel('district:c',S.cat['district:c']),'Tous programmes')",ctx),'district:c');
+
+const structures=vm.runInContext('mergeDistrictStructures',ctx);
+structures({structures:[{id:4,nom_entite:'CSU BINAVA',role:'USER'},{id:5,nom_entite:'CSR MORONOU',role:'USER'}]},{id:4,nom_entite:'CSU BINAVA',role:'USER'});
+assert.equal(vm.runInContext('availableStructures().length',ctx),1);
+assert.equal(vm.runInContext('availableStructures()[0].nom',ctx),'CSU BINAVA');
+assert.equal(vm.runInContext("productsFor({strict:true,prog:'CMU'}).length",ctx),1);
+const register=vm.runInContext('registerBarcode',ctx);
+register('district:c','LOT-CMU','LOT','L2027','2027-12-31');
+register('district:c','DCI-CMU','PRODUCT','','');
+assert.equal(vm.runInContext("codeFor('LOT-CMU').lot_number",ctx),'L2027');
+assert.equal(vm.runInContext("S.cat['district:c'].lots.L2027.exp",ctx),'2027-12-31');
+assert.throws(()=>register('00123','LOT-CMU','LOT','X','2027-12-31'),/déjà associé/);
+const pending=refresh(remote);assert.ok(pending.proposals.some(b=>b.code==='LOT-CMU'&&b.type==='LOT'&&b.lot_number==='L2027'));
+assert.ok(pending.lotProposals.some(l=>l.lot_number==='L2027'));
+console.log('Structures, programme, lots et associations distinctes vérifiés');
