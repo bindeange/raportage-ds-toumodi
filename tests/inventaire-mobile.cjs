@@ -65,7 +65,20 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
   await page.getByText('Total : 17 Flacon').waitFor();
   await article.click();await page.locator('.lot-entry').filter({hasText:'L-2028'}).getByRole('button',{name:'+ Code lot',exact:true}).click();
   await page.locator('#bcnew').fill('BARLOT2');await click('Enregistrer le code-barres');await click('Retour à l’inventaire');
-  await page.setViewportSize({width:320,height:640});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  // Independent floating controls remain within reach without covering the last row.
+  for(const width of [320,360,390,430]){
+   await page.setViewportSize({width,height:640});
+   const layout=await page.locator('.stock-dock').evaluate(d=>{
+    const box=d.getBoundingClientRect(),buttons=[...d.querySelectorAll('button')].map(b=>({label:b.getAttribute('aria-label'),r:b.getBoundingClientRect().toJSON(),radius:getComputedStyle(b).borderRadius}));
+    scrollTo(0,document.documentElement.scrollHeight);
+    const main=document.querySelector('.stock-screen'),last=document.querySelector('.account-fold')||document.querySelector('#inventory-products');
+    return {width:innerWidth,height:innerHeight,fixed:getComputedStyle(d).position,bg:getComputedStyle(d).backgroundColor,buttons,right:buttons.at(-1).r.right,lastBottom:last.getBoundingClientRect().bottom,top:box.top,scroll:document.documentElement.scrollWidth};
+   });
+   assert.equal(layout.fixed,'fixed');assert.equal(layout.bg,'rgba(0, 0, 0, 0)');assert.equal(layout.buttons.length,4);
+   assert.equal(layout.buttons.at(-1).label,'Ajouter article');assert.equal(layout.scroll<=width,true);
+   for(let i=0;i<layout.buttons.length;i++){const r=layout.buttons[i].r;assert.ok(r.left>=0&&r.right<=width&&r.bottom<=layout.height&&r.width>=48&&r.height>=48,'button accessible at '+width);if(i)assert.ok(r.left>layout.buttons[i-1].r.right,'distinct floating buttons')}
+   assert.ok(layout.lastBottom<=layout.top+2,'last item is not obscured at '+width);
+  }
   await page.setViewportSize({width:390,height:844});
   if(process.env.SCREENSHOT_PATH)await page.screenshot({path:process.env.SCREENSHOT_PATH});
   // Sync from the home button, verifies both code types and independent lots.
