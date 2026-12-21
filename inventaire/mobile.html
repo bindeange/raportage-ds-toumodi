@@ -292,6 +292,11 @@ function mergeDistrictProducts(products){
    known.set(normalized,k);if(S.bc[normalized]&&S.bc[normalized]!==k)conflicts++;S.bc[normalized]=k;
   }
  }
+ const previousCodes=S.neonCodeKeys||Object.keys(S.codeDetails).filter(c=>!S.pendingCodes[c]&&!remoteCodes.has(c));
+ for(const code of previousCodes)if(!remoteCodes.has(code)&&!S.pendingCodes[code]){delete S.codeDetails[code];if(!known.has(nk(code)))delete S.bc[nk(code)]}
+ S.neonCodeKeys=[...remoteCodes.keys()];
+ for(const sig of S.neonLotKeys||[])if(!remoteLots.has(sig)&&!S.pendingLots[sig]){const [key,lot]=JSON.parse(sig);if(S.cat[key]?.lots)delete S.cat[key].lots[lot]}
+ S.neonLotKeys=[...remoteLots.keys()];
  for(const [code,b] of Object.entries(S.pendingCodes)){
   const c=S.cat[b.key],remote=remoteCodes.get(code);if(!c?.districtId||mapping.get(c.districtId)!==b.key)continue;
   if(remote){if(remote.key!==b.key||remote.type!==b.type||String(remote.lot_number||'')!==String(b.lot_number||''))conflicts++;delete S.pendingCodes[code];continue}
@@ -338,7 +343,7 @@ async function refreshDistrictCatalogue(token,user){
  return availableStructures().length+' structures · '+availablePrograms().length+' programmes · '+data.products.length+' articles · '+r.updated+' prix actualisés · '+codes+' codes-barres et '+lotCount+' lots transmis'+(conflicts?' · '+conflicts+' conflit(s) à vérifier':'')+'.';
 }
 function rememberNeonAuth(auth){
- if(String(S.districtAccountId)!==String(auth.user.id)||S.districtLocalUser!==U.n)S.neonInventories=[];
+ if(String(S.districtAccountId)!==String(auth.user.id)||S.districtLocalUser!==U.n){S.neonInventories=[];S.neonInventoryCount=0;}
  S.districtAccountId=auth.user.id;S.districtRole=auth.user.role;S.districtLocalUser=U.n;
  neonSession={token:auth.token,user:auth.user,owner:U};save();
 }
@@ -387,7 +392,7 @@ async function pullNeonInventories(token){
 function remoteInventoryCards(){
  if(!U||S.districtLocalUser!==U.n)return '<p class=em>Synchronisez votre compte du District pour consulter ses inventaires.</p>';
  const rows=S.neonInventories||[];
- return (S.neonInventoryCount>rows.length?'<p>500 inventaires les plus récents sur '+esc(S.neonInventoryCount)+'. Historique complet en ligne.</p>':'')+(rows.map(s=>`<div class=cd onclick="remoteInventoryForm(${arg(s.id)})"><b>${esc(s.structure)}</b><span>${esc(s.programs||'')} · ${esc(s.inventory_date)} · ${esc(s.line_count)} lignes</span><span>${s.validated?'Validé':'Provisoire'} · ${fmt(Number(s.total_value_fcfa)||0)}</span></div>`).join('')||'<p class=em>Aucun inventaire reçu.</p>');
+ return (S.neonInventoryCount>rows.length?'<p>500 inventaires les plus récents sur '+esc(S.neonInventoryCount)+'. Historique complet sur le serveur local.</p>':'')+(rows.map(s=>`<div class=cd onclick="remoteInventoryForm(${arg(s.id)})"><b>${esc(s.structure)}</b><span>${esc(s.programs||'')} · ${esc(s.inventory_date)} · ${esc(s.line_count)} lignes</span><span>${s.validated?'Validé':'Provisoire'} · ${fmt(Number(s.total_value_fcfa)||0)}</span></div>`).join('')||'<p class=em>Aucun inventaire reçu.</p>');
 }
 async function remoteInventoryForm(id){
  if(!neonSession||neonSession.owner!==U)return alert('Connectez-vous via Synchroniser avec le District pour consulter le détail.');
@@ -484,15 +489,15 @@ function setStr(){const s=SS();if(s.strict)return alert('La structure de cet inv
 
 /* Produits */
 function prodView(){app.innerHTML=hdr('Produits')+`<div class=ct><button class=b onclick=districtCatalogueSync()>⇅ Synchroniser avec le District</button><small>${S.catalogSyncAt?'Dernière synchronisation Neon : '+new Date(S.catalogSyncAt).toLocaleString('fr-FR'):'Catalogue du District non encore synchronisé.'}</small><input id=pq placeholder="Rechercher CIP, DCI, programme" oninput=prodList()><small id=pn></small><div id=pl></div></div>`+fab([['+','prodForm()'],['⬆',"$('#xf').click()"],['⬇','xexp()'],['☁','districtCatalogueSync()']])+`<input id=xf type=file accept=".xlsx,.xls,.csv" hidden onchange="ximp(this)">`;prodList()}
-function prodList(){if(!$('#pq'))return;const q=($('#pq').value||'').toLowerCase(),all=Object.entries(S.cat).filter(([k,c])=>!q||(c.cip+' '+c.dci+' '+c.prog).toLowerCase().includes(q)).sort((x,y)=>(x[1].dci||'').localeCompare(y[1].dci||'')),a=all.slice(0,200);
+function prodList(){if(!$('#pq'))return;const q=($('#pq').value||'').toLowerCase(),all=activeProducts().filter(([k,c])=>!q||(c.cip+' '+c.dci+' '+c.prog).toLowerCase().includes(q)).sort((x,y)=>(x[1].dci||'').localeCompare(y[1].dci||'')),a=all.slice(0,200);
 $('#pn').textContent=all.length+' produit(s)'+(all.length>200?' (200 premiers affichés)':'');
 $('#pl').innerHTML=a.map(([k,c])=>`<div class=cd onclick="prodForm(${arg(k)})"><b>${esc(c.dci)}</b><span>CIP ${esc(c.cip)} · ${esc(c.prog)} · ${esc(c.unit)} · ${fmt(c.prix||0)}</span><span>${Object.keys(c.lots||{}).length} lot(s) · ${bcOf(k).length} code(s)</span><button class="b alt" onclick="event.stopPropagation();barcodeForm(${arg(k)})">Codes-barres DCI / Lot</button></div>`).join('')||'<p class=em>Aucun produit. Importez un fichier Excel (⬆) ou appuyez sur +.</p>'}
 function prodForm(cip){const c=S.cat[cip]||{lots:{}};modal(`<h3>${cip?'Produit':'Nouveau produit'}</h3><label>CIP</label><input id=pc value="${esc(c.cip||'')}" ${cip?'readonly':''}><label>DCI</label><input id=pd value="${esc(c.dci)}" ${c.districtId?'readonly':''}><div class=g><div><label>Programme</label><select id=pg ${c.districtId?'disabled':''}><option></option>${opts(S.progs,c.prog)}</select></div><div><label>Unité de comptage</label><select id=pu ${c.districtId?'disabled':''}>${opts(S.units,c.unit)}</select></div></div><label>Prix de vente</label><input id=pp type=number inputmode=decimal value="${c.prix??''}" ${c.districtId?'readonly':''}><label>Lots (LOT;AAAA-MM-JJ, un par ligne)</label><textarea id=pl2 rows=4>${esc(Object.entries(c.lots||{}).map(([k,v])=>k+';'+(v.exp||'')).join('\n'))}</textarea><label>Codes-barres / QR (un par ligne)</label><textarea id=pb rows=3>${esc(bcOf(cip||'').join('\n'))}</textarea><button class=b onclick="prodSave('${esc(cip||'')}')">Enregistrer</button>${cip?`<button class=b style="background:#b91c1c" onclick="prodDel('${esc(cip)}')">Supprimer</button>`:''}<button class=b style="background:#64748b" onclick=closeM()>Annuler</button>`)}
 function prodSave(old){const cip=$('#pc').value.trim(),dci=$('#pd').value.trim();if((!cip&&!S.cat[old]?.districtId)||!dci)return alert('CIP et DCI requis');const key=old||newKey(cip,$('#pg').value);if(!old&&S.cat[key])return alert('Ce CIP existe déjà dans ce programme');
 const c=S.cat[key]=S.cat[key]||{cip,lots:{}};if(!c.districtId)Object.assign(c,{dci,prog:$('#pg').value,unit:$('#pu').value,prix:num($('#pp').value),upd:Date.now()});
-c.lots={};$('#pl2').value.split('\n').forEach(r=>{const[k,e]=r.split(';');if(k&&k.trim())c.lots[k.trim()]={exp:(e||'').trim()}});
+c.lots={};$('#pl2').value.split('\n').forEach(r=>{const[k,e]=r.split(';');if(k&&k.trim())rememberLot(key,k.trim(),(e||'').trim())});
 bcOf(key).forEach(k=>delete S.bc[k]);$('#pb').value.split('\n').forEach(k=>{k=nk(k);if(k&&(!S.bc[k]||S.bc[k]===key))S.bc[k]=key});save();closeM();prodList()}
-function prodDel(cip){if(!confirm('Supprimer ce produit ? (la suppression n\'est pas répercutée sur Neon)'))return;delete S.cat[cip];bcOf(cip).forEach(k=>delete S.bc[k]);save();closeM();prodList()}
+function prodDel(cip){if(S.cat[cip]?.districtId)return alert('Les articles du catalogue central sont gérés sur le rapportage en ligne.');if(!confirm('Supprimer ce produit ? (la suppression n\'est pas répercutée sur Neon)'))return;delete S.cat[cip];bcOf(cip).forEach(k=>delete S.bc[k]);save();closeM();prodList()}
 
 /* Import / export Excel */
 const xn=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
@@ -505,7 +510,7 @@ const key=newKey(cip,String(r.prog||'').trim());const c=S.cat[key]=S.cat[key]||{
 if(!c.districtId&&r.prog){c.prog=String(r.prog).trim();if(!S.progs.includes(c.prog))S.progs.push(c.prog)}
 if(!c.districtId&&r.unit){c.unit=String(r.unit).trim();if(!S.units.includes(c.unit))S.units.push(c.unit)}
 if(!c.districtId&&r.prix!==undefined&&r.prix!=='')c.prix=num(r.prix);
-const lot=String(r.lot||'').trim();if(lot){c.lots[lot]={exp:dstr(r.exp)};nl++}
+const lot=String(r.lot||'').trim();if(lot){rememberLot(key,lot,dstr(r.exp));nl++}
 String(r.bc||'').split(/[;\s,]+/).forEach(k=>{k=nk(k);if(k&&(!S.bc[k]||S.bc[k]===key)){S.bc[k]=key;nb++}});c.upd=Date.now();n++});
 save();prodList();alert(n+' ligne(s) importée(s) : '+nl+' lot(s), '+nb+' code(s)-barres.'+(bad?'\n'+bad+' ligne(s) ignorée(s) (CIP ou DCI manquant).':''))}
 catch(e){alert('Fichier illisible : '+e.message)}inp.value=''};rd.readAsArrayBuffer(f)}

@@ -64,16 +64,16 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
   await page.waitForFunction(()=>!document.querySelector('.md'));
   assert.equal(transmitted.structure,'CSU BINAVA');assert.deepEqual(transmitted.lines.map(l=>l.lot).sort(),['L-2027','L-2028']);assert.ok(transmitted.lines.every(l=>l.unitPriceFcfa===50&&l.programName==='CMU'));
   assert.deepEqual(errors,[]);
-  // Create a new article with an authenticated District admin, count offline, publish on resync.
+  // Create a new article with an authenticated District admin, then publish on resync.
   await click('+ Créer un article');await page.locator('#new-cip').fill('123-NEON');await page.locator('#new-dci').fill('Nouveau CMU');await page.locator('#new-unit').fill('Boîte');await page.locator('#new-price').fill('175');await click('Créer et compter');
   await click('+ Nouveau lot');await page.locator('#ll').fill('LOT-N');await page.locator('#le').fill('2028-12-31');await page.locator('#lq').fill('3');await click('Enregistrer le comptage');
   await page.getByText('Total : 3 Boîte').waitFor();await page.getByRole('button',{name:'←'}).click();await click('⇅ Synchroniser avec le District');await page.locator('#ca').selectOption('0');await page.locator('#cp').fill('password');await click('Synchroniser');await page.locator('.md').waitFor({state:'hidden'});
   assert.equal(published.length,1);assert.equal(published[0].program_name,'CMU');assert.equal(published[0].unit_price_fcfa,175);
   assert.ok(transmitted.lines.some(l=>l.productId===published[0].id&&l.unitPriceFcfa===175&&l.quantity===3));
   assert.deepEqual(errors,[]);
-  // Existing synced catalogue/structures remain available after offline reload.
+  // Existing synced catalogue/structures remain available offline.
   await page.context().setOffline(true);
-  await page.getByRole('button',{name:'←'}).click();await click('+ Nouvel inventaire');assert.ok(await page.locator('#ss option').filter({hasText:'CSU BINAVA'}).count());
+  await click('+ Nouvel inventaire');assert.ok(await page.locator('#ss option').filter({hasText:'CSU BINAVA'}).count());
   console.log('Interface mobile : synchronisation, filtre CMU, lots multiples, codes DCI/LOT et envoi vérifiés.');
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exit(1)});
