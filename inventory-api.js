@@ -33,6 +33,14 @@ function installInventoryApi(app, pool) {
         ALTER TABLE inventory_barcodes ADD COLUMN IF NOT EXISTS lot_number TEXT;
         ALTER TABLE inventory_barcodes ADD COLUMN IF NOT EXISTS expiry_date DATE;
         CREATE INDEX IF NOT EXISTS inventory_barcodes_product_idx ON inventory_barcodes(product_id);
+        CREATE TABLE IF NOT EXISTS inventory_product_lots (
+            product_id UUID NOT NULL REFERENCES inventory_products(id) ON DELETE CASCADE,
+            lot_number TEXT NOT NULL,
+            expiry_date DATE,
+            updated_by BIGINT,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (product_id,lot_number)
+        );
         CREATE TABLE IF NOT EXISTS inventories (
             id UUID PRIMARY KEY,
             structure TEXT NOT NULL,
@@ -274,48 +282,91 @@ function installInventoryApi(app, pool) {
         }
     });
 
-    // Mobile devices receive District prices; they can contribute barcode associations only.
+    // Synchronisation mobile : tarifs en lecture seule, nouveaux lots et codes uniquement.
     app.post('/api/inventory/mobile/catalog/sync', async (req, res) => {
         if (!authenticated(req, res)) return;
-        const entries = req.body?.barcodes ?? [];
-        if (!Array.isArray(entries) || entries.length > 1000 || entries.some(e =>
-            !validId(e?.product_id) || typeof e?.code !== 'string' || !e.code.trim() || e.code.trim().length > 120))
-            return fail(res, 'Associations de codes-barres invalides.');
+        const entries = req.body?.barcodes ?? [], lots = req.body?.lots ?? [];
+        const textOK = (value,max) => typeof value==='string' && !!value.trim() && value.trim().length<=max && !value.includes('\0');
+        const dateOK = value => {
+            if (value==null || value==='') return true;
+            if(typeof value!=='string'||!validDate(value)) return false;
+            const date=new Date(value+'T00:00:00Z');
+            return Number.isFinite(+date)&&date.toISOString().slice(0,10)===value;
+        };
+        const lotOK = e => validId(e?.product_id) && textOK(e.lot_number,120) && dateOK(e.expiry_date);
+        if (!Array.isArray(entries) || entries.length>1000 || entries.some(e =>
+            !validId(e?.product_id) || !textOK(e.code,120) ||
+            !['PRODUCT','LOT'].includes(e.type||'PRODUCT') ||
+            ((e.type||'PRODUCT')==='LOT'&&!lotOK(e))) ||
+            !Array.isArray(lots) || lots.length>1000 || lots.some(e=>!lotOK(e)))
+            return fail(res, 'Associations de codes-barres ou lots invalides.');
         let client;
         try {
             await ready;
             client = await pool.connect();
             await client.query('BEGIN');
-            let added = 0;
-            const conflicts = [];
-            for (const e of entries) {
-                const code = e.code.trim();
-                const saved = await client.query(`
-                    INSERT INTO inventory_barcodes(barcode,product_id,updated_by)
-                    SELECT $1,id,$3 FROM inventory_products WHERE id=$2
-                    ON CONFLICT(barcode) DO NOTHING RETURNING barcode
-                `, [code,e.product_id,req.clinicalActor.id]);
-                if (saved.rowCount) { added++; continue; }
-                const owner = (await client.query('SELECT product_id::text FROM inventory_barcodes WHERE barcode=$1',[code])).rows[0];
-                if (owner?.product_id !== e.product_id) conflicts.push({code,product_id:e.product_id,owner:owner?.product_id||null});
+            let added=0, lots_added=0;
+            const conflicts=[], lot_conflicts=[];
+            async function addLot(e) {
+                const lot=e.lot_number.trim();let expiry=e.expiry_date||null;
+                const existing=(await client.query("SELECT DISTINCT expiry_date::text FROM inventory_barcodes WHERE product_id=$1 AND barcode_type='LOT' AND lot_number=$2 AND expiry_date IS NOT NULL",[e.product_id,lot])).rows;
+                if(existing.length>1||(existing.length===1&&expiry&&existing[0].expiry_date!==expiry)){
+                    lot_conflicts.push({product_id:e.product_id,lot_number:lot,expiry_date:existing[0]?.expiry_date||null});return false;
+                }
+                if(!expiry&&existing.length===1)expiry=existing[0].expiry_date;
+                const saved=await client.query(`
+                    INSERT INTO inventory_product_lots(product_id,lot_number,expiry_date,updated_by)
+                    SELECT id,$2,$3,$4 FROM inventory_products WHERE id=$1
+                    ON CONFLICT(product_id,lot_number) DO NOTHING RETURNING product_id
+                `,[e.product_id,lot,expiry,req.clinicalActor.id]);
+                if(saved.rowCount){lots_added++;return true;}
+                const old=(await client.query('SELECT expiry_date::text FROM inventory_product_lots WHERE product_id=$1 AND lot_number=$2 FOR UPDATE',[e.product_id,lot])).rows[0];
+                if(!old||(old.expiry_date&&expiry&&old.expiry_date!==expiry)){
+                    lot_conflicts.push({product_id:e.product_id,lot_number:lot,expiry_date:old?.expiry_date||null});return false;
+                }
+                if(!old.expiry_date&&expiry)await client.query('UPDATE inventory_product_lots SET expiry_date=$3,updated_by=$4,updated_at=NOW() WHERE product_id=$1 AND lot_number=$2',[e.product_id,lot,expiry,req.clinicalActor.id]);
+                return true;
             }
-            const result = await client.query(`
+            for(const e of lots)await addLot(e);
+            for(const e of entries){
+                const code=e.code.trim(),type=e.type||'PRODUCT',lot=type==='LOT'?e.lot_number.trim():null,expiry=type==='LOT'?e.expiry_date||null:null;
+                // Le code existant ne change jamais de DCI, de type ou de lot via un téléphone.
+                const owner=(await client.query('SELECT product_id::text,barcode_type,lot_number,expiry_date::text FROM inventory_barcodes WHERE barcode=$1 FOR UPDATE',[code])).rows[0];
+                if(owner){
+                    if(owner.product_id!==e.product_id||owner.barcode_type!==type||String(owner.lot_number||'')!==String(lot||'')||(expiry&&owner.expiry_date&&expiry!==owner.expiry_date))conflicts.push({code,product_id:e.product_id,owner:owner.product_id});
+                    continue;
+                }
+                if(type==='LOT'&&!(await addLot(e))) { conflicts.push({code,product_id:e.product_id,owner:null}); continue; }
+                const saved=await client.query(`
+                    INSERT INTO inventory_barcodes(barcode,product_id,updated_by,barcode_type,lot_number,expiry_date)
+                    SELECT $1,id,$3,$4,$5,$6 FROM inventory_products WHERE id=$2
+                    ON CONFLICT(barcode) DO NOTHING RETURNING barcode
+                `,[code,e.product_id,req.clinicalActor.id,type,lot,expiry]);
+                if(saved.rowCount)added++;
+                else{
+                    const concurrent=(await client.query('SELECT product_id::text,barcode_type,lot_number FROM inventory_barcodes WHERE barcode=$1',[code])).rows[0];
+                    if(concurrent?.product_id!==e.product_id||concurrent?.barcode_type!==type||String(concurrent?.lot_number||'')!==String(lot||''))conflicts.push({code,product_id:e.product_id,owner:concurrent?.product_id||null});
+                }
+            }
+            const result=await client.query(`
                 SELECT p.id::text,p.cip,p.name,p.unit,COALESCE(ip.name,'Non renseigné') AS program_name,
                        p.unit_price_fcfa::text,
                        COALESCE(jsonb_agg(jsonb_build_object('code',b.barcode,'type',b.barcode_type,'lot_number',b.lot_number,'expiry_date',b.expiry_date::text)
-                           ORDER BY b.barcode) FILTER (WHERE b.barcode IS NOT NULL),'[]'::jsonb) AS barcode_details
+                           ORDER BY b.barcode) FILTER (WHERE b.barcode IS NOT NULL),'[]'::jsonb) AS barcode_details,
+                       COALESCE((SELECT jsonb_agg(jsonb_build_object('lot_number',l.lot_number,'expiry_date',l.expiry_date::text) ORDER BY l.lot_number)
+                                  FROM inventory_product_lots l WHERE l.product_id=p.id),'[]'::jsonb) AS lots
                 FROM inventory_products p
                 LEFT JOIN inventory_programs ip ON ip.id=p.program_id
                 LEFT JOIN inventory_barcodes b ON b.product_id=p.id
                 GROUP BY p.id,ip.name ORDER BY ip.name,p.name,p.id
             `);
             await client.query('COMMIT');
-            res.set('Cache-Control','no-store').json({ok:true,products:result.rows,added,conflicts});
-        } catch (error) {
-            if (client) await client.query('ROLLBACK').catch(()=>{});
+            res.set('Cache-Control','no-store').json({ok:true,products:result.rows,added,lots_added,conflicts,lot_conflicts});
+        }catch(error){
+            if(client)await client.query('ROLLBACK').catch(()=>{});
             console.error('Mobile catalog sync:',error.message);
             fail(res,'Synchronisation du catalogue impossible.',500);
-        } finally { client?.release(); }
+        }finally{client?.release();}
     });
 
     app.post('/api/inventory/barcodes/sync', async (req, res) => {
