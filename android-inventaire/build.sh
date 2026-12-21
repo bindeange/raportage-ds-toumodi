@@ -15,13 +15,13 @@ cd "$tmp"
 mkdir -p res/drawable-nodpi classes dex
 mv icon.png res/drawable-nodpi/
 cat > AndroidManifest.xml <<'XML'
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="ci.toumodi.inventaireds" android:versionCode="2" android:versionName="2.0">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="ci.toumodi.inventaireds.v3" android:versionCode="3" android:versionName="3.0">
 <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
 <uses-permission android:name="android.permission.INTERNET"/>
 <uses-permission android:name="android.permission.CAMERA"/>
 <uses-feature android:name="android.hardware.camera" android:required="false"/>
-<application android:label="Inventaire DS" android:usesCleartextTraffic="false" android:icon="@drawable/icon" android:allowBackup="false">
-<activity android:name=".Main" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+<application android:label="Inventaire DS 3" android:usesCleartextTraffic="false" android:icon="@drawable/icon" android:allowBackup="false">
+<activity android:name="ci.toumodi.inventaireds.Main" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden" android:theme="@android:style/Theme.Material.Light.NoActionBar">
 <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
 </activity></application></manifest>
 XML

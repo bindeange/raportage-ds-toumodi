@@ -48,7 +48,7 @@ function logout(){sessionStorage.removeItem('u');U=null;R()}
 function R(){if(!U)return login();({s:sessView,set:setView,p:prodView,st:strView,c:cptView}[view]||home)();if(view!='s')app.insertAdjacentHTML('beforeend',nav())}
 
 /* Connexion */
-function linksDS(){return window.InventaireAndroid?'':(localStorage.getItem('inv2')?'<p><a href="archives-v1.html">Retrouver mes anciens comptages</a></p>':'')+'<p><a style="color:#0f766e" href="https://github.com/bindeange/raportage-ds-toumodi/releases/download/inventaire-ds-v2/Inventaire-DS.apk">Télécharger Inventaire DS pour Android</a></p><a href="/">Rapportage</a> · <a href="gestion.html">Gestion du district</a>'}
+function linksDS(){return window.InventaireAndroid?'':(localStorage.getItem('inv2')?'<p><a href="archives-v1.html">Retrouver mes anciens comptages</a></p>':'')+'<p><a style="color:#0f766e" href="/inventaire/telecharger-apk">Télécharger Inventaire DS pour Android</a></p><a href="/">Rapportage</a> · <a href="gestion.html">Gestion du district</a>'}
 function login(){if(!S.users.length){app.innerHTML='<div class=lg><h1>Inventaire DS</h1><p>Créez le mot de passe administrateur de cet appareil.</p><input id=init1 type=password placeholder="8 caractères minimum"><input id=init2 type=password placeholder="Confirmer le mot de passe"><button class=b id=initGo>Créer le compte admin</button>'+linksDS()+'</div>';$('#initGo').onclick=()=>{const pass=$('#init1').value;if(pass.length<8||pass!==$('#init2').value)return alert('Vérifiez les deux mots de passe (8 caractères minimum).');S.users.push({n:'admin',h:sha('admin:'+pass),r:'admin'});save();login();$('#ln').value='admin'};return;}app.innerHTML=`<div class=lg><h1>Inventaire DS</h1><input id=ln placeholder="Utilisateur" autocapitalize=off><input id=lp type=password placeholder="Mot de passe"><button class=b onclick=doLogin()>Connexion</button><small>Compte local de cet appareil. Le compte du district sert à la synchronisation.</small>${linksDS()}</div>`}
 function doLogin(){const n=$('#ln').value.trim(),u=S.users.find(x=>x.n==n&&x.h==sha(n+':'+$('#lp').value));if(!u)return alert('Identifiants incorrects');U=u;sessionStorage.setItem('u',n);view='h';R()}
 
@@ -69,7 +69,20 @@ return o}
 function parseScan(raw){const g=gs1(raw);if(g['01']){let e='';const d=g['17'];if(d&&d.length==6){let y=2000+ +d.slice(0,2),m=d.slice(2,4),j=d.slice(4);if(j=='00')j=String(new Date(y,+m,0).getDate());e=`${y}-${m}-${j}`}return{code:g['01'],lot:g['10']||'',exp:e}}return{code:raw.trim(),lot:'',exp:''}}
 const nk=c=>String(c==null?'':c).trim().replace(/^0+(?=\d)/,'');
 const findLine=(s,cip,lot)=>s.lines.find(l=>l.ic==cip&&(l.lot||'')==(lot||''))||null;
-const pickCip=c=>S.bc[nk(c)]||(S.cat[c]?c:'');
+const progKey=p=>{const k=String(p||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');return /^(recouvrables?|medicaments?essentiels?|medicaments?essentiels?(et)?recouvrables?|recouvrables?(et)?medicaments?essentiels?)$/.test(k)?'recouvrables':/^(cmu|medicaments?cmu|cmumedicaments?|couverturemaladieuniverselle|cmucouverturemaladieuniverselle|couverturemaladieuniversellecmu)$/.test(k)?'cmu':k==='nonrenseigne'?'':k};
+const catalogKey=(cip,prog)=>Object.keys(S.cat).filter(k=>S.cat[k].cip===cip&&progKey(S.cat[k].prog)===progKey(prog));
+const newKey=(cip,prog)=>catalogKey(cip,prog)[0]||(!S.cat[cip]&&cip?cip:'local:'+uid());
+const articleLabel=(k,c)=>c?.districtId||k!==c?.cip?[c?.cip,c?.prog,c?.dci].filter(Boolean).join(' · ')||k:k;
+function resolveArticle(value,program){
+ const entries=Object.entries(S.cat),labels=entries.filter(([k,c])=>articleLabel(k,c)===value);
+ if(labels.length===1)return labels[0][0];
+ const matches=entries.filter(([k,c])=>c.cip===value);
+ if(matches.length===1)return matches[0][0];
+ if(matches.length>1){const valid=matches.filter(([k,c])=>progKey(c.prog)===progKey(program));return valid.length===1?valid[0][0]:null}
+ return S.cat[value]?value:value;
+}
+const pickCip=c=>{const k=S.bc[nk(c)],p=SS()?.prog,valid=x=>S.cat[x]&&(!p||p==='Tous programmes'||!S.cat[x].prog||progKey(S.cat[x].prog)===progKey(p));if(k)return valid(k)?k:'';const a=Object.keys(S.cat).filter(x=>S.cat[x].cip===c&&valid(x));return a.length===1?a[0]:''};
+
 function scanLine(){scan(raw=>{if(!raw)return;const p=parseScan(raw),cip=pickCip(p.code);if(!cip)return lineForm(null,p);p.lot?openLot(cip,p.code,p.lot,p.exp):chooseLot(cip,p.code)})}
 function chooseLot(cip,code){const s=SS(),m=new Map();lots(cip).forEach(([k,v])=>m.set(k,v.exp||''));s.lines.filter(l=>l.ic==cip&&l.lot).forEach(l=>m.set(l.lot,l.exp||m.get(l.lot)||''));
 const a=[...m].sort((x,y)=>(x[1]||'9').localeCompare(y[1]||'9'));if(a.length<2)return openLot(cip,code,a[0]&&a[0][0],a[0]&&a[0][1]);
@@ -77,16 +90,17 @@ window._ch={cip,code,a};modal(`<h3>${esc(S.cat[cip].dci)}</h3><small>Choisissez 
 function pickLot(i){const{cip,code,a}=window._ch;closeM();i<0?openLot(cip,code,'',''):openLot(cip,code,a[i][0],a[i][1])}
 function openLot(cip,code,lot,exp){exp=exp||((((S.cat[cip]||{}).lots||{})[lot]||{}).exp)||'';const m=findLine(SS(),cip,lot);m?lineForm(m.id):lineForm(null,{code,cip,lot,exp})}
 function lineForm(id,pre){const s=SS(),l=id?s.lines.find(x=>x.id==id):null,p=l?{code:l.code,lot:l.lot,exp:l.exp}:pre||{},cip=l?l.ic:p.cip||'',c=S.cat[cip]||{},ro=l&&l.ol?'readonly':'';
-modal(`<h3>${l?'Modifier':'Ligne'}</h3><label>Code-barres / QR</label><input id=lc value="${esc(p.code)}">${!cip&&p.code?'<small>Code inconnu : indiquez le CIP pour l\'associer au produit.</small>':''}<label>CIP (identité du produit)</label><input id=li list=dl value="${esc(cip)}" onchange=fillCip() ${ro}><datalist id=dl>${Object.values(S.cat).map(x=>`<option value="${esc(x.cip)}">${esc(x.dci)}</option>`).join('')}</datalist><label>DCI</label><input id=lnm value="${esc(l?l.name:c.dci)}">${l&&l.sn!=null?`<small>Théorique Open mSupply : ${l.sn}</small>`:''}<div class=g><div><label>Programme</label><select id=lpg>${opts(S.progs,l?l.p:c.prog||s.prog)}</select></div><div><label>Unité</label><select id=lu>${opts(S.units,l?l.u:c.unit)}</select></div><div><label>N° de lot</label><input id=ll list=dll value="${esc(p.lot)}" onchange=fillLot() ${ro}><datalist id=dll>${lots(cip).map(([k])=>`<option value="${esc(k)}">`).join('')}</datalist></div><div><label>Péremption</label><input id=le type=date value="${esc(p.exp)}" ${ro}></div></div><label>Prix de vente</label><input id=lpv type=number inputmode=decimal value="${l?l.pv||'':c.prix||''}"><label>Quantité comptée</label><input id=lq type=number inputmode=decimal min=0 step=any value="${l?l.q:''}"><button class=b onclick="saveLine('${id||''}')">Enregistrer</button>${l&&!l.ol?`<button class=b style="background:#b91c1c" onclick="delLine('${id}')">Supprimer cette ligne</button>`:''}<button class=b style="background:#64748b" onclick=closeM()>Annuler</button>`);
+modal(`<h3>${l?'Modifier':'Ligne'}</h3><label>Code-barres / QR</label><input id=lc value="${esc(p.code)}">${!cip&&p.code?'<small>Code inconnu : indiquez le CIP pour l\'associer au produit.</small>':''}<label>CIP (identité du produit)</label><input id=li list=dl value="${esc(articleLabel(cip,c))}" onchange=fillCip() ${ro}><datalist id=dl>${Object.entries(S.cat).map(([k,x])=>`<option value="${esc(articleLabel(k,x))}">${esc(x.cip)} · ${esc(x.dci)} · ${esc(x.prog)}</option>`).join('')}</datalist><label>DCI</label><input id=lnm value="${esc(l?l.name:c.dci)}" ${c.districtId?'readonly':''}>${l&&l.sn!=null?`<small>Théorique Open mSupply : ${l.sn}</small>`:''}<div class=g><div><label>Programme</label><select id=lpg ${c.districtId?'disabled':''}>${opts(S.progs,l?l.p:c.prog||s.prog)}</select></div><div><label>Unité</label><select id=lu ${c.districtId?'disabled':''}>${opts(S.units,l?l.u:c.unit)}</select></div><div><label>N° de lot</label><input id=ll list=dll value="${esc(p.lot)}" onchange=fillLot() ${ro}><datalist id=dll>${lots(cip).map(([k])=>`<option value="${esc(k)}">`).join('')}</datalist></div><div><label>Péremption</label><input id=le type=date value="${esc(p.exp)}" ${ro}></div></div><label>Prix de vente</label><input id=lpv type=number inputmode=decimal value="${l?l.pv??'':c.prix??''}" ${c.districtId?'readonly':''}><label>Quantité comptée</label><input id=lq type=number inputmode=decimal min=0 step=any value="${l?l.q:''}"><button class=b onclick="saveLine('${id||''}')">Enregistrer</button>${l&&!l.ol?`<button class=b style="background:#b91c1c" onclick="delLine('${id}')">Supprimer cette ligne</button>`:''}<button class=b style="background:#64748b" onclick=closeM()>Annuler</button>`);
 setTimeout(()=>{const e=$('#lq');e&&e.focus()},100)}
-function fillCip(){const c=S.cat[$('#li').value.trim()];if(c){$('#lnm').value=c.dci||'';$('#lpg').value=c.prog||'';$('#lu').value=c.unit||'';$('#lpv').value=c.prix||'';$('#dll').innerHTML=lots(c.cip).map(([k])=>`<option value="${esc(k)}">`).join('')}}
-function fillLot(){const c=S.cat[$('#li').value.trim()],e=c&&c.lots[$('#ll').value.trim()];if(e)$('#le').value=e.exp||''}
-function saveLine(id){const s=SS(),code=$('#lc').value.trim(),cip=$('#li').value.trim(),dci=$('#lnm').value.trim(),q=parseFloat($('#lq').value);if(!cip||!dci||isNaN(q)||q<0)return alert('CIP, DCI et quantité valides requis');
+function fillCip(){const key=resolveArticle($('#li').value.trim(),SS().prog),c=S.cat[key];if(key===null)return alert('Plusieurs programmes pour ce CIP : choisissez un article proposé.');if(c){$('#li').value=articleLabel(key,c);$('#lnm').value=c.dci||'';$('#lpg').value=c.prog||'';$('#lu').value=c.unit||'';$('#lpv').value=c.prix??'';$('#lpv').readOnly=$('#lnm').readOnly=$('#lpg').disabled=$('#lu').disabled=!!c.districtId;$('#dll').innerHTML=lots(key).map(([k])=>`<option value="${esc(k)}">`).join('')}}
+function fillLot(){const c=S.cat[resolveArticle($('#li').value.trim(),SS().prog)],e=c&&c.lots[$('#ll').value.trim()];if(e)$('#le').value=e.exp||''}
+function saveLine(id){const s=SS(),code=$('#lc').value.trim(),cip=resolveArticle($('#li').value.trim(),s.prog),dci=$('#lnm').value.trim(),q=parseFloat($('#lq').value);if(cip===null)return alert('Choisissez le CIP et le programme exacts dans la liste.');if(!cip||!dci||isNaN(q)||q<0)return alert('CIP, DCI et quantité valides requis');
 const lot=$('#ll').value.trim(),exp=$('#le').value,u=$('#lu').value,p=$('#lpg').value,pv=num($('#lpv').value);
-const c=S.cat[cip]=S.cat[cip]||{cip,lots:{}};Object.assign(c,{dci,prog:p,unit:u,prix:pv||c.prix||0,upd:Date.now()});if(lot)c.lots[lot]={exp};if(code&&nk(code)!=cip)S.bc[nk(code)]=cip;
+if(S.cat[cip]?.districtId&&s.prog!=='Tous programmes'&&progKey(S.cat[cip].prog)!==progKey(s.prog))return alert('Cet article appartient à un autre programme.');
+const c=S.cat[cip]=S.cat[cip]||{cip,lots:{}};if(!c.districtId)Object.assign(c,{dci,prog:p,unit:u,prix:pv,upd:Date.now()});if(lot)c.lots[lot]={exp};if(code&&nk(code)!==nk(c.cip)&&(!S.bc[nk(code)]||S.bc[nk(code)]===cip))S.bc[nk(code)]=cip;
 const m=id?s.lines.find(x=>x.id==id):findLine(s,cip,lot);
-if(m){m.ol?Object.assign(m,{q,u,by:U.n,pv:c.prix}):Object.assign(m,{q:id?q:num(m.q)+q,u,by:U.n,pv:c.prix,code,lot,exp,name:dci,p,ic:cip})}
-else s.lines.unshift({id:uid(),ic:cip,ii:(S.items[cip]||{}).id,code,name:dci,p,u,lot,exp,q,pv:c.prix,by:U.n});
+if(m){const price=m.ic===cip?(m.pv??c.prix):c.prix;m.ol?Object.assign(m,{q,u,by:U.n,pv:price}):Object.assign(m,{q:id?q:num(m.q)+q,u,by:U.n,pv:price,code,lot,exp,name:dci,p,ic:cip})}
+else s.lines.unshift({id:uid(),ic:cip,ii:(S.items[c.cip]||{}).id,productId:c.districtId||null,code,name:c.dci||dci,p:c.prog||p,u:c.unit||u,lot,exp,q,pv:c.prix,by:U.n});
 s.sy=0;save();closeM();R()}
 function delLine(id){if(!confirm('Supprimer cette ligne ?'))return;const s=SS();s.lines=s.lines.filter(x=>x.id!=id);s.sy=0;save();closeM();R()}
 
@@ -116,14 +130,14 @@ function districtInventory(s,structure){
  s.districtId ||= crypto.randomUUID();
  const lines=s.lines.map(l=>({
  id:l.districtId ||= crypto.randomUUID(),productName:l.name||S.cat[l.ic]?.dci||l.ic,
- barcode:l.code||l.ic,quantity:+l.q,lot:l.lot||'',expiry:l.exp||'',unit:l.u||'',
+ productId:l.productId&&S.cat[l.ic]?.districtId===l.productId&&S.catalogProductIds?.includes(l.productId)?l.productId:undefined,barcode:l.code||S.cat[l.ic]?.cip||l.ic,quantity:+l.q,lot:l.lot||'',expiry:l.exp||'',unit:l.u||'',
  programName:l.p||s.prog||'',unitPriceFcfa:Number(l.pv||0)
  }));
  return {id:s.districtId,structure,agent:s.user||U.n,date:s.date,validated:!!s.val,lines};
 }
 async function syncAll(list){
  const items=(list||S.sess.filter(s=>!s.sy)).filter(s=>s.lines.length);
- if(!items.length)return alert('Aucun inventaire à transmettre.');
+ if(!items.length)return districtCatalogueSync();
  if(!navigator.onLine)return alert('Hors ligne. Inventaires conservés sur cet appareil. Réessayez avec ⇅.');
  const owner=U;
  try{
@@ -156,10 +170,82 @@ async function syncAll(list){
     if(!result.ok||result.inventory_id!==inventory.id||result.lines!==inventory.lines.length)throw Error('Envoi non confirmé.');
     s.districtName=targets[i];s.sy=1;save();
    }
-   closeM();R();alert('Transmission au district confirmée.');
+   let msg='Transmission au district confirmée.';
+   try{msg+='\n'+await refreshDistrictCatalogue(auth.token)}catch(e){msg+='\nPrix non actualisés : '+e.message}
+   closeM();R();alert(msg);
   }catch(e){closeM();R();alert('Transmission interrompue. Les comptages restent sur cet appareil. '+e.message)}
  };
  }catch(e){alert('District inaccessible. Vos inventaires restent sur cet appareil. '+e.message)}
+}
+/* Les prix du District sont prioritaires. Les lignes déjà comptées restent intactes. */
+function mergeDistrictProducts(products){
+ let updated=0,added=0,conflicts=0;
+ const ids=new Map(),keys=new Map();
+ for(const [k,c] of Object.entries(S.cat)){
+  if(c.districtId)ids.set(c.districtId,k);
+  const signature=c.cip+'\0'+progKey(c.prog),a=keys.get(signature)||[];a.push(k);keys.set(signature,a);
+ }
+ const remoteKeys=new Map();
+ for(const p of products){const sig=p.cip+'\0'+progKey(p.program_name);remoteKeys.set(sig,(remoteKeys.get(sig)||0)+1)}
+ const mapping=new Map();
+ for(const p of products){
+  const sig=p.cip+'\0'+progKey(p.program_name);
+  const matches=p.cip&&remoteKeys.get(sig)===1?(keys.get(sig)||[]).filter(k=>!S.cat[k].districtId||S.cat[k].districtId===p.id):[];
+  let k=ids.get(p.id)||(matches.length===1?matches[0]:null);
+  if(!k){k=!S.cat[p.cip]&&p.cip?p.cip:'district:'+p.id;added++}
+  const c=S.cat[k]||{lots:{}},price=Number(p.unit_price_fcfa);
+  if(!Number.isFinite(price)||price<0)throw Error('Prix du District invalide');
+  if(S.cat[k]&&Number(c.prix)!==price)updated++;
+  Object.assign(c,{cip:p.cip,districtId:p.id,dci:p.name,prog:p.program_name,unit:p.unit,prix:price,lots:c.lots||{}});
+  S.cat[k]=c;mapping.set(p.id,k);
+  if(c.prog&&!S.progs.includes(c.prog))S.progs.push(c.prog);
+  if(c.unit&&!S.units.includes(c.unit))S.units.push(c.unit);
+ }
+ const proposals=[];
+ const known=new Map();
+ for(const p of products)for(const b of p.barcode_details||[]){
+  const code=nk(b.code),k=mapping.get(p.id),owner=known.get(code);
+  if(owner&&owner!==k){known.set(code,null);delete S.bc[code];conflicts++;continue}
+  if(known.has(code)&&owner===null)continue;
+  known.set(code,k);
+  if(S.bc[code]&&S.bc[code]!==k)conflicts++;
+  S.bc[code]=k;
+  if(b.lot_number)S.cat[k].lots[b.lot_number]={exp:b.expiry_date||S.cat[k].lots[b.lot_number]?.exp||''};
+ }
+ for(const [code,k] of Object.entries(S.bc)){
+  const c=S.cat[k];
+  if(c?.districtId&&mapping.get(c.districtId)===k&&!known.has(nk(code))&&nk(code)!==nk(c.cip))proposals.push({product_id:c.districtId,code});
+ }
+ return {updated,added,conflicts,proposals};
+}
+async function refreshDistrictCatalogue(token){
+ const data=await districtAPI('inventory/mobile/catalog/sync',{barcodes:[]},token);
+ if(!Array.isArray(data.products))throw Error('Catalogue incomplet.');
+ const r=mergeDistrictProducts(data.products);save();
+ let codes=0,conflicts=r.conflicts;
+ for(let i=0;i<r.proposals.length;i+=1000){
+  const sent=await districtAPI('inventory/mobile/catalog/sync',{barcodes:r.proposals.slice(i,i+1000)},token);
+  codes+=sent.added||0;conflicts+=(sent.conflicts||[]).length;
+  mergeDistrictProducts(sent.products);save();
+ }
+ S.catalogProductIds=data.products.map(p=>p.id);S.catalogSyncAt=new Date().toISOString();save();
+ return data.products.length+' articles du District · '+r.updated+' prix actualisés · '+r.added+' nouveaux articles · '+codes+' codes-barres transmis'+(conflicts?' · '+conflicts+' conflit(s) de code à vérifier':'')+'.';
+}
+async function districtCatalogueSync(){
+ if(!navigator.onLine)return alert('Hors ligne. Les derniers prix téléchargés sont conservés.');
+ const owner=U;
+ try{
+  const data=await districtAPI('clinical/bootstrap');if(U!==owner)return;
+  const accounts=data.structures.filter(x=>['ADMIN','USER'].includes(x.role));
+  modal('<h3>Synchroniser les prix et codes-barres</h3><p>Les prix du District remplacent les prix locaux des articles associés. Les comptages existants ne sont pas modifiés.</p><label>Compte de rapportage</label><select id=ca><option value="">Choisir…</option>'+accounts.map((a,i)=>'<option value="'+i+'">'+esc(a.nom_entite)+'</option>').join('')+'</select><input id=cp type=password placeholder="Mot de passe du rapportage"><button class=b id=cs>Synchroniser</button><button class=b id=cc>Fermer</button>');
+  $('#cc').onclick=closeM;
+  $('#cs').onclick=async()=>{
+   const a=accounts[$('#ca').value],password=$('#cp').value;if(!a||!password)return alert('Renseignez le compte de rapportage.');
+   $('#cs').disabled=$('#cc').disabled=true;
+   try{const auth=await districtAPI('clinical/login',{id:Number(a.id),password});$('#cp').value='';if(!auth.token||!['ADMIN','USER'].includes(auth.user?.role))throw Error('Compte non autorisé.');const msg=await refreshDistrictCatalogue(auth.token);closeM();R();alert(msg)}
+   catch(e){closeM();R();alert('Synchronisation incomplète : '+e.message)}
+  };
+ }catch(e){alert('District inaccessible : '+e.message)}
 }
 /* Open mSupply (via le proxy du serveur local : /omsupply/graphql) */
 const guid=()=>crypto.randomUUID?crypto.randomUUID():'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const r=Math.random()*16|0;return(c=='x'?r:r&3|8).toString(16)});
@@ -179,8 +265,8 @@ const ok=[],dj=[];
 for(const h of ns.slice().reverse()){if(S.sess.find(x=>x.oms&&x.oms.id==h.id)){dj.push('#'+h.stocktakeNumber);continue}
 const D=await omsQ('query($s:String!,$i:String!){stocktake(storeId:$s,id:$i){... on StocktakeNode{id lines{nodes{id batch expiryDate packSize snapshotNumberOfPacks countedNumberOfPacks item{id code name unitName}}}}}}',{s:S.oms.store,i:h.id});
 const nd=(((D.stocktake||{}).lines)||{}).nodes;if(!nd)continue;
-const lines=nd.map(n=>{const it=n.item,u=it.unitName||'Boîte';S.items[it.code]={id:it.id,n:it.name};const c=S.cat[it.code]=S.cat[it.code]||{cip:it.code,dci:it.name,prog:'',unit:u,prix:0,lots:{},upd:0};if(n.batch&&!c.lots[n.batch])c.lots[n.batch]={exp:n.expiryDate||''};if(!S.units.includes(u))S.units.push(u);
-return{id:uid(),ol:n.id,ic:it.code,ii:it.id,code:it.code,name:it.name,p:c.prog||'Tous programmes',pv:c.prix,u,lot:n.batch||'',exp:n.expiryDate||'',q:n.countedNumberOfPacks==null?'':n.countedNumberOfPacks,sn:n.snapshotNumberOfPacks,by:''}});
+const lines=nd.map(n=>{const it=n.item,u=it.unitName||'Boîte';S.items[it.code]={id:it.id,n:it.name};const candidates=Object.keys(S.cat).filter(k=>S.cat[k].cip===it.code),sameName=candidates.filter(k=>xn(S.cat[k].dci)===xn(it.name)),key=sameName.length===1?sameName[0]:candidates.length===1?candidates[0]:!S.cat[it.code]?it.code:'msupply:'+it.id;const c=S.cat[key]=S.cat[key]||{cip:it.code,dci:it.name,prog:'',unit:u,prix:0,lots:{},upd:0};if(n.batch&&!c.lots[n.batch])c.lots[n.batch]={exp:n.expiryDate||''};if(!S.units.includes(u))S.units.push(u);
+return{id:uid(),ol:n.id,ic:key,ii:it.id,code:it.code,name:it.name,p:c.prog||'Tous programmes',pv:c.prix,u,lot:n.batch||'',exp:n.expiryDate||'',q:n.countedNumberOfPacks==null?'':n.countedNumberOfPacks,sn:n.snapshotNumberOfPacks,by:''}});
 S.sess.unshift({id:uid(),name:'mSupply #'+h.stocktakeNumber+(h.description?' · '+h.description:''),prog:'Tous programmes',user:U.n,date:new Date().toISOString().slice(0,10),lines,sy:0,oms:{id:h.id,n:h.stocktakeNumber,store:S.oms.store}});ok.push('#'+h.stocktakeNumber+' ('+lines.length+' lignes)')}
 save();R();alert((ok.length?'Téléchargés : '+ok.join(', ')+'.':'Rien de nouveau.')+(dj.length?'\nDéjà présents : '+dj.join(', ')+'.':''))}
 catch(e){alert('Open mSupply : '+e.message)}}
@@ -216,15 +302,15 @@ return`<div class=dd ${s.val?'':'onclick=setStr()'}>${esc(strName(s.str))} — d
 function setStr(){const s=SS();modal(`<h3>Structure</h3><select id=ss2><option value="">— Aucune —</option>${S.str.map(x=>`<option value="${x.id}" ${x.id==s.str?'selected':''}>${esc(x.nom)}</option>`).join('')}</select><button class=b onclick="SS().str=$('#ss2').value;save();closeM();R()">OK</button>`)}
 
 /* Produits */
-function prodView(){app.innerHTML=hdr('Produits')+`<div class=ct><input id=pq placeholder="Rechercher CIP, DCI, programme" oninput=prodList()><small id=pn></small><div id=pl></div></div>`+fab([['+','prodForm()'],['⬆',"$('#xf').click()"],['⬇','xexp()'],['☁','neonSync()']])+`<input id=xf type=file accept=".xlsx,.xls,.csv" hidden onchange="ximp(this)">`;prodList()}
-function prodList(){if(!$('#pq'))return;const q=($('#pq').value||'').toLowerCase(),all=Object.values(S.cat).filter(c=>!q||(c.cip+' '+c.dci+' '+c.prog).toLowerCase().includes(q)).sort((x,y)=>(x.dci||'').localeCompare(y.dci||'')),a=all.slice(0,200);
+function prodView(){app.innerHTML=hdr('Produits')+`<div class=ct><button class=b onclick=districtCatalogueSync()>⇅ Synchroniser les prix et codes-barres</button><small>${S.catalogSyncAt?'Dernière synchronisation : '+new Date(S.catalogSyncAt).toLocaleString('fr-FR'):'Prix du District non encore synchronisés.'}</small><input id=pq placeholder="Rechercher CIP, DCI, programme" oninput=prodList()><small id=pn></small><div id=pl></div></div>`+fab([['+','prodForm()'],['⬆',"$('#xf').click()"],['⬇','xexp()'],['☁','districtCatalogueSync()']])+`<input id=xf type=file accept=".xlsx,.xls,.csv" hidden onchange="ximp(this)">`;prodList()}
+function prodList(){if(!$('#pq'))return;const q=($('#pq').value||'').toLowerCase(),all=Object.entries(S.cat).filter(([k,c])=>!q||(c.cip+' '+c.dci+' '+c.prog).toLowerCase().includes(q)).sort((x,y)=>(x[1].dci||'').localeCompare(y[1].dci||'')),a=all.slice(0,200);
 $('#pn').textContent=all.length+' produit(s)'+(all.length>200?' (200 premiers affichés)':'');
-$('#pl').innerHTML=a.map(c=>`<div class=cd onclick="prodForm('${esc(c.cip)}')"><b>${esc(c.dci)}</b><span>CIP ${esc(c.cip)} · ${esc(c.prog)} · ${esc(c.unit)} · ${fmt(c.prix||0)}</span><span>${Object.keys(c.lots||{}).length} lot(s) · ${bcOf(c.cip).length} code(s)</span></div>`).join('')||'<p class=em>Aucun produit. Importez un fichier Excel (⬆) ou appuyez sur +.</p>'}
-function prodForm(cip){const c=S.cat[cip]||{lots:{}};modal(`<h3>${cip?'Produit':'Nouveau produit'}</h3><label>CIP</label><input id=pc value="${esc(cip||'')}" ${cip?'readonly':''}><label>DCI</label><input id=pd value="${esc(c.dci)}"><div class=g><div><label>Programme</label><select id=pg><option></option>${opts(S.progs,c.prog)}</select></div><div><label>Unité de comptage</label><select id=pu>${opts(S.units,c.unit)}</select></div></div><label>Prix de vente</label><input id=pp type=number inputmode=decimal value="${c.prix||''}"><label>Lots (LOT;AAAA-MM-JJ, un par ligne)</label><textarea id=pl2 rows=4>${esc(Object.entries(c.lots||{}).map(([k,v])=>k+';'+(v.exp||'')).join('\n'))}</textarea><label>Codes-barres / QR (un par ligne)</label><textarea id=pb rows=3>${esc(bcOf(cip||'').join('\n'))}</textarea><button class=b onclick="prodSave('${esc(cip||'')}')">Enregistrer</button>${cip?`<button class=b style="background:#b91c1c" onclick="prodDel('${esc(cip)}')">Supprimer</button>`:''}<button class=b style="background:#64748b" onclick=closeM()>Annuler</button>`)}
-function prodSave(old){const cip=$('#pc').value.trim(),dci=$('#pd').value.trim();if(!cip||!dci)return alert('CIP et DCI requis');if(!old&&S.cat[cip])return alert('Ce CIP existe déjà');
-const c=S.cat[cip]=S.cat[cip]||{cip,lots:{}};Object.assign(c,{dci,prog:$('#pg').value,unit:$('#pu').value,prix:num($('#pp').value),upd:Date.now()});
+$('#pl').innerHTML=a.map(([k,c])=>`<div class=cd onclick="prodForm('${esc(k)}')"><b>${esc(c.dci)}</b><span>CIP ${esc(c.cip)} · ${esc(c.prog)} · ${esc(c.unit)} · ${fmt(c.prix||0)}</span><span>${Object.keys(c.lots||{}).length} lot(s) · ${bcOf(k).length} code(s)</span></div>`).join('')||'<p class=em>Aucun produit. Importez un fichier Excel (⬆) ou appuyez sur +.</p>'}
+function prodForm(cip){const c=S.cat[cip]||{lots:{}};modal(`<h3>${cip?'Produit':'Nouveau produit'}</h3><label>CIP</label><input id=pc value="${esc(c.cip||'')}" ${cip?'readonly':''}><label>DCI</label><input id=pd value="${esc(c.dci)}" ${c.districtId?'readonly':''}><div class=g><div><label>Programme</label><select id=pg ${c.districtId?'disabled':''}><option></option>${opts(S.progs,c.prog)}</select></div><div><label>Unité de comptage</label><select id=pu ${c.districtId?'disabled':''}>${opts(S.units,c.unit)}</select></div></div><label>Prix de vente</label><input id=pp type=number inputmode=decimal value="${c.prix??''}" ${c.districtId?'readonly':''}><label>Lots (LOT;AAAA-MM-JJ, un par ligne)</label><textarea id=pl2 rows=4>${esc(Object.entries(c.lots||{}).map(([k,v])=>k+';'+(v.exp||'')).join('\n'))}</textarea><label>Codes-barres / QR (un par ligne)</label><textarea id=pb rows=3>${esc(bcOf(cip||'').join('\n'))}</textarea><button class=b onclick="prodSave('${esc(cip||'')}')">Enregistrer</button>${cip?`<button class=b style="background:#b91c1c" onclick="prodDel('${esc(cip)}')">Supprimer</button>`:''}<button class=b style="background:#64748b" onclick=closeM()>Annuler</button>`)}
+function prodSave(old){const cip=$('#pc').value.trim(),dci=$('#pd').value.trim();if((!cip&&!S.cat[old]?.districtId)||!dci)return alert('CIP et DCI requis');const key=old||newKey(cip,$('#pg').value);if(!old&&S.cat[key])return alert('Ce CIP existe déjà dans ce programme');
+const c=S.cat[key]=S.cat[key]||{cip,lots:{}};if(!c.districtId)Object.assign(c,{dci,prog:$('#pg').value,unit:$('#pu').value,prix:num($('#pp').value),upd:Date.now()});
 c.lots={};$('#pl2').value.split('\n').forEach(r=>{const[k,e]=r.split(';');if(k&&k.trim())c.lots[k.trim()]={exp:(e||'').trim()}});
-bcOf(cip).forEach(k=>delete S.bc[k]);$('#pb').value.split('\n').forEach(k=>{k=nk(k);if(k)S.bc[k]=cip});save();closeM();prodList()}
+bcOf(key).forEach(k=>delete S.bc[k]);$('#pb').value.split('\n').forEach(k=>{k=nk(k);if(k&&(!S.bc[k]||S.bc[k]===key))S.bc[k]=key});save();closeM();prodList()}
 function prodDel(cip){if(!confirm('Supprimer ce produit ? (la suppression n\'est pas répercutée sur Neon)'))return;delete S.cat[cip];bcOf(cip).forEach(k=>delete S.bc[k]);save();closeM();prodList()}
 
 /* Import / export Excel */
@@ -234,16 +320,16 @@ const dstr=v=>{if(v instanceof Date)return v.getFullYear()+'-'+String(v.getMonth
 function ximp(inp){const f=inp.files[0];if(!f)return;const rd=new FileReader();rd.onload=()=>{try{const wb=XLSX.read(rd.result,{type:'array',cellDates:true}),rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{defval:''});let n=0,bad=0,nl=0,nb=0;
 rows.forEach(r0=>{const r={};Object.keys(r0).forEach(k=>{const m=xn(k);for(const f2 in XC)if(XC[f2].includes(m)&&r[f2]===undefined)r[f2]=r0[k]});
 const cip=String(r.cip||'').trim();if(!cip||(!String(r.dci||'').trim()&&!S.cat[cip])){bad++;return}
-const c=S.cat[cip]=S.cat[cip]||{cip,lots:{}};if(r.dci)c.dci=String(r.dci).trim();
-if(r.prog){c.prog=String(r.prog).trim();if(!S.progs.includes(c.prog))S.progs.push(c.prog)}
-if(r.unit){c.unit=String(r.unit).trim();if(!S.units.includes(c.unit))S.units.push(c.unit)}
-if(r.prix!==undefined&&r.prix!=='')c.prix=num(r.prix);
+const key=newKey(cip,String(r.prog||'').trim());const c=S.cat[key]=S.cat[key]||{cip,lots:{}};if(!c.districtId&&r.dci)c.dci=String(r.dci).trim();
+if(!c.districtId&&r.prog){c.prog=String(r.prog).trim();if(!S.progs.includes(c.prog))S.progs.push(c.prog)}
+if(!c.districtId&&r.unit){c.unit=String(r.unit).trim();if(!S.units.includes(c.unit))S.units.push(c.unit)}
+if(!c.districtId&&r.prix!==undefined&&r.prix!=='')c.prix=num(r.prix);
 const lot=String(r.lot||'').trim();if(lot){c.lots[lot]={exp:dstr(r.exp)};nl++}
-String(r.bc||'').split(/[;\s,]+/).forEach(k=>{k=nk(k);if(k){S.bc[k]=cip;nb++}});c.upd=Date.now();n++});
+String(r.bc||'').split(/[;\s,]+/).forEach(k=>{k=nk(k);if(k&&(!S.bc[k]||S.bc[k]===key)){S.bc[k]=key;nb++}});c.upd=Date.now();n++});
 save();prodList();alert(n+' ligne(s) importée(s) : '+nl+' lot(s), '+nb+' code(s)-barres.'+(bad?'\n'+bad+' ligne(s) ignorée(s) (CIP ou DCI manquant).':''))}
 catch(e){alert('Fichier illisible : '+e.message)}inp.value=''};rd.readAsArrayBuffer(f)}
 function xexp(){const H=['CIP','Programme','DCI','Unité','Lot','Péremption','Prix de vente','Codes-barres'],rows=[];
-Object.values(S.cat).forEach(c=>{const L=Object.entries(c.lots||{}),B=bcOf(c.cip).join(';');(L.length?L:[['',{}]]).forEach(([k,v],i)=>rows.push([c.cip,c.prog||'',c.dci||'',c.unit||'',k,v.exp||'',c.prix||0,i?'':B]))});
+Object.entries(S.cat).forEach(([key,c])=>{const L=Object.entries(c.lots||{}),B=bcOf(key).join(';');(L.length?L:[['',{}]]).forEach(([k,v],i)=>rows.push([c.cip,c.prog||'',c.dci||'',c.unit||'',k,v.exp||'',c.prix||0,i?'':B]))});
 const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([H,...rows]),'Articles');if(window.InventaireAndroid)InventaireAndroid.exportExcel(XLSX.write(wb,{type:'base64',bookType:'xlsx'}));else XLSX.writeFile(wb,'articles.xlsx')}
 
 /* Structures */
@@ -265,27 +351,21 @@ function cptDel(id){if(confirm('Supprimer cette écriture ?')){S.cpt=S.cpt.filte
 async function nsql(q,p){const u=S.neon;if(!u)throw new Error('Chaîne de connexion Neon non configurée (Réglages)');
 const r=await fetch('https://'+new URL(u).hostname.replace('-pooler','')+'/sql',{method:'POST',headers:{'Content-Type':'application/json','Neon-Connection-String':u},body:JSON.stringify({query:q,params:p||[]})});
 const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.message||'Neon HTTP '+r.status);return j.rows||[]}
-const DDL=['CREATE TABLE IF NOT EXISTS produits(cip text PRIMARY KEY,dci text,prog text,unite text,prix float8,upd bigint)','CREATE TABLE IF NOT EXISTS lots(cip text,lot text,exp text,PRIMARY KEY(cip,lot))','CREATE TABLE IF NOT EXISTS codes(code text PRIMARY KEY,cip text NOT NULL)','CREATE TABLE IF NOT EXISTS structures(id text PRIMARY KEY,nom text,cat text)','CREATE TABLE IF NOT EXISTS comptes(id text PRIMARY KEY,str text,date text,lib text,deb float8,cre float8,upd bigint)'];
+const DDL=['CREATE TABLE IF NOT EXISTS structures(id text PRIMARY KEY,nom text,cat text)','CREATE TABLE IF NOT EXISTS comptes(id text PRIMARY KEY,str text,date text,lib text,deb float8,cre float8,upd bigint)'];
 async function neonSync(){try{for(const d of DDL)await nsql(d);
-const C=Object.values(S.cat),P=C.map(c=>({cip:c.cip,dci:c.dci||'',prog:c.prog||'',unite:c.unit||'',prix:num(c.prix),upd:c.upd||0})),Lt=[];C.forEach(c=>Object.entries(c.lots||{}).forEach(([k,v])=>Lt.push({cip:c.cip,lot:k,exp:v.exp||''})));
-const Cd=Object.entries(S.bc).map(([code,cip])=>({code,cip})),T=S.str.map(x=>({id:x.id,nom:x.nom,cat:x.cat||''})),M=S.cpt.map(c=>({id:c.id,str:c.str,date:c.date||'',lib:c.lib||'',deb:num(c.deb),cre:num(c.cre),upd:c.upd||0}));
+const T=S.str.map(x=>({id:x.id,nom:x.nom,cat:x.cat||''})),M=S.cpt.map(c=>({id:c.id,str:c.str,date:c.date||'',lib:c.lib||'',deb:num(c.deb),cre:num(c.cre),upd:c.upd||0}));
 const up=(t,a)=>a.length?nsql(t,[JSON.stringify(a)]):0;
-await up('INSERT INTO produits(cip,dci,prog,unite,prix,upd) SELECT cip,dci,prog,unite,prix,upd FROM jsonb_to_recordset($1::jsonb) AS x(cip text,dci text,prog text,unite text,prix float8,upd bigint) ON CONFLICT(cip) DO UPDATE SET dci=EXCLUDED.dci,prog=EXCLUDED.prog,unite=EXCLUDED.unite,prix=EXCLUDED.prix,upd=EXCLUDED.upd WHERE produits.upd<=EXCLUDED.upd',P);
-await up('INSERT INTO lots(cip,lot,exp) SELECT cip,lot,exp FROM jsonb_to_recordset($1::jsonb) AS x(cip text,lot text,exp text) ON CONFLICT(cip,lot) DO UPDATE SET exp=EXCLUDED.exp',Lt);
-await up('INSERT INTO codes(code,cip) SELECT code,cip FROM jsonb_to_recordset($1::jsonb) AS x(code text,cip text) ON CONFLICT(code) DO UPDATE SET cip=EXCLUDED.cip',Cd);
 await up('INSERT INTO structures(id,nom,cat) SELECT id,nom,cat FROM jsonb_to_recordset($1::jsonb) AS x(id text,nom text,cat text) ON CONFLICT(id) DO UPDATE SET nom=EXCLUDED.nom,cat=EXCLUDED.cat',T);
 await up('INSERT INTO comptes(id,str,date,lib,deb,cre,upd) SELECT id,str,date,lib,deb,cre,upd FROM jsonb_to_recordset($1::jsonb) AS x(id text,str text,date text,lib text,deb float8,cre float8,upd bigint) ON CONFLICT(id) DO UPDATE SET str=EXCLUDED.str,date=EXCLUDED.date,lib=EXCLUDED.lib,deb=EXCLUDED.deb,cre=EXCLUDED.cre,upd=EXCLUDED.upd WHERE comptes.upd<=EXCLUDED.upd',M);
-const[rp,rl,rc,rs,rm]=await Promise.all(['produits','lots','codes','structures','comptes'].map(t=>nsql('SELECT * FROM '+t)));
-rp.forEach(r=>{const c=S.cat[r.cip]=S.cat[r.cip]||{cip:r.cip,lots:{}};if(!c.upd||num(r.upd)>c.upd){Object.assign(c,{dci:r.dci,prog:r.prog,unit:r.unite,prix:num(r.prix),upd:num(r.upd)});if(r.prog&&!S.progs.includes(r.prog))S.progs.push(r.prog);if(r.unite&&!S.units.includes(r.unite))S.units.push(r.unite)}});
-rl.forEach(r=>{const c=S.cat[r.cip];if(c)c.lots[r.lot]={exp:r.exp}});rc.forEach(r=>S.bc[r.code]=r.cip);
+const[rs,rm]=await Promise.all(['structures','comptes'].map(t=>nsql('SELECT * FROM '+t)));
 rs.forEach(r=>{const x=S.str.find(y=>y.id==r.id);x?Object.assign(x,{nom:r.nom,cat:r.cat}):S.str.push({id:r.id,nom:r.nom,cat:r.cat})});
 rm.forEach(r=>{const c=S.cpt.find(y=>y.id==r.id),v={id:r.id,str:r.str,date:r.date,lib:r.lib,deb:num(r.deb),cre:num(r.cre),upd:num(r.upd)};c?(num(r.upd)>(c.upd||0)&&Object.assign(c,v)):S.cpt.push(v)});
-save();R();alert('Neon synchronisé : '+Object.keys(S.cat).length+' produit(s), '+Object.keys(S.bc).length+' code(s)-barres, '+S.str.length+' structure(s).')}
+save();R();alert('Neon synchronisé : '+S.str.length+' structure(s) et comptes. Les articles se synchronisent depuis Produits.')}
 catch(e){alert('Neon : '+e.message)}}
 
 /* Paramètres (admin) */
 const lst=k=>S[k].map((x,i)=>`<div class=rw>${esc(x)}<button onclick="del('${k}',${i})">🗑</button></div>`).join('')+`<button class=b onclick="add('${k}')">+ Ajouter</button>`;
-function setView(){app.innerHTML=hdr('Paramètres',1)+`<div class=ct>${linksDS()}<h3>Utilisateurs</h3>${S.users.map((u,i)=>`<div class=rw>${esc(u.n)} (${u.r})<span><button onclick=pw(${i})>🔑</button><button onclick=delU(${i})>🗑</button></span></div>`).join('')}<button class=b onclick=addU()>+ Utilisateur</button><h3>Programmes</h3>${lst('progs')}<h3>Unités de comptage</h3>${lst('units')}<h3>Neon (synchronisation des produits, codes, comptes)</h3><input type=password value="${esc(S.neon)}" placeholder="postgresql://utilisateur:motdepasse@ep-xxxx.neon.tech/base" onchange="S.neon=this.value.trim();save()"><button class=b onclick=neonSync()>☁ Synchroniser maintenant</button><h3>Open mSupply</h3><label>Identifiant du magasin (ou collez l'URL du site)</label><input value="${esc(S.oms.store)}" onchange="S.oms.store=(this.value.match(/[0-9A-Fa-f]{32}/)||[this.value.trim()])[0].toUpperCase();save();this.value=S.oms.store"><small>Compte : ${esc(S.oms.user||'non connecté')}</small><button class=b onclick="S.oms.token='';save();alert('Déconnecté')">Déconnecter Open mSupply</button><h3>Serveur local Open mSupply</h3><input value="${esc(S.server)}" placeholder="http://192.168.0.104:8080" onchange="S.server=this.value.trim();save()"><small>Ou scannez le QR affiché par le serveur (▦ sur l'accueil).</small></div>`}
+function setView(){app.innerHTML=hdr('Paramètres',1)+`<div class=ct>${linksDS()}<h3>Utilisateurs</h3>${S.users.map((u,i)=>`<div class=rw>${esc(u.n)} (${u.r})<span><button onclick=pw(${i})>🔑</button><button onclick=delU(${i})>🗑</button></span></div>`).join('')}<button class=b onclick=addU()>+ Utilisateur</button><h3>Programmes</h3>${lst('progs')}<h3>Unités de comptage</h3>${lst('units')}<h3>Catalogue et prix du District</h3><button class=b onclick=districtCatalogueSync()>Synchroniser les prix et codes-barres</button><h3>Neon (structures et comptes)</h3><input type=password value="${esc(S.neon)}" placeholder="postgresql://utilisateur:motdepasse@ep-xxxx.neon.tech/base" onchange="S.neon=this.value.trim();save()"><button class=b onclick=neonSync()>☁ Synchroniser maintenant</button><h3>Open mSupply</h3><label>Identifiant du magasin (ou collez l'URL du site)</label><input value="${esc(S.oms.store)}" onchange="S.oms.store=(this.value.match(/[0-9A-Fa-f]{32}/)||[this.value.trim()])[0].toUpperCase();save();this.value=S.oms.store"><small>Compte : ${esc(S.oms.user||'non connecté')}</small><button class=b onclick="S.oms.token='';save();alert('Déconnecté')">Déconnecter Open mSupply</button><h3>Serveur local Open mSupply</h3><input value="${esc(S.server)}" placeholder="http://192.168.0.104:8080" onchange="S.server=this.value.trim();save()"><small>Ou scannez le QR affiché par le serveur (▦ sur l'accueil).</small></div>`}
 function add(k){const v=prompt('Nom :');if(v){S[k].push(v.trim());save();R()}}
 function del(k,i){if(confirm('Supprimer '+S[k][i]+' ?')){S[k].splice(i,1);save();R()}}
 function addU(){const n=prompt('Nom d\'utilisateur :');if(!n||S.users.find(u=>u.n==n))return;const p=prompt('Mot de passe :');if(!p)return;S.users.push({n:n.trim(),h:sha(n.trim()+':'+p),r:confirm('Donner le rôle administrateur ?')?'admin':'agent'});save();R()}

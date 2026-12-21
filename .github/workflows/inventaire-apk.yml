@@ -2,9 +2,9 @@ name: Inventaire Android
 on:
   push:
     branches: [inventaire-ds-autonome-v2, main]
-    paths: ['.github/workflows/inventaire-apk.yml', 'android-inventaire/**']
+    paths: ['.github/workflows/inventaire-apk.yml', 'android-inventaire/**', 'inventaire/mobile.html']
   pull_request:
-    paths: ['android-inventaire/**', '.github/workflows/inventaire-apk.yml']
+    paths: ['android-inventaire/**', '.github/workflows/inventaire-apk.yml', 'inventaire/mobile.html']
   workflow_dispatch:
 permissions:
   contents: read
@@ -36,11 +36,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view inventaire-ds-v2 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "L’APK 2.0 publié reste inchangé."
+          if gh release view inventaire-ds-v3 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "L’APK 3.0 publié reste inchangé."
             exit 0
           fi
-          gh release create inventaire-ds-v2 Inventaire-DS.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Inventaire DS 2.0" --notes "Application autonome à partir d’Android 8. Créez le mot de passe admin local au premier démarrage. Les anciens comptages restent dans le navigateur. Connexion nécessaire pour transmettre au district." --latest
+          gh release create inventaire-ds-v3 Inventaire-DS.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Inventaire DS 3.0" --notes "Synchronisation des prix et codes-barres du District, CMU et Recouvrables séparés. Android 8 et plus. Installation distincte de la version 2 : conservez la version 2 pour vos anciens comptages et transmettez-les avant de changer de version." --latest
   render:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: publish
@@ -50,7 +50,7 @@ jobs:
       - name: Vérifier la version publique sur Render
         run: |
           for i in {1..15}; do
-            if curl -fsSL --max-time 12 https://raportage-ds-toumodi.onrender.com/inventaire/ -o page.html && grep -q 'bureau.js' page.html && grep -q 'inventaire-ds-v2/Inventaire-DS.apk' page.html && curl -fsSL --max-time 12 https://raportage-ds-toumodi.onrender.com/inventaire/xlsx.min.js -o xlsx.min.js && grep -q 'make_xlsx_lib' xlsx.min.js; then
+            if curl -fsSL --max-time 12 https://raportage-ds-toumodi.onrender.com/inventaire/ -o page.html && grep -q 'bureau.js' page.html && curl -fsSL --max-time 12 https://raportage-ds-toumodi.onrender.com/inventaire/mobile.html -o mobile.html && grep -q 'Synchroniser les prix et codes-barres' mobile.html && curl -fsSL --max-time 12 https://raportage-ds-toumodi.onrender.com/inventaire/xlsx.min.js -o xlsx.min.js && grep -q 'make_xlsx_lib' xlsx.min.js; then
               echo "Inventaire DS, lien Android et Excel en ligne"
               exit 0
             fi
