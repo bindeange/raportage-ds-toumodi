@@ -37,3 +37,6 @@ remote[1].unit_price_fcfa='0';r=refresh(remote);assert.equal(r.added,0);assert.e
 assert.equal(vm.runInContext("S.cat['district:c'].prix",ctx),0);
 assert.equal(vm.runInContext("S.sess[0].lines[0].pv",ctx),90);
 console.log('Prix District, CMU/Recouvrables, prix zéro et historique vérifiés');
+assert.equal(vm.runInContext("resolveArticle('00123','CMU')",ctx),'district:c');
+assert.equal(vm.runInContext("resolveArticle('00123','Tous programmes')",ctx),null);
+assert.equal(vm.runInContext("resolveArticle(articleLabel('district:c',S.cat['district:c']),'Tous programmes')",ctx),'district:c');
