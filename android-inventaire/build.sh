@@ -7,7 +7,7 @@ if [[ ! -f "$jar" ]]; then sdkmanager "platforms;android-35"; fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 root="$PWD"
-out="$root/Inventaire-DS-4.4.apk"
+out="$root/Inventaire-DS-4.5.apk"
 cp inventaire/icon-192.png "$tmp/icon.png"
 cp android-inventaire/{Main,LocalCount}.java "$tmp/"
 mkdir "$tmp/assets"
@@ -23,18 +23,18 @@ printf "%s  zxing.jar\n" "$checksum" | sha1sum -c -
 mkdir -p res/drawable-nodpi classes dex
 mv icon.png res/drawable-nodpi/
 cat > AndroidManifest.xml <<'XML'
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="ci.toumodi.inventaireds.unified" android:versionCode="8" android:versionName="4.4">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="ci.toumodi.inventaireds.unified" android:versionCode="9" android:versionName="4.5">
 <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
 <uses-permission android:name="android.permission.INTERNET"/>
 <uses-permission android:name="android.permission.CAMERA"/>
 <uses-feature android:name="android.hardware.camera" android:required="false"/>
-<application android:label="Inventaire DS 4.4" android:usesCleartextTraffic="false" android:icon="@drawable/icon" android:allowBackup="false">
+<application android:label="Inventaire DS 4.5" android:usesCleartextTraffic="false" android:icon="@drawable/icon" android:allowBackup="false">
 <activity android:name="ci.toumodi.inventaireds.Main" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden" android:theme="@android:style/Theme.Material.Light.NoActionBar">
 <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
 </activity></application></manifest>
 XML
 if [[ ${INVENTAIRE_PILOT:-0} == 1 ]]; then
- sed -i 's/ci.toumodi.inventaireds.unified"/ci.toumodi.inventaireds.v4.pilot"/;s/Inventaire DS 4.4"/Inventaire DS Pilote"/' AndroidManifest.xml
+ sed -i 's/ci.toumodi.inventaireds.unified"/ci.toumodi.inventaireds.v4.pilot"/;s/Inventaire DS 4.5"/Inventaire DS Pilote"/' AndroidManifest.xml
 fi
 "$bt/aapt2" compile --dir res -o res.zip
 "$bt/aapt2" link -A assets -I "$jar" --manifest AndroidManifest.xml -o app.apk res.zip
@@ -49,7 +49,7 @@ if [[ -n ${INVENTAIRE_KEYSTORE:-} ]]; then
  "$bt/apksigner" sign --ks "$INVENTAIRE_KEYSTORE" --ks-key-alias inventaire --ks-pass env:INVENTAIRE_KS_PASSWORD --out "$out" aligned.apk
  "$bt/apksigner" verify --verbose --print-certs "$out"
 else
- out="$root/Inventaire-DS-4.4-unsigned.apk"
+ out="$root/Inventaire-DS-4.5-unsigned.apk"
  cp aligned.apk "$out"
  cp "$bt/lib/apksigner.jar" "$root/apksigner.jar"
 fi
@@ -57,3 +57,4 @@ unzip -p "$out" assets/index.html | cmp - assets/index.html
 unzip -p "$out" assets/xlsx.min.js | cmp - assets/xlsx.min.js
 unzip -p "$out" assets/collaboratif.js | cmp - assets/collaboratif.js
 sha256sum "$out"
+

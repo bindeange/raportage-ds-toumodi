@@ -50,7 +50,7 @@ const invite='INVDS1:192.168.10.2:9000:'+'A'.repeat(43);
  const add=async(p,lot,qty,price)=>{
   await p.evaluate(raw=>{window.InventaireAndroid.scanBarcode=()=>window.nativeBarcodeResult(raw);InvCollab.scanProduct()},']d2\x1d01'+gtin+'10'+lot+'\x1d17280430');
   assert.equal(await p.locator('#collab-lot').inputValue(),lot);assert.equal(await p.locator('#collab-exp').inputValue(),'2028-04-30');await p.locator('#collab-qty').fill(String(qty));
-  assert.match(await p.locator('.unit-label').innerText(),/Boîte/);await p.locator('#collab-price').fill(String(price));await click(p,'Enregistrer');
+  assert.match(await p.locator('.unit-label').innerText(),/Boîte/);await p.locator('#collab-price-scope').selectOption('lot');await p.locator('#collab-price').fill(String(price));await click(p,'Enregistrer');
  };
  host=await setup('Hôte','host');const guest=await setup('Agent','guest');
  const join=async p=>{await click(p,'+ Nouvel inventaire');await click(p,'Inventaire collaboratif');await click(p,'Rejoindre avec un QR code');await p.locator('#collab-invite').fill(invite);await click(p,'Rejoindre');await p.getByText('Inventaire collaboratif',{exact:true}).waitFor()};
@@ -61,7 +61,7 @@ const invite='INVDS1:192.168.10.2:9000:'+'A'.repeat(43);
  await add(host,'LOT-A',11,80);await guest.locator('.counted-card').filter({hasText:'LOT-A'}).waitFor();
  await click(guest,'Ajouter article');await guest.locator('.picker-row').filter({hasText:'Produit fictif'}).click();
  assert.match(await guest.locator('.lot-entry').filter({hasText:'LOT-CAT'}).innerText(),/2028-11-30/);assert.match(await guest.locator('.lot-entry').filter({hasText:'LOT-A'}).innerText(),/80 FCFA/);
- await click(guest,'+ Nouveau lot');await guest.locator('#collab-lot').fill('LOT-B');await guest.locator('#collab-exp').fill('2028-04-30');await guest.locator('#collab-qty').fill('7');await guest.locator('#collab-price').fill('90');await click(guest,'Enregistrer');await host.locator('.counted-card').filter({hasText:'LOT-B'}).waitFor();
+ await click(guest,'+ Nouveau lot');await guest.locator('#collab-lot').fill('LOT-B');await guest.locator('#collab-exp').fill('2028-04-30');await guest.locator('#collab-qty').fill('7');await guest.locator('#collab-price-scope').selectOption('lot');await guest.locator('#collab-price').fill('90');await click(guest,'Enregistrer');await host.locator('.counted-card').filter({hasText:'LOT-B'}).waitFor();
  assert.equal(await host.locator('.counted-card').count(),2);
  const lot=p=>p.locator('.counted-card').filter({hasText:'LOT-A'});
  await lot(host).click();await lot(guest).click();
@@ -87,3 +87,4 @@ const invite='INVDS1:192.168.10.2:9000:'+'A'.repeat(43);
  console.log('OK : structure et programme, QR (interface simulée), deux lots, écriture concurrente, reconnexion après perte d’accusé, clôture locale sans API.');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});
+

@@ -52,7 +52,7 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
   await page.locator('#ll').fill('L-2027');await page.locator('#le').fill('2027-12-31');await page.locator('#lq').fill('12');
   assert.equal(await page.locator('#line-value').innerText(),'600 FCFA');
   assert.match(await page.locator('.unit-label').innerText(),/Flacon/);
-  await page.locator('#lpv').fill('60');assert.equal(await page.locator('#line-value').innerText(),'720 FCFA');
+  await page.locator('#lprice-scope').selectOption('lot');await page.locator('#lpv').fill('60');assert.equal(await page.locator('#line-value').innerText(),'720 FCFA');
   await click('+ Code-barres lot');await page.locator('#lc').fill('BARLOT');await click('Enregistrer le comptage');
   await page.getByText('Total : 12 Flacon').waitFor();
   assert.equal(await page.locator('.counted-card').count(),1);
@@ -64,7 +64,7 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
   await page.getByText('Total : 16 Flacon').waitFor();
   // Modify local lot expiry and quantity directly from grouped article; no duplicate.
   await article.click();await page.locator('.lot-entry .row-main').filter({hasText:'L-2028'}).click();
-  await page.locator('#le').fill('2028-12-31');await page.locator('#lq').fill('5');await page.locator('#lpv').fill('55,5');assert.match(await page.locator('#line-value').innerText(),/277,5 FCFA/);await click('Enregistrer le comptage');
+  await page.locator('#le').fill('2028-12-31');await page.locator('#lq').fill('5');await page.locator('#lprice-scope').selectOption('lot');await page.locator('#lpv').fill('55,5');assert.match(await page.locator('#line-value').innerText(),/277,5 FCFA/);await click('Enregistrer le comptage');
   await page.getByText('Total : 17 Flacon').waitFor();
   await article.click();await page.locator('.lot-entry').filter({hasText:'L-2028'}).getByRole('button',{name:'+ Code lot',exact:true}).click();
   await page.locator('#bcnew').fill('BARLOT2');await click('Enregistrer le code-barres');await click('Retour à l’inventaire');
@@ -148,3 +148,4 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
   console.log('Inventaire fluide : catalogue séparé, prix, zéro, lots modifiables, codes DCI/LOT, création admin et synchronisation vérifiés.');
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exit(1)});
+
