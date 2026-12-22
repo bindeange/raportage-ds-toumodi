@@ -207,5 +207,5 @@ public final class Main extends Activity {
    pending=null;
   }
  }
- public void onBackPressed(){web.evaluateJavascript("if(document.querySelector('.md')){if(document.querySelector('#vd'))stopScan();else closeM()}else if(U&&view==='collab'&&window.InvCollab)InvCollab.leave();else if(U&&view!='h')go('h');else 'quit'",v->{if("\"quit\"".equals(v))moveTaskToBack(true);});}
+ public void onBackPressed(){web.evaluateJavascript("if(document.querySelector('.md')){if(document.querySelector('#vd'))stopScan();else closeM()}else if(document.querySelector('.smart-toggle[aria-expanded=true]'))smartClose();else if(U&&view==='collab'&&window.InvCollab)InvCollab.leave();else if(U&&view!='h')go('h');else 'quit'",v->{if("\"quit\"".equals(v))moveTaskToBack(true);});}
 }

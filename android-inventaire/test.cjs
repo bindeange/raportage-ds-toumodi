@@ -163,3 +163,21 @@ vm.runInContext(`{
  }finally{S=old}
 }`,ctx);
 console.log('Entête Recouvrables fictif, signe du reste à compter et solde absent vérifiés.');
+
+// Prix de comptage : préserver le catalogue, le prix zéro, les décimales et le prix d'un lot partagé.
+const parsePrice=vm.runInContext('parseCountPrice',ctx);
+assert.equal(parsePrice('1 250,50'),1250.5);
+assert.equal(parsePrice('0'),0);
+assert.equal(parsePrice(''),null);
+assert.equal(parsePrice('-1'),null);
+assert.equal(parsePrice('1,234'),null);
+const pricedHost={catalog:{C1:{price:75}},state:{seq:0,rows:{},acks:{},closed:false}};
+const pricedOp={...op('LOT-PRIX',2),price:125.5};
+assert.equal(apply(pricedHost,pricedOp,()=>{}).ok,true);
+assert.equal(pricedHost.state.rows['["C1","LOT-PRIX"]'].price,125.5);
+assert.equal(pricedHost.catalog.C1.price,75);
+assert.equal(apply(pricedHost,{...op('LOT-PRIX',2,0),price:10},()=>{}).conflict,true);
+assert.equal(apply(pricedHost,{...op('LOT-PRIX',2,1),price:-1},()=>{}).error,'Prix unitaire non valide.');
+assert.equal(apply(pricedHost,{...op('LOT-PRIX',2,1),price:0},()=>{}).ok,true);
+assert.equal(pricedHost.state.rows['["C1","LOT-PRIX"]'].price,0);
+console.log('Prix modifiable : validation des montants, zéro, historique et prix partagé collaboratif vérifiés.');
