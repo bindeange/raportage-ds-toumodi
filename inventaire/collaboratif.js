@@ -1,11 +1,13 @@
 /* Inventaire DS — salon local distinct du mode individuel. */
 'use strict';
 const InvCollab = (() => {
- const storage='invds-collab-1', pendingStorage=storage+'-pending';
+ const storage='invds-collab-1', pendingStorage=storage+'-pending', protocol=2;
  const fresh=()=>crypto.randomUUID();
  const normalize=v=>String(v??'').normalize('NFKC').trim().toUpperCase();
  const has=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
  const lotKey=(product,lot)=>JSON.stringify([product,normalize(lot)]);
+ const rowPrice=(row,c)=>Number(row?.price??c?.price??0);
+ const validPrice=p=>typeof p==='number'&&Number.isFinite(p)&&p>=0&&p<=999999999999.99&&Math.abs(p*100-Math.round(p*100))<0.02;
  // Compare-and-set: a stale absolute quantity is never silently added or overwritten.
  function apply(h,op,commit){
   const {catalog,state}=h;
@@ -17,9 +19,11 @@ const InvCollab = (() => {
      typeof op.qty!=='number'||!Number.isFinite(op.qty)||op.qty<0||op.qty>99999999999.999)
     return {error:'Produit, lot, date ou quantité non valide.'};
   const key=lotKey(op.product,op.lot),prior=state.rows[key],rev=prior?.rev??0;
+  const price=op.price===undefined?rowPrice(prior,catalog[op.product]):op.price;
+  if(!validPrice(price))return {error:'Prix unitaire non valide.'};
   if(rev!==op.base)return {conflict:true,row:prior, message:'Ce lot a été modifié par un autre appareil. Vérifiez la quantité enregistrée avant de ressaisir.'};
   if(Object.keys(state.acks).length>=20000||(!prior&&Object.keys(state.rows).length>=3500))return {error:'Capacité de session atteinte ; clôturez cet inventaire.'};
-  const row={id:prior?.id??op.id,product:op.product,lot:prior?.lot??op.lot.trim(),exp:op.exp,qty:op.qty,rev:state.seq+1,by:String(op.by||'Agent').slice(0,60)};
+  const row={id:prior?.id??op.id,product:op.product,lot:prior?.lot??op.lot.trim(),exp:op.exp,qty:op.qty,price,rev:state.seq+1,by:String(op.by||'Agent').slice(0,60)};
   const receipt={ok:true,rev:row.rev};
   const next={...state,seq:row.rev,rows:{...state.rows,[key]:row},acks:{...state.acks,[op.id]:receipt}};
   commit(next); // Persist first. A failed write cannot be acknowledged.
@@ -30,7 +34,7 @@ const InvCollab = (() => {
  function storeHost(h){localStorage.setItem(storage,JSON.stringify(h))}
  function snapshot(h,prev){
   const full=prev==null||prev<0||prev>h.state.seq;
-  return {id:h.id,seq:h.state.seq,closed:h.state.closed,rows:Object.values(h.state.rows).filter(row=>full||row.rev>prev),...(full?{full:true,meta:h.meta,catalog:h.catalog}:{} )};
+  return {version:protocol,id:h.id,seq:h.state.seq,closed:h.state.closed,rows:Object.values(h.state.rows).filter(row=>full||row.rev>prev),...(full?{full:true,meta:h.meta,catalog:h.catalog}:{} )};
  }
  const native=()=>window.InventaireAndroid;
  const enabled=()=>typeof native()?.lanStart==='function';
@@ -44,6 +48,7 @@ const InvCollab = (() => {
  })}
  function deliver(req){
   if(!host)return {error:'Session inactive.'};
+  if(req.version!==protocol)return {error:'Installez la même version 4.4 ou ultérieure sur tous les téléphones de la session.'};
   if(req.id&&req.id!==host.id)return {error:'Ce QR code ne correspond pas à la session.'};
   if(req.kind==='state')return snapshot(host,Number.isSafeInteger(req.seq)?req.seq:null);
   if(req.kind==='write'&&req.id===host.id){
@@ -58,7 +63,7 @@ const InvCollab = (() => {
   catch{result={retry:true,error:'Enregistrement impossible sur le téléphone hôte. La saisie sera retentée.'}}
   native().lanReply(id,JSON.stringify(result));
  };
- async function exchange(req){return call('lanSend',invite,JSON.stringify(req))}
+ async function exchange(req){return call('lanSend',invite,JSON.stringify({...req,version:protocol}))}
  function refresh(packet, redraw=true){
   if(!packet||(!packet.full&&(!room||packet.id!==room.id))||(!packet.full&&packet.seq<room.seq))return;
   if(packet.full)room={id:packet.id,meta:packet.meta,catalog:packet.catalog,seq:packet.seq,rows:new Map()};
@@ -139,6 +144,7 @@ const InvCollab = (() => {
   try{
    const p=await exchange({kind:'state'});
    if(p.error)throw Error(p.error);
+   if(p.version!==protocol)throw Error('Mettez à jour le téléphone hôte vers la version 4.4 ou ultérieure.');
    refresh(p,false);online=true;pending=read(pendingStorage)?.[room.id]??null;
    closeM();go('collab');schedule();
   }catch(e){clear();alert(e.message)}finally{busy=false}
@@ -173,7 +179,7 @@ const InvCollab = (() => {
   if(data.ok||data.conflict||data.error)forgetPending();
   if(data.conflict){
    const q=data.row?.qty,exp=data.row?.exp;
-   alert(data.message+'\nQuantité enregistrée : '+q+(exp?' · DLC '+exp:'')+'\nVotre saisie : '+op.qty+'.');
+   alert(data.message+'\nQuantité enregistrée : '+q+(exp?' · DLC '+exp:'')+'\nPrix enregistré : '+fmt(rowPrice(data.row,room.catalog[op.product]))+'\nVotre saisie : '+op.qty+' · '+fmt(op.price??room.catalog[op.product]?.price)+'.');
   }else if(data.error)alert(data.error);
   if(!document.querySelector('.md'))render();
  }
@@ -182,11 +188,11 @@ const InvCollab = (() => {
   const rows=[...room.rows.values()].sort((a,b)=>room.catalog[a.product].name.localeCompare(room.catalog[b.product].name,'fr')||a.lot.localeCompare(b.lot));
   const meta=room.meta;
   app.innerHTML='<header class=stock-header><button type=button aria-label="Retour" onclick="InvCollab.leave()">←</button><div><b>Inventaire collaboratif</b><small>'+esc(meta.structureName)+' · '+esc(meta.prog)+'</small></div><span class=tag>'+(room.closed?'Clôturé':online?'Réseau local':'Hôte indisponible')+'</span></header>'+
-   '<main class=stock-screen><section class=stock-overview><h2>'+esc(meta.name)+'</h2><p>'+rows.length+' lot(s) · '+new Set(rows.map(l=>l.product)).size+' article(s)</p>'+ (role==='host'?accountPanel({...meta,strict:true,accountQuote:host.accountQuote},rows.reduce((a,l)=>a+l.qty*room.catalog[l.product].price,0),true):'')+(role==='host'?'<button class="b alt" onclick="InvCollab.showInvite()">Afficher le QR code</button>':'')+
+   '<main class=stock-screen><section class=stock-overview><h2>'+esc(meta.name)+'</h2><p>'+rows.length+' lot(s) · '+new Set(rows.map(l=>l.product)).size+' article(s)</p><div class=count-value><span>Valeur totale comptée</span><b>'+fmt(rows.reduce((a,l)=>a+l.qty*rowPrice(l,room.catalog[l.product]),0))+'</b></div>'+ (role==='host'?accountPanel({...meta,strict:true,accountQuote:host.accountQuote},rows.reduce((a,l)=>a+l.qty*rowPrice(l,room.catalog[l.product]),0),true):'')+(role==='host'?'<button class="b alt" onclick="InvCollab.showInvite()">Afficher le QR code</button>':'')+
    (pending?'<p role=status>Une saisie attend la confirmation de l’hôte.</p>':'')+'</section><h3>Lots comptés</h3>'+
-   (rows.map(l=>'<button type=button class=counted-card '+(room.closed?'disabled':'onclick="InvCollab.edit('+arg(l.product)+','+arg(l.lot)+')"')+'><div class=head><b>'+esc(room.catalog[l.product].name)+'</b><b>'+esc(l.qty)+' '+esc(room.catalog[l.product].unit)+'</b></div><div class=sub>'+esc(l.lot||'Sans lot')+' · DLC '+esc(l.exp||'—')+' · '+esc(l.by)+'</div></button>').join('')||'<p>Aucun comptage enregistré.</p>')+'</main>'+
-   (room.closed?'':'<div class=stock-dock role=group aria-label="Actions flottantes de l’inventaire">'+dockButton('scan','Scanner','InvCollab.scanProduct()')+
-     (role==='host'?dockButton('check','Clôturer','InvCollab.finish()','last'):'')+dockButton('add','Ajouter article','InvCollab.picker()','primary')+'</div>');
+   (rows.map(l=>'<button type=button class=counted-card '+(room.closed?'disabled':'onclick="InvCollab.edit('+arg(l.product)+','+arg(l.lot)+')"')+'><div class=head><b>'+esc(room.catalog[l.product].name)+'</b><b>'+esc(l.qty)+' '+esc(room.catalog[l.product].unit)+'</b></div><div class=sub>'+esc(l.lot||'Sans lot')+' · DLC '+esc(l.exp||'—')+' · '+esc(l.by)+' · '+fmt(rowPrice(l,room.catalog[l.product]))+'/unité</div></button>').join('')||'<p>Aucun comptage enregistré.</p>')+'</main>'+
+   (room.closed?'':smartDock(dockButton('add','Ajouter article','InvCollab.picker()','primary')+dockButton('scan','Scanner','InvCollab.scanProduct()')+
+     (role==='host'?dockButton('check','Clôturer','InvCollab.finish()','last'):'')));
  }
  function picker(scanData=null){
   if(room.closed||pending)return alert('Attendez la confirmation de la saisie en cours.');
@@ -195,9 +201,9 @@ const InvCollab = (() => {
  function drawPicker(){
   productQuery=searchKey($('#collab-query').value);const el=$('#collab-picker');
   const entries=Object.entries(room.catalog).filter(([k,c])=>searchKey(c.name+' '+c.cip).includes(productQuery)).sort((a,b)=>a[1].name.localeCompare(b[1].name,'fr'));
-  el.innerHTML=entries.slice(0,100).map(([k,c])=>'<button class=picker-row type=button onclick="InvCollab.chooseScanned('+arg(k)+')"><b>'+esc(c.name)+'</b><small>'+esc(c.cip)+' · '+fmt(c.price)+'</small></button>').join('')+(entries.length>100?'<small>Affinez la recherche pour afficher les autres articles.</small>':'');
+  el.innerHTML=entries.slice(0,100).map(([k,c])=>'<button class=picker-row type=button onclick="InvCollab.chooseScanned('+arg(k)+')"><b>'+esc(c.name)+'</b><small>'+esc(c.cip)+' · '+esc(c.unit||'Unité non renseignée')+' · '+fmt(c.price)+'</small></button>').join('')+(entries.length>100?'<small>Affinez la recherche pour afficher les autres articles.</small>':'');
  }
- function chooseScanned(key){const p=pickerScan;pickerScan=null;edit(key,p?.lot||undefined,p?.exp||undefined)}
+ function chooseScanned(key){const p=pickerScan;pickerScan=null;if(p?.lot)return edit(key,p.lot,p.exp);chooseLot(key)}
  function scanProduct(){
   if(room.closed||pending)return;
   scan(raw=>{if(!raw)return;const p=parseScan(raw);if(!scanAccepted(p))return;const matches=[],codes=scanKeys(p,raw);
@@ -209,30 +215,52 @@ const InvCollab = (() => {
      matches.push([k,p.lot||lotCodes[0]?.[1],p.exp||lotCodes[0]?.[2]]);
     }
    }
-   if(matches.length===1)edit(...matches[0]);else{alert(matches.length?'Plusieurs articles correspondent. Choisissez la DCI.':'Code inconnu dans le catalogue du salon.');picker(p)}
+   if(matches.length===1){const [k,lot,expiry]=matches[0];if(lot)return edit(k,lot,expiry);chooseLot(k);}else{alert(matches.length?'Plusieurs articles correspondent. Choisissez la DCI.':'Code inconnu dans le catalogue du salon.');picker(p)}
   });
  }
- function edit(key,lot,expiry){
+ function articleLots(key){
+  const c=room.catalog[key],result=new Map();
+  for(const [lot,exp] of c.lots||[])if(lot)result.set(normalize(lot),{lot,exp});
+  for(const row of room.rows.values())if(row.product===key)result.set(normalize(row.lot),{lot:row.lot,exp:row.exp,row});
+  return [...result.values()].sort((a,b)=>a.lot.localeCompare(b.lot,'fr'));
+ }
+ function chooseLot(key){
+  if(room.closed||pending)return;
+  const c=room.catalog[key],items=articleLots(key);
+  stockSheet(sheetHeader(c.name,[c.cip?'CIP '+c.cip:'Sans CIP',room.meta.prog].join(' · '))+
+   '<div class=article-summary><div class=unit-label><span>Unité de comptage</span><b>'+esc(c.unit||'Non renseignée')+'</b></div><small>Prix indicatif du catalogue : '+fmt(c.price)+'</small></div>'+
+   '<button class=b onclick="InvCollab.edit('+arg(key)+',undefined,undefined,true)">+ Nouveau lot</button><div class=lot-heading>Lots existants</div>'+
+   (items.length?items.map(({lot,exp,row})=>'<div class=lot-entry><button type=button class=row-main onclick="InvCollab.edit('+arg(key)+','+arg(lot)+','+arg(exp)+')"><b>'+esc(lot||'Sans lot')+'</b><small>DLC '+esc(exp||'—')+(row?' · '+esc(row.qty)+' '+esc(c.unit)+' · '+fmt(rowPrice(row,c))+'/unité':' · À compter')+'</small></button></div>').join(''):'<p class=lot-empty>Aucun lot enregistré. Ajoutez un nouveau lot.</p>')+
+   '<button class="b alt" onclick="InvCollab.edit('+arg(key)+',&quot;&quot;)">Compter sans lot</button><button class="b secondary" onclick="InvCollab.picker()">Retour au catalogue</button>');
+ }
+ function pricePreview(){
+  const value=$('#collab-value'),price=parseCountPrice($('#collab-price').value),qty=Number($('#collab-qty').value);
+  if(value)value.textContent=price===null?'Prix invalide':fmt(price*Math.max(0,Number.isFinite(qty)?qty:0));
+ }
+ function edit(key,lot,expiry,newLot=false){
   if(room.closed||pending)return;
   const c=room.catalog[key],existing=typeof lot==='string'?room.rows.get(lotKey(key,lot)):null;
-  const found=new Map(c.lots);for(const l of room.rows.values())if(l.product===key)found.set(l.lot,l.exp);
-  if(expiry&&[existing?.exp,...c.lots.filter(x=>normalize(x[0])===normalize(lot)).map(x=>x[1])].some(e=>e&&e!==expiry))return alert('La péremption scannée diffère de la date enregistrée. Vérifiez l’emballage et ouvrez le lot manuellement si nécessaire.');
-  // Capture the revisions visible when the edit form opens, not when it is submitted.
+  const found=new Map(articleLots(key).map(x=>[normalize(x.lot),x]));
+  if(expiry&&[existing?.exp,found.get(normalize(lot))?.exp].some(e=>e&&e!==expiry))return alert('La péremption scannée diffère de la date enregistrée. Vérifiez l’emballage et ouvrez le lot manuellement si nécessaire.');
   const revisions=new Map([...room.rows].filter(([,row])=>row.product===key).map(([k,row])=>[k,row.rev]));
-  stockSheet(sheetHeader(c.name,'Saisissez le total observé pour ce lot.')+
-   '<label>Lot</label><input id=collab-lot list=collab-lots maxlength=120 value="'+esc(lot)+'" '+(existing?'readonly':'')+'><datalist id=collab-lots>'+
-   [...found.keys()].filter(Boolean).map(l=>'<option value="'+esc(l)+'"></option>').join('')+'</datalist>'+
-   '<label>Péremption</label><input id=collab-exp type=date value="'+esc(existing?.exp||expiry||found.get(lot)||'')+'">'+
-   '<p>Prix unitaire : '+fmt(c.price)+'</p><label>Quantité physique</label><input id=collab-qty type=number min=0 step=0.001 inputmode=decimal value="'+esc(existing?.qty)+'"><button class=b id=collab-save>Enregistrer</button>');
-  $('#collab-lot').addEventListener('change',()=>{const val=$('#collab-lot').value;const row=room.rows.get(lotKey(key,val));if(row){closeM();edit(key,row.lot,row.exp);}else if(found.has(val))$('#collab-exp').value=found.get(val);});
+  const price=rowPrice(existing,c),known=typeof lot==='string'&&!newLot,unit=c.unit||'unité non renseignée';
+  stockSheet(sheetHeader(c.name,existing?'Modifier le comptage':newLot?'Nouveau lot':'Compter un lot')+
+   '<div class=article-summary><small>Prix indicatif du catalogue : '+fmt(c.price)+'</small><div class=unit-label><span>Unité de comptage</span><b>'+esc(unit)+'</b></div>'+
+   '<label for=collab-price>Prix unitaire du comptage (FCFA)</label><div class=price-editor><input id=collab-price inputmode=decimal value="'+esc(price.toLocaleString('fr-FR',{maximumFractionDigits:2}))+'" oninput="InvCollab.pricePreview()" onblur="formatCountPrice(this)"><span>FCFA</span></div><small>Modifiable pour ce lot uniquement.</small></div>'+
+   '<label for=collab-lot>Numéro du lot '+(newLot?'*':'')+'</label><input id=collab-lot maxlength=120 value="'+esc(lot)+'" '+(known?'readonly':'')+' placeholder="N° du lot">'+
+   '<label for=collab-exp>Date de péremption</label><input id=collab-exp type=date value="'+esc(existing?.exp||expiry||found.get(normalize(lot))?.exp||'')+'">'+
+   '<label for=collab-qty>Quantité physique ('+esc(unit)+')</label><input id=collab-qty type=number min=0 step=0.001 inputmode=decimal value="'+esc(existing?.qty)+'" oninput="InvCollab.pricePreview()"><div class=count-value><span>Valeur du comptage</span><b id=collab-value>'+fmt(price*(existing?.qty||0))+'</b></div><button class=b id=collab-save>Enregistrer</button><button class="b alt" onclick="InvCollab.chooseLot('+arg(key)+')">Voir les lots de l’article</button>');
   $('#collab-save').onclick=()=>{
    if(busy||pending)return;
-   const val=$('#collab-lot').value.trim(),raw=$('#collab-qty').value,qty=Number(raw),exp=$('#collab-exp').value;
+   const val=$('#collab-lot').value.trim(),raw=$('#collab-qty').value,qty=Number(raw),exp=$('#collab-exp').value,price=parseCountPrice($('#collab-price').value);
+   if(price===null)return alert('Renseignez un prix unitaire valide, positif ou nul (2 décimales maximum).');
+   if(newLot&&!val)return alert('Renseignez le numéro du nouveau lot.');
+   if(newLot&&found.has(normalize(val)))return alert('Ce lot existe déjà. Choisissez-le dans la liste des lots.');
    if(!raw||!Number.isFinite(qty)||qty<0||qty>99999999999.999)return alert('Quantité valide requise.');
    if(!existing&&revisions.has(lotKey(key,val)))return alert('Ce lot est déjà compté. Ouvrez la ligne existante pour la modifier.');
-   const op={id:fresh(),product:key,lot:val,qty,exp,base:revisions.get(lotKey(key,val))??0,by:U.n};
+   const op={id:fresh(),product:key,lot:val,qty,exp,price,base:revisions.get(lotKey(key,val))??0,by:U.n};
    if(role==='host'){
-    try{const reply=deliver({kind:'write',id:room.id,seq:room.seq,op});if(!reply.ok){if(reply.conflict){refresh(reply.update,false);closeM();render();}return alert(reply.error||reply.message);}
+    try{const reply=deliver({version:protocol,kind:'write',id:room.id,seq:room.seq,op});if(!reply.ok){if(reply.conflict){refresh(reply.update,false);closeM();render();}return alert(reply.error||reply.message);}
      closeM();refresh(reply.update);
     }catch(e){alert('Impossible d’enregistrer le comptage local.')}return;
    }
@@ -243,7 +271,7 @@ const InvCollab = (() => {
  function archive(h){
   if(S.sess.some(x=>x.id===h.id))return;
   const {meta,catalog,state}=h;
-  const lines=Object.values(state.rows).map(r=>{const c=catalog[r.product];return {id:r.id,ic:r.product,productId:c.districtId,name:c.name,p:meta.prog,u:c.unit,lot:r.lot,exp:r.exp,q:r.qty,pv:c.price,by:r.by};});
+  const lines=Object.values(state.rows).map(r=>{const c=catalog[r.product];return {id:r.id,ic:r.product,productId:c.districtId,name:c.name,p:meta.prog,u:c.unit,lot:r.lot,exp:r.exp,q:r.qty,pv:rowPrice(r,c),by:r.by};});
   const entry={...meta,id:h.id,lines,strict:true,syncRevision:null,sy:0,val:1};
   if(isRec(entry)){entry.accountQuote=h.accountQuote;entry.accountPending=true;}freeze(entry);S.sess.unshift(entry);
   try{save();}catch(e){S.sess.shift();throw e}
@@ -255,6 +283,6 @@ const InvCollab = (() => {
    if(isRec(host.meta)){const id=host.id;clear();go('s',id);accountFinalizeDialog(SS());}else alert('Inventaire clôturé et archivé sur l’hôte. Aucun envoi au District.');
   }catch{if(host?.state.closed){refresh(snapshot(host,room.seq));alert('Session clôturée, mais l’archive n’a pas pu être créée. Utilisez « Retrouver le dernier inventaire clôturé ».');}else alert('Clôture non enregistrée.');}
  }
- return {enabled,menu,chooseScanned,collaborationMenu,seed,start,resume,recoverClosed,joinDialog,scanInvite,join,showInvite,leave,render,picker,drawPicker,edit,scanProduct,finish,apply,snapshot,lotKey,clear};
+ return {enabled,menu,chooseLot,pricePreview,chooseScanned,collaborationMenu,seed,start,resume,recoverClosed,joinDialog,scanInvite,join,showInvite,leave,render,picker,drawPicker,edit,scanProduct,finish,apply,snapshot,lotKey,clear};
 })();
 window.InvCollab=InvCollab;

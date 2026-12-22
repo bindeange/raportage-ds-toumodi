@@ -10,7 +10,7 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
   const admin={id:1,nom_entite:'DIRECTION DU DISTRICT',role:'ADMIN'},centre={id:2,nom_entite:'CSU BINAVA',role:'USER'};
   const structures=[admin,centre],products=[
    {id:'r',cip:'00123',name:'Produit recouvrable',program_name:'Recouvrables',unit:'Boîte',unit_price_fcfa:'100',barcode_details:[],lots:[]},
-   {id:'c',cip:'00123',name:'Article CMU',program_name:'CMU',unit:'Flacon',unit_price_fcfa:'50',barcode_details:[],lots:[]},
+   {id:'c',cip:'00123',name:'Article CMU',program_name:'CMU',unit:'Flacon',unit_price_fcfa:'50',barcode_details:[],lots:[{lot_number:'CAT-01',expiry_date:'2029-01-31'}]},
    {id:'a',cip:'00234',name:'Alpha CMU',program_name:'CMU',unit:'Comprimé',unit_price_fcfa:'0',barcode_details:[],lots:[]}
   ];
   let transmitted;const published=[];
@@ -30,7 +30,7 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
    const name=path.split('/').pop();if(!['mobile.html','xlsx.min.js','manifest.json','collaboratif.js'].includes(name))return route.abort();
    return route.fulfill({path:'inventaire/'+name});
   });
-  const click=name=>page.getByRole('button',{name,exact:true}).click();
+  const click=async name=>{const target=page.getByRole('button',{name,exact:true});const menu=page.locator('.smart-panel').getByRole('button',{name,exact:true,includeHidden:true});if(await menu.count()&&await page.locator('.smart-panel').isHidden())await page.getByRole('button',{name:'Actions',exact:true}).click();await target.click()};
   await page.goto('https://district.test/inventaire/mobile.html');
   await page.locator('#init1').fill('test-password');await page.locator('#init2').fill('test-password');await click('Créer le compte admin');
   await page.locator('#lp').fill('test-password');await click('Connexion');
@@ -47,9 +47,12 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
   await page.locator('#picker-query').fill('00123');assert.equal(await page.locator('.picker-row').count(),1);
   await page.locator('.picker-row').filter({hasText:'Article CMU'}).click();
   assert.match(await page.locator('.article-summary').innerText(),/50 FCFA/);
+  assert.match(await page.locator('.lot-list').innerText(),/CAT-01/);
   await click('+ Nouveau lot');
   await page.locator('#ll').fill('L-2027');await page.locator('#le').fill('2027-12-31');await page.locator('#lq').fill('12');
   assert.equal(await page.locator('#line-value').innerText(),'600 FCFA');
+  assert.match(await page.locator('.unit-label').innerText(),/Flacon/);
+  await page.locator('#lpv').fill('60');assert.equal(await page.locator('#line-value').innerText(),'720 FCFA');
   await click('+ Code-barres lot');await page.locator('#lc').fill('BARLOT');await click('Enregistrer le comptage');
   await page.getByText('Total : 12 Flacon').waitFor();
   assert.equal(await page.locator('.counted-card').count(),1);
@@ -61,7 +64,7 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
   await page.getByText('Total : 16 Flacon').waitFor();
   // Modify local lot expiry and quantity directly from grouped article; no duplicate.
   await article.click();await page.locator('.lot-entry .row-main').filter({hasText:'L-2028'}).click();
-  await page.locator('#le').fill('2028-12-31');await page.locator('#lq').fill('5');await click('Enregistrer le comptage');
+  await page.locator('#le').fill('2028-12-31');await page.locator('#lq').fill('5');await page.locator('#lpv').fill('55,5');assert.match(await page.locator('#line-value').innerText(),/277,5 FCFA/);await click('Enregistrer le comptage');
   await page.getByText('Total : 17 Flacon').waitFor();
   await article.click();await page.locator('.lot-entry').filter({hasText:'L-2028'}).getByRole('button',{name:'+ Code lot',exact:true}).click();
   await page.locator('#bcnew').fill('BARLOT2');await click('Enregistrer le code-barres');await click('Retour à l’inventaire');
@@ -89,19 +92,21 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
   assert.equal(await page.evaluate(()=>SS().lines.filter(l=>l.lot?.startsWith('DM-')).length),2);
   // Restore fixture scope for the remaining tests; these scans are not sent to the mocked District.
   await page.evaluate(()=>{SS().lines=SS().lines.filter(l=>!l.lot?.startsWith('DM-'));const key=Object.keys(S.cat).find(k=>S.cat[k].cip==='00234');for(const n of ['DM-A','DM-B']){delete S.cat[key].lots[n];delete S.pendingLots[JSON.stringify([key,n])]}for(const [c,d] of Object.entries(S.pendingCodes))if(d.key===key){delete S.pendingCodes[c];delete S.codeDetails[c];delete S.bc[nk(c)]}save();R()});
-  // Independent floating controls remain within reach without covering the last row.
+  // One compact floating button, expanded on demand; last item remains visible.
   for(const width of [320,360,390,430]){
-   await page.setViewportSize({width,height:640});
+   await page.setViewportSize({width,height:640});await page.evaluate(()=>scrollTo(0,document.documentElement.scrollHeight));
+   await page.waitForTimeout(70);
    const layout=await page.locator('.stock-dock').evaluate(d=>{
-    const box=d.getBoundingClientRect(),buttons=[...d.querySelectorAll('button')].map(b=>({label:b.getAttribute('aria-label'),r:b.getBoundingClientRect().toJSON(),radius:getComputedStyle(b).borderRadius}));
-    scrollTo(0,document.documentElement.scrollHeight);
-    const main=document.querySelector('.stock-screen'),last=document.querySelector('.account-fold')||document.querySelector('#inventory-products');
-    return {width:innerWidth,height:innerHeight,fixed:getComputedStyle(d).position,bg:getComputedStyle(d).backgroundColor,buttons,right:buttons.at(-1).r.right,lastBottom:last.getBoundingClientRect().bottom,top:box.top,scroll:document.documentElement.scrollWidth};
+    const box=d.getBoundingClientRect(),button=d.querySelector('.smart-toggle').getBoundingClientRect(),last=document.querySelector('.account-fold')||document.querySelector('#inventory-products');
+    return {fixed:getComputedStyle(d).position,panelHidden:d.querySelector('.smart-panel').hidden,button:button.toJSON(),lastBottom:last.getBoundingClientRect().bottom,top:box.top,scroll:document.documentElement.scrollWidth};
    });
-   assert.equal(layout.fixed,'fixed');assert.equal(layout.bg,'rgba(0, 0, 0, 0)');assert.equal(layout.buttons.length,4);
-   assert.equal(layout.buttons.at(-1).label,'Ajouter article');assert.equal(layout.scroll<=width,true);
-   for(let i=0;i<layout.buttons.length;i++){const r=layout.buttons[i].r;assert.ok(r.left>=0&&r.right<=width&&r.bottom<=layout.height&&r.width>=48&&r.height>=48,'button accessible at '+width);if(i)assert.ok(r.left>layout.buttons[i-1].r.right,'distinct floating buttons')}
+   assert.equal(layout.fixed,'fixed');assert.equal(layout.panelHidden,true);assert.ok(layout.scroll<=width);
+   assert.ok(layout.button.right<=width&&layout.button.left>=width-160&&layout.button.height>=48);
    assert.ok(layout.lastBottom<=layout.top+2,'last item is not obscured at '+width);
+   await page.getByRole('button',{name:'Actions',exact:true}).click();
+   const menu=page.locator('.smart-panel');assert.ok(await menu.isVisible());assert.equal(await menu.locator('.dock-action').count(),4);
+   const rect=await menu.boundingBox();assert.ok(rect.x>=0&&rect.y>=0&&rect.x+rect.width<=width);
+   await page.keyboard.press('Escape');assert.ok(await menu.isHidden());
   }
   await page.setViewportSize({width:390,height:844});
   if(process.env.SCREENSHOT_PATH)await page.screenshot({path:process.env.SCREENSHOT_PATH});
@@ -119,7 +124,7 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
   // Selected structure is retained when transmitting, no re-selection.
   await page.getByText(/Inventaire CMU —/).first().click();await click('Envoyer au District');await page.locator('#da').selectOption('0');await page.locator('#dp').fill('password');await click('Transmettre');
   await page.waitForFunction(()=>!document.querySelector('.md'));
-  assert.equal(transmitted.structure,'CSU BINAVA');assert.deepEqual(transmitted.lines.map(l=>l.lot).sort(),['L-2027','L-2028']);assert.ok(transmitted.lines.every(l=>l.unitPriceFcfa===50&&l.programName==='CMU'));
+  assert.equal(transmitted.structure,'CSU BINAVA');assert.deepEqual(transmitted.lines.map(l=>l.lot).sort(),['L-2027','L-2028']);assert.deepEqual(Object.fromEntries(transmitted.lines.map(l=>[l.lot,l.unitPriceFcfa])),{'L-2027':60,'L-2028':55.5});assert.ok(transmitted.lines.every(l=>l.programName==='CMU'));assert.equal(products.find(x=>x.id==='c').unit_price_fcfa,'50');
   assert.deepEqual(errors,[]);
   // Create a new article with an authenticated District admin, then publish on resync.
   await click('Ajouter article');await click('+ Créer un article');await page.locator('#new-cip').fill('123-NEON');await page.locator('#new-dci').fill('Nouveau CMU');await page.locator('#new-unit').fill('Boîte');await page.locator('#new-price').fill('175');await click('Créer et compter');

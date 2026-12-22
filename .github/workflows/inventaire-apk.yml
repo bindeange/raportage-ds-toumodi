@@ -1,7 +1,7 @@
 name: Inventaire Android
 on:
   push:
-    branches: [main, inventaire-unifie-4-1]
+    branches: [main, inventaire-unifie-4-1, inventaire-smart-4-4]
     paths: ['.github/workflows/inventaire-apk.yml', 'android-inventaire/**', 'inventaire/mobile.html', 'inventaire/collaboratif.js', 'tests/inventaire-*.cjs', 'tests/LocalCountSmoke.java']
   pull_request:
     paths: ['.github/workflows/inventaire-apk.yml', 'android-inventaire/**', 'inventaire/mobile.html', 'inventaire/collaboratif.js', 'tests/inventaire-*.cjs', 'tests/LocalCountSmoke.java']
@@ -23,9 +23,9 @@ jobs:
       - run: bash android-inventaire/build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: Inventaire-4.3-candidat-non-signe
+          name: Inventaire-4.4-candidat-non-signe
           path: |
-            Inventaire-DS-4.3-unsigned.apk
+            Inventaire-DS-4.4-unsigned.apk
             apksigner.jar
           if-no-files-found: error
   interface:
