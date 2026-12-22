@@ -54,7 +54,7 @@ app.get('/index.html', (_req,res)=>res.sendFile(path.join(__dirname,'index.html'
 // Adresse de diffusion permanente ; changer la cible uniquement après validation d'une nouvelle version Android.
 app.get('/inventaire/telecharger-apk', (_req, res) => {
     res.set('Cache-Control', 'no-store');
-    res.redirect(302, 'https://github.com/bindeange/raportage-ds-toumodi/releases/download/inventaire-ds-v4/Inventaire-DS.apk');
+    res.download(path.join(__dirname, 'inventaire', 'telechargements', 'Inventaire-DS-4.2.apk'), 'Inventaire-DS-4.2.apk');
 });
 app.use('/inventaire', express.static(path.join(__dirname, 'inventaire'), { index: 'index.html' }));
 for(const asset of ['delivery-archive-ui.js','clinical-ui.js','clinical-fields.js','dashboard.js','portal.css','dispensation_summary.js','requisitions-ui.js','requisitions-filters.js',
