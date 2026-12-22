@@ -1,5 +1,6 @@
 'use strict';
 // Le rôle et l'identifiant viennent du middleware de session du rapportage.
+const reconciliation=require('./account-reconciliation');
 const schema=`
 CREATE TABLE IF NOT EXISTS ds_ledger (
  id BIGSERIAL PRIMARY KEY, entity_id BIGINT NOT NULL, fund TEXT NOT NULL CHECK(fund IN ('MI','CMU')),
@@ -21,7 +22,7 @@ CREATE TABLE IF NOT EXISTS ds_valuations (
 );
 CREATE INDEX IF NOT EXISTS ds_valuations_entity ON ds_valuations(entity_id,inventory_day);
 REVOKE ALL ON ds_ledger,ds_valuations FROM PUBLIC;
-`;
+`+reconciliation.schema;
 const error=(message,status=400)=>Object.assign(new Error(message),{status});
 const str=(v,n)=>{if(typeof v!=='string'||v.trim().length>n)throw error('Texte absent ou trop long.');return v.trim()};
 const identifier=v=>{if(!/^[1-9][0-9]{0,15}$/.test(String(v)))throw error('Identifiant incorrect.');return String(v)};
@@ -33,7 +34,7 @@ function money(n,zero=false){
  if(!Number.isSafeInteger(n)||n<(zero?0:1)||n>999999999999)throw error('Saisissez un montant entier en FCFA.');
  return n;
 }
-const effect="(CASE WHEN reversal IS NULL THEN 1 ELSE -1 END)*(CASE WHEN kind IN ('ORDER','OPEN_D') THEN amount WHEN kind IN ('PAYMENT','OPEN_C') THEN -amount ELSE 0 END)";
+const effect="(CASE WHEN reversal IS NULL THEN 1 ELSE -1 END)*(CASE WHEN kind IN ('ORDER','OPEN_D','ADJUST_D') THEN amount WHEN kind IN ('PAYMENT','OPEN_C','ADJUST_C') THEN -amount ELSE 0 END)";
 const aggregate=`
 WITH a AS (SELECT entity_id,fund,posted,kind,amount, cost, ${effect} AS effect,CASE WHEN reversal IS NULL THEN 1 ELSE -1 END AS sign
  FROM ds_ledger WHERE ($1::bigint IS NULL OR entity_id=$1) AND posted<$3::date)
@@ -110,6 +111,7 @@ function installAccounting(app,pool,inventoryReady){
    res.status(duplicate?409:e.status||500).json({ok:false,error:duplicate?'Cette référence, ce report initial ou cette annulation existe déjà.':e.status?e.message:'Service comptable indisponible.'});
   }finally{db?.release()}
  };
+ reconciliation.install(app,base,wrap,{error,str,identifier,day,money});
  app.get(base,wrap(false,async({db,id,admin,entities,input})=>{
   if(!/^20\d{2}$/.test(input.year))throw error('Exercice invalide.');
   const start=input.year+'-01-01',end=(Number(input.year)+1)+'-01-01',params=[id,start,end];
@@ -130,7 +132,7 @@ function installAccounting(app,pool,inventoryReady){
  }));
  app.post(base+'/entry',wrap(true,async({db,id,input:b,actor})=>{
   const {fund,kind}=b;
-  if(!['MI','CMU'].includes(fund)||!['ORDER','PAYMENT','SALE','OPEN_D','OPEN_C'].includes(kind))throw error('Programme ou opération invalide.');
+  if(!['MI','CMU'].includes(fund)||!['ORDER','PAYMENT','SALE','OPEN_D','OPEN_C','ADJUST_D','ADJUST_C'].includes(kind))throw error('Programme ou opération invalide.');
   const posted=day(b.day),ref=str(b.reference,80),memo=str(b.memo??'',250);
   if(!ref)throw error('Référence obligatoire.');
   if(kind.startsWith('OPEN_')){
@@ -152,6 +154,7 @@ function installAccounting(app,pool,inventoryReady){
  app.post(base+'/value',wrap(true,async({db,id,input:b,actor})=>{
   if(!['MI','CMU','ALL'].includes(b.scope)||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(b.inventory))throw error('Inventaire ou périmètre invalide.');
   await db.query('SELECT id FROM inventories WHERE id=$1 FOR SHARE',[b.inventory]);
+  if((await db.query('SELECT 1 FROM ds_recon_counts WHERE entity_id=$1 AND inventory_id=$2',[id,b.inventory])).rowCount)throw error('Rapprochement déjà validé. Corrigez dans le journal de rapprochement.',409);
   const i=(await db.query(counts,[id,'2000-01-01','2100-01-01',b.inventory])).rows[0];
   if(!i?.validated||!i.lines)throw error('Inventaire validé et non vide requis.');
   if(i.no_price)throw error('Des lignes positives sont sans prix. Vérifiez les tarifs avant de valoriser.');

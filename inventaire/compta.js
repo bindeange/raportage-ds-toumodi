@@ -3,11 +3,11 @@
 const $=id=>document.getElementById(id),base='/api/inventory/accounts',key='toumodi_inventory_auth';
 const today=new Date().toISOString().slice(0,10),year=Number(today.slice(0,4));
 const funds={MI:'Médicaments et intrants',CMU:'CMU',ALL:'Ensemble'};
-const kinds={ORDER:'Commande / achat',PAYMENT:'Versement',SALE:'Vente',OPEN_D:'Solde initial débiteur',OPEN_C:'Solde initial créditeur'};
+const kinds={ORDER:'Commande / achat',PAYMENT:'Versement',SALE:'Vente',OPEN_D:'Solde initial débiteur',OPEN_C:'Solde initial créditeur',ADJUST_D:'Régularisation · débit',ADJUST_C:'Régularisation · crédit'};
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=v=>v==null?'Non calculée':Number(v).toLocaleString('fr-FR',{maximumFractionDigits:2}),date=d=>d.slice(0,10).split('-').reverse().join('/');
 const options=list=>list.map(v=>'<option value="'+esc(v.id)+'">'+esc(v.name)+'</option>').join('');
-let auth,data,entities=[],seq=0,page='balance',exports=[],selected=null,saving=false;
+let auth,data,recon,entities=[],seq=0,page='rapprochement',exports=[],selected=null,saving=false,drafts=null;
 try{auth=JSON.parse(sessionStorage.getItem(key))}catch{}
 $('year').innerHTML=Array.from({length:year-1999},(_,i)=>'<option>'+(year-i)+'</option>').join('');
 const tell=(s='',bad=false)=>{$('notice').textContent=s;$('notice').hidden=!s;$('notice').className=bad?'bad':''};
@@ -45,18 +45,20 @@ async function start(){
 }
 function choosePage(){
  const key=location.hash.slice(1);
- page=(data?.admin?['journal','ventes','valeurs']:['journal']).includes(key)?key:'balance';
+ page=(data?.admin?['rapprochement','classement','balance','journal','ventes','valeurs']:['rapprochement']).includes(key)?key:'rapprochement';
  document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('active',a.hash==='#'+page));
 }
 async function load(initial=false,success=''){
+ if(drafts&&!confirm('Abandonner les modifications non enregistrées ?'))return;drafts=null;
  const serial=++seq;
  $('results').hidden=true;$('export').disabled=true;$('add').disabled=true;
  tell('Chargement des écritures…');
  try{
  const year=$('year').value,id=initial?'':$('entity').value;
- const d=await request(base+'?year='+year+(id?'&entity='+encodeURIComponent(id):''));
+ const query='?year='+year+(id?'&entity='+encodeURIComponent(id):'');
+ const [d,rr]=await Promise.all([request(base+query),request(base+'/reconciliation'+query)]);
  if(serial!==seq)return;
- data=d;
+ data=d;recon=rr;
  if(!id){
   entities=d.entities;
   $('entity').innerHTML='<option value="">Toutes les structures</option>'+options(entities);
@@ -110,7 +112,7 @@ function summaryTable(){
 function journal(sales){
  const entries=data.entries.filter(r=>choices().includes(r.fund)&&((r.kind==='SALE')===sales));
  const rows=entries.map(r=>{
-  const sign=r.reversal?-1:1,v=Number(r.amount)*sign,d=['OPEN_D','ORDER'].includes(r.kind),cost=r.cost==null?null:Number(r.cost)*sign;
+  const sign=r.reversal?-1:1,v=Number(r.amount)*sign,d=['OPEN_D','ORDER','ADJUST_D'].includes(r.kind),cost=r.cost==null?null:Number(r.cost)*sign;
   const desc=(r.reversal?'Annulation · ':'')+kinds[r.kind]+(r.cancelled?' · annulée':'');
   return [date(r.day),funds[r.fund],r.reference,desc,r.memo,...(sales?[v,cost,cost==null?null:v-cost]:[d?v:0,d?0:v]),...(data.admin?[r.reversal||r.cancelled?'':button('Annuler',()=>reverse(r))]:[])];
  });
@@ -120,14 +122,91 @@ const stock=(c,s)=>s==='MI'?Number(c.mi):s==='CMU'?Number(c.cmu):Number(c.mi)+Nu
 function values(){
  const f=$('fund').value,history=data.history.filter(h=>f==='ALL'||h.scope===f);
  table('Inventaires transmis',['Date','Agent','Programmes saisis','#Stock physique','#Solde MI','#Solde CMU','Contrôle',''],data.counts.map(i=>{
+ const reconciled=recon.detail?.rows.some(r=>r.type==='count'&&r.source==='count'&&r.inventory_id===i.id);
  const prev=data.history.find(h=>h.inventory_id===i.id);
- const note=!i.validated?'Non validé':!i.lines?'Vide':i.no_price?i.no_price+' sans prix':!prev?'À valoriser':prev.source_modified!==i.modified||+prev.balance_mi!==+i.mi||+prev.balance_cmu!==+i.cmu?'À revoir':'Enregistré';
- return [date(i.day),i.agent,i.programs||'Non renseigné',Number(i.physical),Number(i.mi),Number(i.cmu),note,i.validated&&i.lines&&!i.no_price?button(prev?'Réexaminer':'Valoriser',()=>value(i,prev)):''];
+ const note=reconciled?'Rapprochement validé':!i.validated?'Non validé':!i.lines?'Vide':i.no_price?i.no_price+' sans prix':!prev?'À valoriser':prev.source_modified!==i.modified||+prev.balance_mi!==+i.mi||+prev.balance_cmu!==+i.cmu?'À revoir':'Enregistré';
+ return [date(i.day),i.agent,i.programs||'Non renseigné',Number(i.physical),Number(i.mi),Number(i.cmu),note,!reconciled&&i.validated&&i.lines&&!i.no_price?button(prev?'Réexaminer':'Valoriser',()=>value(i,prev)):''];
  }));
  table('Historique des valorisations',['Inventaire','Agent','Périmètre','#Stock physique','#Stock théorique','#Écart','Enregistré le','Observation'],history.map(h=>[date(h.day),h.agent,funds[h.scope],+h.physical,+h.theoretical,Math.round((h.physical-h.theoretical)*100)/100,new Date(h.recorded).toLocaleString('fr-FR',{timeZone:'Africa/Abidjan'}),h.note]));
 }
+function parseMoney(v){
+ const s=String(v??'').replace(/[\s\u202f\u00a0]/g,'').replace(',','.');
+ return /^\d+(?:\.\d{1,2})?$/.test(s)?Number(s):NaN;
+}
+function formatMoneyInput(el){const n=parseMoney(el.value);if(Number.isFinite(n))el.value=fmt(n)}
+for(const el of [$('amount'),$('cost')])el.addEventListener('blur',()=>formatMoneyInput(el));
+const signed=v=>v==null?'—':(v>0?'+':'')+fmt(v);
+const tone=v=>v==null?'unknown':v<0?'deficit':v>0?'surplus':'good';
+const status=v=>v==null?'Non évalué':v<0?'Manquant':v>0?'Excédent à vérifier':'Conforme';
+function chart(rows){
+ const a=rows.filter(r=>r.type==='count'&&r.hasBalance!==false&&r.gap!=null);
+ if(!a.length)return '<p class="mu">Aucun rapprochement valorisé sur cet exercice.</p>';
+ const W=760,H=235,x0=105,x1=735,y0=22,y1=177;
+ const values=a.flatMap(r=>[r.theoretical,r.physical]),lo=Math.min(0,...values),hi=Math.max(1,...values);
+ const x=i=>a.length===1?(x0+x1)/2:x0+(x1-x0)*i/(a.length-1),y=v=>y1-(v-lo)/(hi-lo)*(y1-y0);
+ const path=k=>a.map((r,i)=>x(i)+','+y(r[k])).join(' ');
+ const ticks=Array.from({length:5},(_,i)=>lo+(hi-lo)*i/4);
+ const selected=a.map((r,i)=>({r,i})).filter(({i})=>a.length<=6||i===0||i===a.length-1||i%Math.ceil(a.length/5)===0);
+ const dots=(k,c)=>a.map((r,i)=>'<circle cx="'+x(i)+'" cy="'+y(r[k])+'" r="4" fill="'+c+'"><title>'+esc(date(r.day)+' · '+fmt(r[k])+' FCFA')+'</title></circle>').join('');
+ return '<div class="recon-chart"><h3>Évolution du stock aux inventaires</h3><div class="legend"><span class="theory">Théorique</span><span class="actual">Physique</span></div><svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Courbes du stock théorique et physique aux dates des inventaires" xmlns="http://www.w3.org/2000/svg">'+ticks.map(v=>'<line x1="'+x0+'" x2="'+x1+'" y1="'+y(v)+'" y2="'+y(v)+'" stroke="#dce5ec"/><text x="'+(x0-8)+'" y="'+(y(v)+4)+'" text-anchor="end">'+esc(fmt(Math.round(v)))+'</text>').join('')+'<polyline points="'+path('theoretical')+'" stroke="#255ab8" fill="none" stroke-width="3"/><polyline points="'+path('physical')+'" stroke="#07946a" fill="none" stroke-width="3"/>'+dots('theoretical','#255ab8')+dots('physical','#07946a')+selected.map(({r,i})=>'<text x="'+x(i)+'" y="201" text-anchor="middle">'+date(r.day)+'</text>').join('')+'</svg><div class="gap-series">'+a.slice(-8).map(r=>'<span class="'+tone(r.gap)+'">'+esc(date(r.day))+' : '+esc(signed(r.gap))+' F</span>').join('')+'</div></div>';
+}
+function reconMetrics(detail){
+ const last=detail?.last;
+ const list=[['Solde théorique actuel',detail?.hasBalance===false?null:detail?.balance,'Livraisons − versements ± régularisations'],['Dernier stock physique',last?.physical,last?date(last.day):'Aucun inventaire'],['Écart cumulé constaté',last?.hasBalance===false?null:last?.gap,last?date(last.day):'Non évalué'],['Variation du dernier écart',last?.hasBalance===false?null:last?.variation,'Depuis l’inventaire précédent']];
+ $('metrics').innerHTML=list.map(([name,v,sub],i)=>'<div class="metric" style="--tone:'+['#4484c7','#02a682','#9461be','#64748b'][i]+'"><span>'+name+'</span><strong class="'+(i===2?tone(v):'')+'">'+(v==null?'—':i>=2?signed(v):fmt(v))+'</strong><em>'+esc(sub)+'</em></div>').join('');
+}
+function ranking(){
+ $('metrics').innerHTML='';$('title').textContent='Classement des structures · Recouvrables';
+ $('hint').textContent='Manquants les plus élevés en premier, d’après le dernier inventaire comparé. Les structures sans comparaison sont séparées. Les excédents nécessitent aussi un contrôle.';
+ const rows=recon.ranking.map((r,i)=>[r.gap==null?'—':String(i+1),r.name,r.day?date(r.day):'Non inventorié',r.theoretical,r.physical,r.gap,r.variation,status(r.gap),(r.hasBalance===false?null:r.current),button('Ouvrir',()=>{$('entity').value=r.id;location.hash='rapprochement';load()})]);
+ table('Classement',['Rang','Structure','Dernier inventaire','#Théorique au comptage','#Physique','#Écart cumulé','#Variation','Situation','#Solde théorique actuel',''],rows);
+ // Marquer les cellules d’écart sans modifier l’export numérique.
+ $('tables').querySelectorAll('tbody tr').forEach(tr=>{const cells=tr.querySelectorAll('td');if(cells.length===10){const raw=cells[5].textContent.replace(/[\s\u202f]/g,'').replace(',','.');cells[5].classList.add(tone(raw==='—'?null:Number(raw)));cells[7].classList.add(tone(raw==='—'?null:Number(raw)))}});
+}
+function sourceOf(r){return r.type==='ledger'?'ledger':r.source}
+function editable(r){return r.type==='count'||(!r.reversal&&!r.cancelled)}
+function renderRecon(){
+ const all=adminAll();
+ $('tables').replaceChildren();exports=[];$('search').disabled=!!drafts;$('entity').disabled=!!drafts;$('year').disabled=!!drafts;
+ if(page==='classement'||all){ranking();$('export').disabled=!exports.length;return}
+ const d=recon.detail;if(!d){$('title').textContent='Suivi stock et écarts';$('hint').textContent='Aucune donnée.';return}
+ $('title').textContent='Suivi stock et écarts · Recouvrables';
+ $('hint').textContent='Le solde théorique ne repart jamais du physique. Les écarts sont constatés aux inventaires et restent visibles jusqu’au prochain rapprochement. Les versements du jour précèdent la valorisation. Montants en FCFA.';
+ reconMetrics(d);
+ const rows=drafts||d.rows,query=$('search').value.toLowerCase().trim(),display=rows.filter(r=>drafts||!query||[r.day,r.kind,r.reference,r.note].some(v=>String(v||'').toLowerCase().includes(query)));
+ const section=document.createElement('section');
+ const actions=data.admin?'<div class="bar recon-actions">'+(drafts?'<button id="recon-new">+ Inventaire manuel</button><button id="recon-save" class="p">Enregistrer et valider toutes les lignes</button><button id="recon-cancel">Annuler</button>':'<button class="p" id="recon-edit">Modifier toutes les lignes</button>')+'</div>':'';
+ const val=(r,k)=>r[k]??'';
+ const input=(r,k,kind='text')=>'<input data-i="'+rows.indexOf(r)+'" data-field="'+k+'" type="'+kind+'" '+(k==='amount'||k==='physical'?'inputmode="decimal" class="num-edit"':'')+' value="'+esc(k==='amount'||k==='physical'?val(r,k)===''?'':fmt(val(r,k)):val(r,k))+'" aria-label="'+esc(({day:'Date',amount:'Montant FCFA',physical:'Stock physique',reference:'Référence',note:'Observation',memo:'Libellé'})[k]||k)+'">';
+ const op=r=> r.type==='count'?'Inventaire physique':(r.reversal?'Annulation · ':'')+(kinds[r.kind]||r.kind)+(r.cancelled?' · annulée':'');
+ const tr=r=>{
+  const edit=!!drafts&&editable(r),isCount=r.type==='count',e=r.gap;
+  const opts=Object.keys(kinds).filter(k=>k!=='SALE'&&(r.kind?.startsWith('OPEN_')?k.startsWith('OPEN_'):!k.startsWith('OPEN_')));
+  return '<tr class="'+(isCount?'recon-count':'')+'"><td>'+(edit?input(r,'day','date'):date(r.day))+'</td><td>'+(edit&&!isCount?'<select data-i="'+rows.indexOf(r)+'" data-field="kind">'+opts.map(k=>'<option value="'+k+'" '+(k===r.kind?'selected':'')+'>'+esc(kinds[k])+'</option>').join('')+'</select>':esc(op(r)))+(data.admin&&!isCount?(edit?input(r,'reference'):'<small>'+esc(r.reference||'')+'</small>'):'')+'</td><td class="n">'+(isCount?'—':edit?input(r,'amount'):fmt((r.reversal?-1:1)*r.amount))+'</td><td class="n">'+(r.theoretical==null?'—':fmt(r.theoretical))+'</td><td class="n">'+(isCount?(edit?input(r,'physical'):fmt(r.physical)):'—')+'</td><td class="n '+tone(e)+'">'+(r.hasBalance===false?'Non évalué':signed(e))+(r.gapDay&&!isCount?'<small>Au '+date(r.gapDay)+'</small>':'')+'</td><td class="n">'+(isCount?signed(r.variation):'—')+'</td>'+(data.admin?'<td>'+(edit?input(r,isCount?'note':'memo'):esc(r.note||r.memo||''))+'</td>':'')+'</tr>';
+ };
+ section.innerHTML=actions+(drafts?'<p class="mu">Les montants théoriques et écarts seront recalculés par le serveur après validation. Une correction ne modifie pas les quantités d’origine de l’inventaire.</p>':chart(d.rows))+'<div class="tw recon-table"><table><thead><tr><th>Date</th><th>Opération</th><th class="n">Montant opération</th><th class="n">Stock théorique</th><th class="n">Stock physique</th><th class="n">Écart cumulé</th><th class="n">Variation</th>'+(data.admin?'<th>Observation</th>':'')+'</tr></thead><tbody>'+display.map(tr).join('')+(display.length?'':'<tr><td colspan="8">Aucune opération sur cet exercice.</td></tr>')+'</tbody></table></div>';
+ $('tables').append(section);
+ const ebutton=$('recon-edit');if(ebutton)ebutton.onclick=()=>{drafts=d.rows.map(r=>({...r}));renderRecon()};
+ const cb=$('recon-cancel');if(cb)cb.onclick=()=>{drafts=null;renderRecon()};
+ const add=$('recon-new');if(add)add.onclick=()=>{drafts.push({id:'new-'+drafts.length,source:'new',type:'count',day:$('year').value===String(year)?today:$('year').value+'-12-31',physical:'',note:''});renderRecon()};
+ section.querySelectorAll('[data-field]').forEach(el=>{el.addEventListener('input',()=>{const r=drafts[+el.dataset.i],k=el.dataset.field;r[k]=['amount','physical'].includes(k)?parseMoney(el.value):el.value});if(el.classList.contains('num-edit'))el.addEventListener('blur',()=>formatMoneyInput(el))});
+ const saveBtn=$('recon-save');if(saveBtn)saveBtn.onclick=async()=>{
+  if(saving)return;const edited=drafts.filter((r,i)=>r.source==='new'||JSON.stringify(r)!==JSON.stringify(d.rows[i]));
+  if(!edited.length){drafts=null;renderRecon();return}
+  if(edited.some(r=>!r.day||r.type==='count'&&(!Number.isFinite(r.physical)||r.physical<0)||r.type==='ledger'&&(!Number.isSafeInteger(r.amount)||r.amount<=0)))return tell('Corrigez les dates ou montants avant validation.',true);
+  const reason=prompt('Motif des modifications groupées (journal d’audit) :');if(!reason?.trim())return;
+  saving=true;saveBtn.disabled=true;
+  try{await request(base+'/reconciliation/bulk',{entity:d.id,reason,rows:edited.map(r=>({...r,source:sourceOf(r)}))});drafts=null;await load(false,'Toutes les corrections ont été validées. Solde et écarts recalculés.')}
+  catch(e){tell(e.message,true)}finally{saving=false;saveBtn.disabled=false}
+ };
+ exports.push({name:'Suivi Recouvrables',rows:[['Date','Opération','Montant','Théorique','Physique','Écart','Variation'],...d.rows.map(r=>[r.day,op(r),r.amount??null,r.theoretical,r.physical,r.gap,r.variation])]});
+ $('export').disabled=!!drafts;
+}
 function render(){
  if(!data)return;
+ $('fundLabel').hidden=!data.admin||['rapprochement','classement'].includes(page);
+ if(['rapprochement','classement'].includes(page)){renderRecon();return}
+ $('search').disabled=false;$('entity').disabled=false;$('year').disabled=false;
  const all=adminAll();
  const content={balance:['Balance annuelle','Stock théorique = solde d’ouverture + commandes − versements. Un solde négatif indique un crédit.'],journal:['Commandes et versements','Les annulations restent visibles avec le signe inverse.'],ventes:['Ventes et marge brute','Le chiffre d’affaires cumule les ventes saisies. La marge exige le coût de chaque vente.'],valeurs:['Valorisation des inventaires','Les comptages complets sont présentés avec les deux soldes à la date du comptage. Le filtre programme porte sur l’historique. Écart = physique − théorique.']};
  $('title').textContent=content[page][0];$('hint').textContent=content[page][1]+' Montants en FCFA.';
@@ -165,8 +244,9 @@ async function save(path,payload,dlg,after){
 }
 $('write').onsubmit=e=>{
  e.preventDefault();const kind=$('kind').value;
- const p={entity:$('target').value,fund:$('book').value,kind,day:$('date').value,reference:$('ref').value,amount:Number($('amount').value),cost:kind==='SALE'&&$('cost').value!==''?Number($('cost').value):null,memo:$('memo').value};
- save('/entry',p,$('editor'),()=>{$('entity').value=p.entity;$('fund').value=p.fund;location.hash=kind==='SALE'?'ventes':'journal'});
+ const p={entity:$('target').value,fund:$('book').value,kind,day:$('date').value,reference:$('ref').value,amount:parseMoney($('amount').value),cost:kind==='SALE'&&$('cost').value!==''?parseMoney($('cost').value):null,memo:$('memo').value};
+ if(!Number.isSafeInteger(p.amount)||p.amount<=0||p.cost!=null&&(!Number.isSafeInteger(p.cost)||p.cost<0))return alert('Montant entier FCFA valide requis.');
+ save('/entry',p,$('editor'),()=>{$('entity').value=p.entity;$('fund').value=p.fund;location.hash=kind==='SALE'?'ventes':'rapprochement'});
 };
 function reverse(r){
  const reason=prompt('Annuler la pièce '+r.reference+' de '+fmt(r.amount)+' FCFA par une contre-écriture au '+date(r.day)+' ? Saisissez le motif.');
@@ -190,7 +270,7 @@ for(const dlg of document.querySelectorAll('dialog'))dlg.oncancel=e=>{if(saving)
 $('export').onclick=()=>{
  const wb=XLSX.utils.book_new();
  for(const {name,rows} of exports){
- const head=[adminAll()?'Toutes les structures':current().name,'Exercice '+data.year,funds[$('fund').value],'FCFA'];
+ const head=[adminAll()?'Toutes les structures':current().name,'Exercice '+data.year,['rapprochement','classement'].includes(page)?'Recouvrables':funds[$('fund').value],'FCFA'];
  const sh=XLSX.utils.aoa_to_sheet([head,[],...rows]);sh['!cols']=rows[0].map(()=>({wch:23}));
  XLSX.utils.book_append_sheet(wb,sh,name.slice(0,31));
  }
@@ -198,7 +278,7 @@ $('export').onclick=()=>{
 };
 $('fund').onchange=render;$('search').oninput=render;
 $('entity').onchange=$('year').onchange=$('reload').onclick=()=>load();
-window.addEventListener('hashchange',()=>{choosePage();$('search').value='';render()});
+window.addEventListener('hashchange',()=>{if(drafts){drafts=null;tell('Modifications non enregistrées abandonnées.')}choosePage();$('search').value='';if(page==='classement'&&$('entity').value){$('entity').value='';load()}else render()});
 window.addEventListener('pageshow',e=>{if(e.persisted&&sessionStorage.getItem(key)!==JSON.stringify(auth))location.reload()});
 if(auth?.token)start();else signIn();
 })();
