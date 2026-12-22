@@ -64,7 +64,8 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  assert.equal(await page.locator('#mobile a[href="mobile.html"].p').count(),1);
  await visible('.apk-qr img');
  assert.ok(await page.locator('.apk-qr img').evaluate(img=>img.complete&&img.naturalWidth>0));
- assert.match(await page.locator('#mobile').innerText(),/21\/12\/2026/);
+ assert.match(await page.locator('#mobile').innerText(),/22\/12\/2026/); 
+ assert.match(await page.locator('#mobile').innerText(),/Inventaire DS 4\.3/);
  assert.equal(await page.locator('#mobile a[href="https://github.com/bindeange/raportage-ds-toumodi/releases/download/inventaire-ds-v3/Inventaire-DS.apk"]').count(),1);
  assert.equal(await page.locator('#mobile a[href="https://github.com/bindeange/raportage-ds-toumodi/releases/download/inventaire-ds-v2/Inventaire-DS.apk"]').count(),1);
  assert.equal(await page.locator('#mobile a[href="https://github.com/bindeange/raportage-ds-toumodi/releases/download/inventaire-ds-v4/Inventaire-DS.apk"]').count(),1);
