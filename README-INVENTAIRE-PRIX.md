@@ -24,4 +24,4 @@ node tests/inventaire-mobile.cjs
 node tests/inventaire-collaboratif.cjs
 ```
 
-Le workflow `Inventaire Android` compile `Inventaire-DS-4.5-unsigned.apk`. Ce candidat doit être signé avec la clé de distribution habituelle avant installation par-dessus la version existante. Les anciens APK téléchargeables sont conservés jusqu'à la publication de l'APK signé.
+Le workflow `Inventaire Android` compile `Inventaire-DS-4.5-unsigned.apk`. La version distribuée dans `inventaire/telechargements/Inventaire-DS-4.5.apk` est signée avec le même certificat que la 4.4, vérifiée avec apksigner (v2 et v3), et proposée par `/inventaire/telecharger-apk`. Le numéro de version Android passe de 8 à 9 sans changer de package. L'installation se fait par mise à jour, sans désinstaller l'application. Les APK précédents sont conservés en archive. La clé privée reste hors du dépôt.

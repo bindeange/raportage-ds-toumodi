@@ -1,0 +1,11 @@
+{
+  "version": "4.5",
+  "version_code": 9,
+  "package": "ci.toumodi.inventaireds.unified",
+  "filename": "Inventaire-DS-4.5.apk",
+  "size_bytes": 426887,
+  "sha256": "4a3ed37b53678bd99dcd1ee8b2d6273d802e5e4ac45d9cdd0f9d7d5b2350f5a5",
+  "signer_certificate_sha256": "0bd143f48393c104f9a9c7b7c14a5135afc41d025875cdd5844da2554ceb14f1",
+  "source_commit": "c5b022b6bc3b83c7b8f3cc50e1b6d8fffca30178",
+  "published_date": "2026-12-22"
+}
