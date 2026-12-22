@@ -65,6 +65,30 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
   await page.getByText('Total : 17 Flacon').waitFor();
   await article.click();await page.locator('.lot-entry').filter({hasText:'L-2028'}).getByRole('button',{name:'+ Code lot',exact:true}).click();
   await page.locator('#bcnew').fill('BARLOT2');await click('Enregistrer le code-barres');await click('Retour à l’inventaire');
+  // Scan brut GS1 (sans caméra) : association du GTIN une seule fois, plusieurs lots,
+  // préremplissage des dates, refus de DLC incorrecte et absence de doublon.
+  const gtin='03453120000117'; // calculer la clé avec le même algorithme standard.
+  const base=gtin.slice(0,13),g=base+String((10-[...base].reduce((t,n,j)=>t+Number(n)*(j%2===0?3:1),0)%10)%10);
+  const code=(lot,expiry,serial)=>']d2\x1d01'+g+'17'+expiry+'10'+lot+'\x1d21'+serial;
+  await page.evaluate(raw=>handleScan(raw),code('DM-A','290131','S1'));
+  await page.locator('.picker-row').filter({hasText:'Alpha CMU'}).click();
+  assert.equal(await page.locator('#ll').inputValue(),'DM-A');
+  assert.equal(await page.locator('#le').inputValue(),'2029-01-31');
+  assert.equal(await page.locator('#lc').inputValue(),g);
+  assert.equal(await page.locator('#ltype').inputValue(),'PRODUCT');
+  await page.locator('#lq').fill('2');await click('Enregistrer le comptage');
+  await page.evaluate(raw=>handleScan(raw),code('DM-B','291231','S2'));
+  assert.equal(await page.locator('#ll').inputValue(),'DM-B');
+  assert.equal(await page.locator('#le').inputValue(),'2029-12-31');
+  await page.locator('#lq').fill('3');await click('Enregistrer le comptage');
+  await page.evaluate(raw=>handleScan(raw),code('DM-A','290131','S3'));
+  assert.equal(await page.locator('#lq').inputValue(),'2');
+  await page.locator('#lq').fill('4');await click('Enregistrer le comptage');
+  await page.evaluate(raw=>handleScan(raw),code('DM-A','290201','S4'));
+  assert.ok(dialogs.some(d=>d.includes('péremption scannée')));
+  assert.equal(await page.evaluate(()=>SS().lines.filter(l=>l.lot?.startsWith('DM-')).length),2);
+  // Restore fixture scope for the remaining tests; these scans are not sent to the mocked District.
+  await page.evaluate(()=>{SS().lines=SS().lines.filter(l=>!l.lot?.startsWith('DM-'));const key=Object.keys(S.cat).find(k=>S.cat[k].cip==='00234');for(const n of ['DM-A','DM-B']){delete S.cat[key].lots[n];delete S.pendingLots[JSON.stringify([key,n])]}for(const [c,d] of Object.entries(S.pendingCodes))if(d.key===key){delete S.pendingCodes[c];delete S.codeDetails[c];delete S.bc[nk(c)]}save();R()});
   // Independent floating controls remain within reach without covering the last row.
   for(const width of [320,360,390,430]){
    await page.setViewportSize({width,height:640});

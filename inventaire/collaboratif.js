@@ -35,7 +35,7 @@ const InvCollab = (() => {
  const native=()=>window.InventaireAndroid;
  const enabled=()=>typeof native()?.lanStart==='function';
  let host=null,room=null,role=null,invite=null,pending=null,busy=false,poll=null,generation=0, online=false;
- let productQuery='';
+ let productQuery='',pickerScan=null;
  const calls=new Map();
  window.invLanResult=(id,raw,error)=>{const c=calls.get(id);if(!c)return;calls.delete(id);clearTimeout(c.timer);if(error)c.reject(Error(error));else try{c.resolve(JSON.parse(raw))}catch(e){c.reject(e)}};
  function call(method,...args){return new Promise((resolve,reject)=>{
@@ -188,29 +188,35 @@ const InvCollab = (() => {
    (room.closed?'':'<div class=stock-dock role=group aria-label="Actions flottantes de l’inventaire">'+dockButton('scan','Scanner','InvCollab.scanProduct()')+
      (role==='host'?dockButton('check','Clôturer','InvCollab.finish()','last'):'')+dockButton('add','Ajouter article','InvCollab.picker()','primary')+'</div>');
  }
- function picker(){
+ function picker(scanData=null){
   if(room.closed||pending)return alert('Attendez la confirmation de la saisie en cours.');
-  productQuery='';stockSheet(sheetHeader('Ajouter un article',room.meta.prog)+'<input id=collab-query class=picker-search placeholder="Rechercher par DCI ou CIP" oninput="InvCollab.drawPicker()"><div class=picker-list id=collab-picker></div>');drawPicker();
+  productQuery='';pickerScan=scanData;stockSheet(sheetHeader('Ajouter un article',room.meta.prog)+(scanData?.gs1?'<p class=notice>GTIN '+esc(scanData.code)+' · Lot '+esc(scanData.lot||'non encodé')+' · DLC '+esc(scanData.exp||'non encodée')+'. Choisissez la DCI correspondante.</p>':'')+'<input id=collab-query class=picker-search placeholder="Rechercher par DCI ou CIP" oninput="InvCollab.drawPicker()"><div class=picker-list id=collab-picker></div>');drawPicker();
  }
  function drawPicker(){
   productQuery=searchKey($('#collab-query').value);const el=$('#collab-picker');
   const entries=Object.entries(room.catalog).filter(([k,c])=>searchKey(c.name+' '+c.cip).includes(productQuery)).sort((a,b)=>a[1].name.localeCompare(b[1].name,'fr'));
-  el.innerHTML=entries.slice(0,100).map(([k,c])=>'<button class=picker-row type=button onclick="InvCollab.edit('+arg(k)+')"><b>'+esc(c.name)+'</b><small>'+esc(c.cip)+' · '+fmt(c.price)+'</small></button>').join('')+(entries.length>100?'<small>Affinez la recherche pour afficher les autres articles.</small>':'');
+  el.innerHTML=entries.slice(0,100).map(([k,c])=>'<button class=picker-row type=button onclick="InvCollab.chooseScanned('+arg(k)+')"><b>'+esc(c.name)+'</b><small>'+esc(c.cip)+' · '+fmt(c.price)+'</small></button>').join('')+(entries.length>100?'<small>Affinez la recherche pour afficher les autres articles.</small>':'');
  }
+ function chooseScanned(key){const p=pickerScan;pickerScan=null;edit(key,p?.lot||undefined,p?.exp||undefined)}
  function scanProduct(){
   if(room.closed||pending)return;
-  scan(raw=>{if(!raw)return;const p=parseScan(raw),matches=[];
+  scan(raw=>{if(!raw)return;const p=parseScan(raw);if(!scanAccepted(p))return;const matches=[],codes=scanKeys(p,raw);
    for(const [k,c] of Object.entries(room.catalog)){
-    const found=c.codes.find(x=>x[0]===p.code);
-    if(found||c.cip===p.code)matches.push([k,p.lot||found?.[1],p.exp||found?.[2]]);
+    const found=c.codes.filter(x=>codes.some(code=>sameScanCode(x[0],code)));
+    if(found.length||sameScanCode(c.cip,p.code)){
+     const lotCodes=found.filter(x=>x[1]),lotNames=new Set(lotCodes.map(x=>x[1]));
+     if(lotNames.size>1||(p.lot&&lotCodes.some(x=>x[1]!==p.lot))||(p.exp&&lotCodes.some(x=>x[2]&&x[2]!==p.exp)))return alert('Le lot ou la DLC du DataMatrix diffère de son association dans le catalogue.');
+     matches.push([k,p.lot||lotCodes[0]?.[1],p.exp||lotCodes[0]?.[2]]);
+    }
    }
-   if(matches.length===1)edit(...matches[0]);else{alert(matches.length?'Plusieurs articles correspondent. Choisissez la DCI.':'Code inconnu dans le catalogue du salon.');picker()}
+   if(matches.length===1)edit(...matches[0]);else{alert(matches.length?'Plusieurs articles correspondent. Choisissez la DCI.':'Code inconnu dans le catalogue du salon.');picker(p)}
   });
  }
  function edit(key,lot,expiry){
   if(room.closed||pending)return;
   const c=room.catalog[key],existing=typeof lot==='string'?room.rows.get(lotKey(key,lot)):null;
   const found=new Map(c.lots);for(const l of room.rows.values())if(l.product===key)found.set(l.lot,l.exp);
+  if(expiry&&[existing?.exp,...c.lots.filter(x=>normalize(x[0])===normalize(lot)).map(x=>x[1])].some(e=>e&&e!==expiry))return alert('La péremption scannée diffère de la date enregistrée. Vérifiez l’emballage et ouvrez le lot manuellement si nécessaire.');
   // Capture the revisions visible when the edit form opens, not when it is submitted.
   const revisions=new Map([...room.rows].filter(([,row])=>row.product===key).map(([k,row])=>[k,row.rev]));
   stockSheet(sheetHeader(c.name,'Saisissez le total observé pour ce lot.')+
@@ -249,6 +255,6 @@ const InvCollab = (() => {
    alert('Inventaire clôturé et archivé sur l’hôte. Aucun envoi au District.');
   }catch{if(host?.state.closed){refresh(snapshot(host,room.seq));alert('Session clôturée, mais l’archive n’a pas pu être créée. Utilisez « Retrouver le dernier inventaire clôturé ».');}else alert('Clôture non enregistrée.');}
  }
- return {enabled,menu,collaborationMenu,seed,start,resume,recoverClosed,joinDialog,scanInvite,join,showInvite,leave,render,picker,drawPicker,edit,scanProduct,finish,apply,snapshot,lotKey,clear};
+ return {enabled,menu,chooseScanned,collaborationMenu,seed,start,resume,recoverClosed,joinDialog,scanInvite,join,showInvite,leave,render,picker,drawPicker,edit,scanProduct,finish,apply,snapshot,lotKey,clear};
 })();
 window.InvCollab=InvCollab;

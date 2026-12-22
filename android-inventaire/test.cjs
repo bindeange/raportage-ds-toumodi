@@ -1,7 +1,7 @@
 const fs=require('fs'),vm=require('vm'),assert=require('node:assert/strict');
 const html=fs.readFileSync('inventaire/mobile.html','utf8');
 const source=html.split('<script>')[1].split('</script>')[0];
-const nodes={},element=id=>nodes[id]??={value:'',insertAdjacentHTML(){}};
+const nodes={},element=id=>nodes[id]??={value:'',insertAdjacentHTML(){},remove(){}};
 const store={getItem(k){return this[k]??null},setItem(k,v){this[k]=v}};
 const ctx={window:{},navigator:{onLine:false},document:{getElementById:id=>element('#'+id),querySelector:element,querySelectorAll:()=>[]},localStorage:store,sessionStorage:{...store},crypto:require('node:crypto').webcrypto,alert:s=>{throw Error(s)},console};
 vm.createContext(ctx);
@@ -23,6 +23,51 @@ const XLSX=require('../inventaire/xlsx.min.js');
 const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['CIP'],['123']]),'Articles');
 assert.equal(XLSX.read(XLSX.write(wb,{type:'buffer',bookType:'xlsx'}),{type:'buffer'}).Sheets.Articles.A2.v,'123');
 console.log('Connexion locale, contrôles de synchronisation et Excel vérifiés');
+
+// DataMatrix GS1 : FNC1 initial et séparateurs, ordre variable, GTIN, DLC et lots.
+const parse=vm.runInContext('parseScan',ctx);
+const base='0345312000011';const validGtin=base+String((10-[...base].reduce((sum,n,i)=>sum+Number(n)*(i%2===0?3:1),0)%10)%10);
+const GS=String.fromCharCode(29),head='01'+validGtin;
+const gs1a=parse(']d2'+GS+head+'1728022910LOT-A'+GS+'21SERIAL1');
+const gs1b=parse(GS+'10LOT-B'+GS+'21SERIAL2'+GS+head+'17281231');
+assert.equal(gs1a.code,validGtin);assert.equal(gs1a.lot,'LOT-A');assert.equal(gs1a.exp,'2028-02-29');assert.equal(gs1a.serial,'SERIAL1');
+assert.equal(gs1b.code,validGtin);assert.equal(gs1b.lot,'LOT-B');assert.equal(gs1b.exp,'2028-12-31');
+assert.equal(parse(head+'1728022910LOT-A'+GS+'21OTHER').lotCode,gs1a.lotCode);
+assert.notEqual(gs1a.lotCode,gs1b.lotCode);
+assert.equal(parse('(01)'+validGtin+'(10)LOT-A(17)280229(21)ABC').exp,'2028-02-29');
+assert.equal(parse(']d2'+head+'10LOT171234').lot,'LOT171234'); // No guessed date inside variable lot.
+assert.equal(parse(']d2'+head+'17280200').exp,'2028-02-29');
+assert.equal(parse(']d2'+head+'17280200').legacyDay,true);
+assert.match(parse(']d2'+head+'17270229').error,/Jour/);
+assert.match(parse(']d2'+head+'17281301').error,/Mois/);
+assert.match(parse(']d2'+head+'172801').error,/invalide/);
+assert.match(parse(']d2'+head+'10'+('A'.repeat(21))).error,/invalide/);
+assert.match(parse(']d2'+head+'1728010117280102').error,/répété/);
+assert.match(parse('(01)'+validGtin.slice(0,-1)+((Number(validGtin.at(-1))+1)%10)+'(10)A').error,/GTIN/);
+assert.equal(parse(']d2'+head+'240PROD'+GS+'10LOT-A'+GS+'17280131').exp,'2028-01-31');
+assert.equal(parse('1234567890123').code,'1234567890123');
+assert.equal(parse('FABRICANT-LOT-X').gs1,undefined);
+assert.equal(parse('INVDS1:192.168.10.2:9000:ABC').gs1,undefined);
+console.log('GS1 DataMatrix fictif : FNC1/GS, GTIN, ordre variable, DLC bissextile, lots, série et codes classiques vérifiés');
+
+// Run the real scan routing against a fictitious inventory, replacing only the form renderer.
+ctx.fakeGtin=validGtin;ctx.fakeA=']d2'+head+'1728022910LOT-A';ctx.fakeB=']d2'+head+'1728123110LOT-B';
+vm.runInContext(`{
+ const old={S,cur,lineForm,chooseLot};
+ try{
+  S={...S,cat:{P:{cip:'999',dci:'Produit fictif',prog:'CMU',lots:{}}},codeDetails:{},bc:{},pendingCodes:{},pendingLots:{},sess:[{id:'TEST',prog:'CMU',lines:[]}]};
+  cur='TEST';lineForm=(id,p)=>{window.testForm={id,...p}};chooseLot=(key,code,p)=>{window.testForm={key,code,...p}};
+  handleScan(fakeA);if(!window.testForm.unknown||window.testForm.code!==fakeGtin||window.testForm.lot!=='LOT-A')throw Error('GTIN inconnu non prérempli');
+  registerBarcode('P',fakeGtin,'PRODUCT','','');
+  handleScan(fakeB);if(window.testForm.cip!=='P'||window.testForm.lot!=='LOT-B'||window.testForm.exp!=='2028-12-31')throw Error('Association GTIN multi-lots incorrecte');
+  S.sess[0].lines=[{id:'A',ic:'P',lot:'LOT-A',exp:'2028-02-29',q:5}];
+  handleScan(fakeA);if(window.testForm.id!=='A')throw Error('Un nouveau scan doit ouvrir la ligne existante');
+  S.cat.P.lots['LOT-A']={exp:'2028-03-01'};
+  let refused=false;try{handleScan(fakeA)}catch(e){refused=e.message.includes('péremption scannée')}
+  if(!refused)throw Error('DLC contradictoire non bloquée');
+ }finally{S=old.S;cur=old.cur;lineForm=old.lineForm;chooseLot=old.chooseLot;}
+}`,ctx);
+console.log('Routage DataMatrix fictif : GTIN inconnu, association DCI, deux lots, reprise du lot et conflit DLC vérifiés');
 
 // Catalogue du District : identité programme + CIP, y compris les tarifs zéro.
 const refresh=vm.runInContext(`S.cat={'00123':{cip:'00123',dci:'Ancien',prog:'Médicaments essentiels',prix:90,lots:{A:{exp:'2028-01-01'}}}};S.bc={'123':'00123','LOCAL':'00123'};S.sess=[{lines:[{ic:'00123',pv:90,q:2}]}];mergeDistrictProducts`,ctx);

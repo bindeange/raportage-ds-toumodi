@@ -79,11 +79,20 @@ public final class Main extends Activity {
   return getAssets().open("index.html");
  }
  void endScanner(){Camera c=scannerCamera;scannerCamera=null;if(c!=null){try{c.setPreviewCallback(null);c.stopPreview();}catch(RuntimeException ignored){}c.release();}decodingFrame.set(false);}
+ String decodedText(Result result){
+  String value=result.getText();
+  // ZXing transmet le séparateur FNC1 sous forme de GS (ASCII 29).
+  // Conserver l'identifiant de symbologie afin de distinguer GS1 et DataMatrix propriétaire.
+  Map<ResultMetadataType,Object> meta=result.getResultMetadata();
+  Object sym=meta==null?null:meta.get(ResultMetadataType.SYMBOLOGY_IDENTIFIER);
+  if(result.getBarcodeFormat()==BarcodeFormat.DATA_MATRIX&&"]d2".equals(sym)&&!value.startsWith("]d2"))return "]d2"+value;
+  return value;
+ }
  String decodeFrame(byte[] data,int width,int height){
   MultiFormatReader reader=new MultiFormatReader();reader.setHints(hints);
-  try{return reader.decodeWithState(new BinaryBitmap(new HybridBinarizer(new PlanarYUVLuminanceSource(data,width,height,0,0,width,height,false)))).getText();}catch(ReaderException ignored){}finally{reader.reset();}
+  try{return decodedText(reader.decodeWithState(new BinaryBitmap(new HybridBinarizer(new PlanarYUVLuminanceSource(data,width,height,0,0,width,height,false)))));}catch(ReaderException ignored){}finally{reader.reset();}
   byte[] rotated=new byte[width*height];for(int y=0;y<height;y++)for(int x=0;x<width;x++)rotated[x*height+height-y-1]=data[y*width+x];
-  try{return reader.decodeWithState(new BinaryBitmap(new HybridBinarizer(new PlanarYUVLuminanceSource(rotated,height,width,0,0,height,width,false)))).getText();}catch(ReaderException ignored){return null;}finally{reader.reset();}
+  try{return decodedText(reader.decodeWithState(new BinaryBitmap(new HybridBinarizer(new PlanarYUVLuminanceSource(rotated,height,width,0,0,height,width,false)))));}catch(ReaderException ignored){return null;}finally{reader.reset();}
  }
  void scannerFrame(byte[] data,Camera cam){
   if(data==null||cam!=scannerCamera||!decodingFrame.compareAndSet(false,true))return;
@@ -99,7 +108,7 @@ public final class Main extends Activity {
   if(checkSelfPermission(android.Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{android.Manifest.permission.CAMERA},4);return;}
   Dialog d=new Dialog(this,android.R.style.Theme_Material_Light_NoActionBar_Fullscreen);scannerDialog=d;
   LinearLayout layout=new LinearLayout(this);layout.setOrientation(LinearLayout.VERTICAL);layout.setBackgroundColor(0xff0f172a);
-  TextView instruction=new TextView(this);instruction.setText("Cadrez le code-barres ou le QR code");instruction.setTextColor(0xffffffff);instruction.setGravity(Gravity.CENTER);instruction.setPadding(10,20,10,20);layout.addView(instruction);
+  TextView instruction=new TextView(this);instruction.setText("Cadrez le code-barres, le DataMatrix ou le QR code");instruction.setTextColor(0xffffffff);instruction.setGravity(Gravity.CENTER);instruction.setPadding(10,20,10,20);layout.addView(instruction);
   SurfaceView surface=new SurfaceView(this);layout.addView(surface,new LinearLayout.LayoutParams(-1,0,1));
   Button cancel=new Button(this);cancel.setText("Annuler / Saisir manuellement");layout.addView(cancel,new LinearLayout.LayoutParams(-1,-2));cancel.setOnClickListener(v->d.dismiss());
   d.setContentView(layout);d.setOnDismissListener(dialog->{if(scannerDialog==d){scannerDialog=null;endScanner();}});

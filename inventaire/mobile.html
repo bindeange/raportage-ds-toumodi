@@ -265,15 +265,79 @@ function selectPickerArticle(key){const p=articlePicker.scan;closeM();if(p?.lot)
 function openCountedArticle(key){const s=SS(),g=countedGroups(s).find(x=>x.key===key);if(!g)return;if(!s.val&&allowedProduct(key,s))return chooseLot(key,'');
  stockSheet(sheetHeader(g.name,'Comptage enregistré')+`<div class=article-summary><small>Valeur enregistrée</small><div class=price-row><b>${fmt(g.value)}</b><span>${g.quantity} ${esc(g.unit)}</span></div></div>${g.lines.map(l=>`<div class=lot-entry><div class=row-main><b>${esc(l.lot||'Sans lot')}</b><small>DLC ${esc(l.exp||'—')} · ${fmt(l.pv||0)}</small></div><span class=qty>${esc(l.q)}</span></div>`).join('')}${!s.val?'<p class=notice>Article retiré du catalogue : comptage historique conservé.</p>':''}<button class="b alt" onclick=closeM()>Fermer</button>`);
 }
-function scanMenu(){stockSheet(sheetHeader('Scanner un article','Identifier un code-barres ou le saisir manuellement')+`<button class=b onclick="closeM();scanLine()">Ouvrir le scanner</button><label>Code-barres</label><div class=form-inline><input id=manual-code placeholder="Code-barres ou QR" inputmode=text><button type=button onclick="manualCodeSearch()">Rechercher</button></div>`)}
+function scanMenu(){stockSheet(sheetHeader('Scanner un article','Code-barres ou DataMatrix : produit, lot et péremption')+`<button class=b onclick="closeM();scanLine()">Ouvrir le scanner</button><label>Code-barres</label><div class=form-inline><input id=manual-code placeholder="Code-barres, DataMatrix ou QR" inputmode=text><button type=button onclick="manualCodeSearch()">Rechercher</button></div>`)}
 function manualCodeSearch(){const v=$('#manual-code').value.trim();if(v){closeM();handleScan(v)}}
 
-function gs1(s){const o={};s=s.replace(/^\]d2/i,'');
-if(s.includes('(')){s.replace(/\((\d{2,4})\)([^(]*)/g,(_,a,b)=>o[a]=b)}
-else{const fx={'01':14,'02':14,'11':6,'15':6,'17':6,'10':0,'21':0};let i=0;while(i<s.length){const a=s.substr(i,2);if(!(a in fx))break;i+=2;let n=fx[a],v;if(n){v=s.substr(i,n);i+=n}else{let e=s.indexOf('\x1d',i);if(e<0)e=s.length;v=s.substring(i,e);i=e+1}o[a]=v}}
-return o}
-function parseScan(raw){const g=gs1(raw);if(g['01']&&g['01'].length===14&&/^\d{14}$/.test(g['01'])){let e='';const d=g['17'];if(d&&d.length==6){let y=2000+ +d.slice(0,2),m=d.slice(2,4),j=d.slice(4);if(j=='00')j=String(new Date(y,+m,0).getDate());e=`${y}-${m}-${j}`}return{code:g['01'],lot:g['10']||'',exp:e}}return{code:raw.trim(),lot:'',exp:''}}
-const nk=c=>String(c==null?'':c).trim().replace(/^0+(?=\d)/,'');
+// GS1 DataMatrix : identifiants (AI) et séparateur FNC1 transmis comme ASCII 29.
+ // Les champs variables ne sont jamais découpés en devinant les chiffres suivants.
+ const GS='\x1d';
+ const gs1Fields={
+  '00':[18,18,true],'01':[14,14,true],'02':[14,14,true],
+  '10':[0,20,false],'11':[6,6,true],'12':[6,6,true],'13':[6,6,true],'15':[6,6,true],
+  '16':[6,6,true],'17':[6,6,true],'20':[2,2,true],'21':[0,20,false],'22':[0,20,false],
+  '30':[0,8,true],'37':[0,8,true],'240':[0,30,false],'241':[0,30,false],
+  '242':[0,6,true],'250':[0,30,false],'251':[0,30,false],
+  '710':[0,20,false],'711':[0,20,false],'712':[0,20,false],'713':[0,20,false],
+  '714':[0,20,false],'715':[0,20,false],'716':[0,20,false]
+ };
+ for(let i=90;i<=99;i++)gs1Fields[String(i)]=[0,i===90?30:90,false];
+ function gtinValid(v){
+  if(!/^\d{14}$/.test(v))return false;
+  return [...v].reduce((sum,d,i)=>sum+Number(d)*(i%2===0?3:1),0)%10===0;
+ }
+ function gs1Date(v){
+  if(!/^\d{6}$/.test(v))throw Error('Date de péremption GS1 invalide.');
+  const year=2000+Number(v.slice(0,2)),month=Number(v.slice(2,4)),day=Number(v.slice(4));
+  if(month<1||month>12)throw Error('Mois de péremption GS1 invalide.');
+  const last=new Date(Date.UTC(year,month,0)).getUTCDate();
+  if(day>last)throw Error('Jour de péremption GS1 invalide.');
+  return {value:year+'-'+v.slice(2,4)+'-'+String(day||last).padStart(2,'0'),legacyDay:day===0};
+ }
+ function parseScan(raw){
+  const original=String(raw??'').trim(),plain={code:original,lot:'',exp:''};
+  const explicit=/^\]d2/i.test(original)||original.startsWith(GS)||/^\(\d{2,4}\)/.test(original);
+  const payload=original.replace(/^\]d2/i,'').replace(/^\x1d/,'');
+  // Certains lecteurs suppriment le préfixe FNC1. Un GTIN valide au début permet
+  // alors de reconnaître les chaînes GS1 usuelles sans confondre un EAN-13.
+  if(!explicit&&!(payload.startsWith('01')&&payload.length>=16&&gtinValid(payload.slice(2,16))))return plain;
+  const fields=Object.create(null);
+  try{
+   const add=(ai,value)=>{
+    const rule=gs1Fields[ai];if(!rule)throw Error('Identifiant GS1 non pris en charge : '+ai+'.');
+    const [fixed,max,numeric]=rule;
+    if(!value||value.length>max||(fixed&&value.length!==fixed)||(numeric&&!/^\d+$/.test(value))||/[\x00-\x1f\x7f]/.test(value))throw Error('Champ GS1 ('+ai+') invalide.');
+    if(Object.prototype.hasOwnProperty.call(fields,ai))throw Error('Identifiant GS1 répété : '+ai+'.');
+    fields[ai]=value;
+   };
+   if(payload.startsWith('(')){
+    let rest=payload;
+    while(rest){const m=/^\((\d{2,4})\)(.*?)(?=\(\d{2,4}\)|$)/s.exec(rest);if(!m||!m[0].length)throw Error('Structure GS1 invalide.');add(m[1],m[2]);rest=rest.slice(m[0].length)}
+   }else{
+    let i=0;
+    while(i<payload.length){
+     if(payload[i]===GS)throw Error('Séparateur GS1 inattendu.');
+     const ai=[4,3,2].map(n=>payload.slice(i,i+n)).find(a=>Object.prototype.hasOwnProperty.call(gs1Fields,a));
+     if(!ai)throw Error('Identifiant GS1 non pris en charge.');
+     i+=ai.length;const [fixed]=gs1Fields[ai];
+     if(fixed){add(ai,payload.slice(i,i+fixed));i+=fixed;if(payload[i]===GS)i++}
+     else{let end=payload.indexOf(GS,i);if(end<0)end=payload.length;add(ai,payload.slice(i,end));i=end+1}
+    }
+   }
+   if(!gtinValid(fields['01']||''))throw Error('GTIN absent ou clé de contrôle invalide.');
+   const date=fields['17']?gs1Date(fields['17']):{value:'',legacyDay:false};
+   return {gs1:true,code:fields['01'],lot:fields['10']||'',exp:date.value,legacyDay:date.legacyDay,serial:fields['21']||'',
+    // Une association LOT peut être stable même si chaque boîte a son propre numéro de série.
+    lotCode:fields['10']?'01'+fields['01']+'10'+fields['10']:'',payload};
+  }catch(e){return {...plain,gs1:true,error:e.message}}
+ }
+ function scanAccepted(p){
+  if(p.error){alert('DataMatrix GS1 : '+p.error+' Vérifiez l’emballage ou effectuez une saisie manuelle.');return false}
+  if(p.legacyDay&&!confirm('Le code indique une péremption mensuelle (jour 00). Utiliser le dernier jour du mois : '+p.exp+' ? Vérifiez l’emballage.'))return false;
+  return true;
+ }
+ function scanKeys(p,raw){return [...new Set([String(raw).trim(),p.payload,p.lotCode,p.code].filter(Boolean))]}
+ function sameScanCode(a,b){return String(a)===String(b)||( /^\d+$/.test(String(a))&&/^\d+$/.test(String(b))&&nk(a)===nk(b) )}
+ const nk=c=>String(c==null?'':c).trim().replace(/^0+(?=\d)/,'');
 const findLine=(s,cip,lot)=>s.lines.find(l=>l.ic==cip&&(l.lot||'')==(lot||''))||null;
 const progKey=p=>{const k=String(p||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');return /^(recouvrables?|medicaments?essentiels?|medicaments?essentiels?(et)?recouvrables?|recouvrables?(et)?medicaments?essentiels?)$/.test(k)?'recouvrables':/^(cmu|medicaments?cmu|cmumedicaments?|couverturemaladieuniverselle|cmucouverturemaladieuniverselle|couverturemaladieuniversellecmu)$/.test(k)?'cmu':k==='nonrenseigne'?'':k};
 const catalogKey=(cip,prog)=>Object.keys(S.cat).filter(k=>S.cat[k].cip===cip&&progKey(S.cat[k].prog)===progKey(prog));
@@ -300,12 +364,22 @@ function registerBarcode(key,raw,type,lot,exp){const code=String(raw||'').trim()
  const entry={key,code,type,lot_number:type==='LOT'?lot:null,expiry_date:type==='LOT'?exp||S.cat[key].lots[lot]?.exp||null:null};
  S.codeDetails[code]=entry;S.bc[nk(code)]=key;S.pendingCodes[code]=entry;
 }
-function handleScan(raw){if(!raw)return;const p=parseScan(raw),actual=codeFor(raw)||codeFor(p.code);if(actual&&!allowedProduct(actual.key)){return alert('Ce code-barres appartient à un article d’un autre programme. Aucun comptage ajouté.')}
- const key=actual?.key||pickCip(p.code);if(!key){const unknown={...p,raw:String(raw),code:p.lot?String(raw):p.code,unknown:true};return SS()?.strict?openArticlePicker(unknown):lineForm(null,unknown)}
- if(actual?.type==='LOT'){if(p.lot&&p.lot!==actual.lot_number)return alert('Le lot du code scanné ne correspond pas au lot associé.');return openLot(key,actual.code,actual.lot_number,actual.expiry_date||p.exp)}
- return p.lot?openLot(key,p.code,p.lot,p.exp):chooseLot(key,p.code);
-}
-function scanLine(){scan(handleScan)}
+function handleScan(raw){if(!raw)return;const p=parseScan(raw);if(!scanAccepted(p))return;
+  const matches=scanKeys(p,raw).map(codeFor).filter(Boolean),keys=new Set(matches.map(x=>x.key));
+  if(keys.size>1)return alert('Associations contradictoires : vérifiez le GTIN et le catalogue. Aucun comptage ajouté.');
+  const lotMatches=matches.filter(x=>x.type==='LOT');if(new Set(lotMatches.map(x=>x.lot_number)).size>1)return alert('Associations de lots contradictoires. Vérifiez le catalogue.');
+  const actual=lotMatches[0]||matches[0];
+  if(actual&&!allowedProduct(actual.key))return alert('Ce code-barres appartient à un article d’un autre programme. Aucun comptage ajouté.');
+  const candidates=p.gs1?productsFor(SS()).filter(([k,c])=>sameScanCode(c.cip,p.code)):[],key=actual?.key||(p.gs1?(candidates.length===1?candidates[0][0]:''):pickCip(p.code));
+  if(!key){const unknown={...p,code:p.gs1?p.code:p.lot?String(raw):p.code,unknown:true};return SS()?.strict?openArticlePicker(unknown):lineForm(null,unknown)}
+  if(actual?.type==='LOT'){
+   if(p.lot&&p.lot!==actual.lot_number)return alert('Le lot du code scanné ne correspond pas au lot associé.');
+   if(p.exp&&actual.expiry_date&&p.exp!==actual.expiry_date)return alert('La péremption scannée diffère du lot associé. Vérifiez l’emballage et le catalogue.');
+   return openLot(key,actual.code,actual.lot_number,p.exp||actual.expiry_date,false,p);
+  }
+  return p.lot?openLot(key,p.code,p.lot,p.exp,false,p):chooseLot(key,p.code,p);
+ }
+ function scanLine(){scan(handleScan)}
 function manualScanLine(){const raw=prompt('Saisissez le code-barres :');if(raw)handleScan(raw)}
 function createInventoryArticle(){
  const s=SS();if(!s?.strict||s.val||U.r!=='admin')return;
@@ -330,26 +404,28 @@ function chooseLot(key,code='',scanData=null){
  const a=[...m].sort((x,y)=>(x[1]||'9').localeCompare(y[1]||'9'));window._ch={cip:key,code,a,scan:scanData};
  stockSheet(sheetHeader(c.dci,[c.cip?'CIP '+c.cip:'Sans CIP',c.prog,c.unit].filter(Boolean).join(' · '))+`<div class=article-summary><small>Prix de vente du catalogue Neon</small><div class=price-row><b>${fmt(c.prix||0)}</b><span>par ${esc(c.unit||'unité')}</span></div>${counted.length?'<small style="margin:8px 0 0">'+counted.reduce((n,l)=>n+Number(l.q),0)+' '+esc(c.unit)+' déjà comptés · '+fmt(counted.reduce((n,l)=>n+Number(l.q)*num(l.pv),0))+'</small>':''}</div>${scanData?.unknown?'<p class=notice>Code à associer : '+esc(code)+'. Sélectionnez le lot ou ajoutez-le.</p>':''}<div class=article-actions><button onclick="pickLot(-1)">+ Nouveau lot</button><button onclick="barcodeForm(${arg(key)},'',true,'')">+ Code-barres DCI</button></div>${counted.length?'<div class=lot-heading>Lots inventoriés</div>'+counted.map(l=>`<div class=lot-entry><button type=button class=row-main onclick="editCountedLot(${arg(l.id)})"><b>${esc(l.lot||'Sans lot')} · ${esc(l.q)} ${esc(l.u)}</b><small>DLC ${esc(l.exp||'—')} · ${fmt(l.pv||0)}/unité · Modifier</small></button>${l.lot?`<button type=button class=lot-code onclick="barcodeForm(${arg(key)},${arg(l.lot)},true,${arg(l.exp)})">+ Code lot</button>`:''}</div>`).join(''):''}${a.length?'<div class=lot-heading>Autres lots du catalogue</div><div class=lot-list>'+a.map(([k,e],i)=>`<div class=lot-entry><button type=button class=row-main onclick="pickLot(${i})"><b>${esc(k)}</b><small>DLC ${esc(e||'—')} · Compter</small></button><button type=button class=lot-code onclick="barcodeForm(${arg(key)},${arg(k)},true,${arg(e)})">+ Code lot</button></div>`).join('')+'</div>':''}<button class="b alt" onclick="pickLot(-2)">Compter sans lot</button><button class="b secondary" onclick=closeM()>Retour à l’inventaire</button>`);
 }
-function pickLot(i){const{cip,code,a,scan}=window._ch;closeM();i<0?openLot(cip,code,'','',i===-1,scan):openLot(cip,code,a[i][0],a[i][1],false,scan)}
+function pickLot(i){const{cip,code,a,scan}=window._ch;closeM();i<0?openLot(cip,code,'',scan?.exp||'',i===-1,scan):openLot(cip,code,a[i][0],scan?.exp||a[i][1],false,scan)}
 function editCountedLot(id){const scan=window._ch?.scan,code=window._ch?.code;closeM();lineForm(id,scan?.unknown?{...scan,code}:undefined)}
-function openLot(key,code,lot,exp,newLot=false,scanData=null){if(!allowedProduct(key))return alert('Article hors programme.');exp=exp||S.cat[key]?.lots?.[lot]?.exp||'';const m=newLot?null:findLine(SS(),key,lot);closeM();lineForm(m?.id||null,{code,cip:key,lot,exp,newLot,unknown:!!scanData?.unknown})}
+function openLot(key,code,lot,exp,newLot=false,scanData=null){if(!allowedProduct(key))return alert('Article hors programme.');const ref=S.cat[key]?.lots?.[lot]?.exp||'',m=newLot?null:findLine(SS(),key,lot);
+  if(scanData?.gs1&&exp&&[ref,m?.exp].some(e=>e&&e!==exp))return alert('La péremption scannée '+exp+' diffère de la date enregistrée. Vérifiez l’emballage ; ouvrez le lot manuellement pour corriger.');
+  exp=exp||ref;closeM();lineForm(m?.id||null,{code,cip:key,lot,exp,newLot,unknown:!!scanData?.unknown,gs1:!!scanData?.gs1})}
 function selectArticleHtml(s,key){return '<select id=li onchange=fillCip()><option value="">Choisir un article…</option>'+productsFor(s).map(([k,c])=>`<option value="${esc(k)}" ${k===key?'selected':''}>${esc(c.dci)} · ${esc(c.cip||'—')}</option>`).join('')+'</select>'}
 function strictLineForm(s,l,p,key,c,id){
  if(!key)return openArticlePicker(p.unknown?p:null);
- const price=l?num(l.pv??c.prix):num(c.prix),association=p.unknown?(p.lot?'LOT':'PRODUCT'):'';
+ const price=l?num(l.pv??c.prix):num(c.prix),association=p.unknown?(p.gs1?'PRODUCT':p.lot?'LOT':'PRODUCT'):'';
  stockSheet(sheetHeader(l?'Modifier le lot':p.newLot?'Ajouter un lot':'Compter un article',c.dci||l?.name||'')+
- `<div class=article-summary><small>${l?'Prix unitaire enregistré':'Prix de vente du District'}</small><div class=price-row><b>${fmt(price)}</b><span>par ${esc(l?.u||c.unit||'unité')}</span></div>${l&&price!==num(c.prix)?'<small style="margin-top:7px">Prix actuel du catalogue : '+fmt(c.prix)+'</small>':''}</div><input type=hidden id=li value="${esc(key)}"><input type=hidden id=lnm value="${esc(l?.name||c.dci)}"><input type=hidden id=lpg value="${esc(l?.p||c.prog||s.prog)}"><input type=hidden id=lu value="${esc(l?.u||c.unit)}"><input type=hidden id=lpv value="${price}"><div class=sheet-fields><label for=ll>Numéro de lot ${p.newLot?'*':''}</label><input id=ll list=dll maxlength=120 value="${esc(p.lot||'')}" onchange=fillLot() ${p.newLot?'required':''} placeholder="N° du lot"><datalist id=dll>${lots(key).map(([k])=>`<option value="${esc(k)}">`).join('')}</datalist><label for=le>Date de péremption</label><input id=le type=date value="${esc(p.exp||'')}"><label for=lq>Quantité comptée (${esc(l?.u||c.unit||'unité')}) *</label><input id=lq type=number min=0 step=any inputmode=decimal placeholder="0 si aucun stock" value="${l?esc(l.q):''}" oninput=updateLineValue()><div class=count-value><span>Valeur du comptage</span><b id=line-value>${fmt(price*(l?num(l.q):0))}</b></div></div><div class=code-chooser><button type=button onclick="setLineCodeType('PRODUCT')">+ Code-barres DCI</button><button type=button onclick="setLineCodeType('LOT')">+ Code-barres lot</button></div><div id=line-code-box ${association?'':'hidden'}><label id=line-code-label>Code-barres ${association==='LOT'?'de ce lot':'de la DCI'}</label><div class=form-inline><input id=lc maxlength=120 value="${esc(p.code||'')}" placeholder="Saisir ou scanner"><button type=button onclick="scanInto('lc')">Scanner</button></div><button type=button class=outline-action onclick="setLineCodeType('')">Ne pas associer de nouveau code</button></div><input type=hidden id=ltype value="${association}"><button class=b onclick="saveLine(${arg(id||'')})">Enregistrer le comptage</button>${l&&!l.ol?`<button class="b alt" style="color:#a52626;border-color:#e3b5b5" onclick="delLine(${arg(id)})">Supprimer ce comptage</button>`:''}<button class="b alt" onclick="chooseLot(${arg(key)},'')">Retour à la fiche article</button>`);
+ `<div class=article-summary><small>${l?'Prix unitaire enregistré':'Prix de vente du District'}</small><div class=price-row><b>${fmt(price)}</b><span>par ${esc(l?.u||c.unit||'unité')}</span></div>${l&&price!==num(c.prix)?'<small style="margin-top:7px">Prix actuel du catalogue : '+fmt(c.prix)+'</small>':''}</div><input type=hidden id=li value="${esc(key)}"><input type=hidden id=lnm value="${esc(l?.name||c.dci)}"><input type=hidden id=lpg value="${esc(l?.p||c.prog||s.prog)}"><input type=hidden id=lu value="${esc(l?.u||c.unit)}"><input type=hidden id=lpv value="${price}"><div class=sheet-fields><label for=ll>Numéro de lot ${p.newLot?'*':''}</label><input id=ll list=dll maxlength=120 value="${esc(p.lot||'')}" onchange=fillLot() ${p.newLot?'required':''} placeholder="N° du lot"><datalist id=dll>${lots(key).map(([k])=>`<option value="${esc(k)}">`).join('')}</datalist><label for=le>Date de péremption</label><input id=le type=date value="${esc(p.exp||'')}"><label for=lq>Quantité comptée (${esc(l?.u||c.unit||'unité')}) *</label><input id=lq type=number min=0 step=any inputmode=decimal placeholder="0 si aucun stock" value="${l?esc(l.q):''}" oninput=updateLineValue()><div class=count-value><span>Valeur du comptage</span><b id=line-value>${fmt(price*(l?num(l.q):0))}</b></div></div><div class=code-chooser><button type=button onclick="setLineCodeType('PRODUCT')">+ Code-barres DCI</button><button type=button onclick="setLineCodeType('LOT')">+ Code-barres lot</button></div><div id=line-code-box ${association?'':'hidden'}><label id=line-code-label>Code-barres ${association==='LOT'?'de ce lot':'de la DCI'}</label><div class=form-inline><input id=lc maxlength=120 data-gs1="${p.gs1?'1':''}" oninput="this.dataset.gs1=''" value="${esc(p.code||'')}" placeholder="Saisir ou scanner"><button type=button onclick="scanInto('lc')">Scanner</button></div><button type=button class=outline-action onclick="setLineCodeType('')">Ne pas associer de nouveau code</button></div><input type=hidden id=ltype value="${association}"><button class=b onclick="saveLine(${arg(id||'')})">Enregistrer le comptage</button>${l&&!l.ol?`<button class="b alt" style="color:#a52626;border-color:#e3b5b5" onclick="delLine(${arg(id)})">Supprimer ce comptage</button>`:''}<button class="b alt" onclick="chooseLot(${arg(key)},'')">Retour à la fiche article</button>`);
  // Ne pas ouvrir automatiquement le clavier : prix et actions restent visibles.
 }
 function updateLineValue(){const el=$('#line-value');if(el)el.textContent=fmt(num($('#lpv').value)*Math.max(0,num($('#lq').value)))}
 function setLineCodeType(type){
  const box=$('#line-code-box');if(!box)return;
- $('#ltype').value=type;box.hidden=!type;$('#line-code-label').textContent=type==='LOT'?'Code-barres de ce lot':'Code-barres de la DCI';if(type)$('#lc').focus();
+ const input=$('#lc');if(input?.dataset.gs1&&$('#ltype').value!==type){input.value='';input.dataset.gs1=''}$('#ltype').value=type;box.hidden=!type;$('#line-code-label').textContent=type==='LOT'?'Code-barres de ce lot':'Code-barres de la DCI';if(type)$('#lc').focus();
 }
-function lineForm(id,pre){const s=SS();if(s.val)return;const l=id?s.lines.find(x=>x.id==id):null,p=l?{...pre,code:pre?.unknown?pre.code:l.code,lot:l.lot,exp:l.exp}:pre||{},key=l?l.ic:p.cip||'',c=S.cat[key]||{},ro=l&&l.ol?'readonly':'';
+function lineForm(id,pre){const s=SS();if(s.val)return;const l=id?s.lines.find(x=>x.id==id):null,p=l?{...pre,code:pre?.unknown?pre.code:l.code,lot:l.lot,exp:pre?.gs1&&pre.exp?pre.exp:l.exp}:pre||{},key=l?l.ic:p.cip||'',c=S.cat[key]||{},ro=l&&l.ol?'readonly':'';
  if(key&&!allowedProduct(key)&&!l)return alert('Article hors programme.');
  if(s.strict)return strictLineForm(s,l,p,key,c,id);
- modal(`<h3>${l?'Modifier le comptage':p.newLot?'Ajouter un lot':'Compter un article'}</h3><label>Article du programme ${esc(s.prog)}</label>${s.strict?selectArticleHtml(s,key):`<input id=li list=dl value="${esc(key)}" onchange=fillCip() ${ro}><datalist id=dl>${productsFor(s).map(([k,x])=>`<option value="${esc(k)}">${esc(x.dci)}</option>`).join('')}</datalist>`}<label>DCI</label><input id=lnm value="${esc(l?l.name:c.dci)}" ${s.strict||c.districtId?'readonly':''}><div class=g><div><label>Programme</label><input id=lpg value="${esc(l?l.p:c.prog||s.prog)}" readonly></div><div><label>Unité</label><input id=lu value="${esc(l?l.u:c.unit)}" ${s.strict||c.districtId?'readonly':''}></div><div><label>N° de lot ${p.newLot?'*':''}</label><input id=ll list=dll value="${esc(p.lot)}" onchange=fillLot() ${ro} ${p.newLot?'required':''}><datalist id=dll>${lots(key).map(([k])=>`<option value="${esc(k)}">`).join('')}</datalist></div><div><label>Date de péremption</label><input id=le type=date value="${esc(p.exp)}" ${ro}></div></div><label>Prix de vente (FCFA)</label><input id=lpv type=number inputmode=decimal value="${l?l.pv??'':c.prix??''}" ${s.strict||c.districtId?'readonly':''}><label>Quantité comptée *</label><input id=lq type=number inputmode=decimal min=0 step=any value="${l?l.q:''}"><details ${p.unknown?'open':''}><summary>Associer un code-barres (facultatif)</summary><label>Code-barres / QR</label><div class=form-inline><input id=lc value="${esc(p.code||'')}" placeholder="Saisir ou scanner"><button type=button onclick="scanInto('lc')">Scanner</button></div><label>Association</label><select id=ltype><option value="">Ne pas créer d’association</option><option value="PRODUCT" ${p.unknown&&!p.lot?'selected':''}>DCI / Article</option><option value="LOT" ${p.unknown&&p.lot?'selected':''}>Lot de cet article</option></select><small>Choisissez DCI pour un code commun à tous les lots, ou Lot pour un code propre à ce lot.</small></details><button class=b onclick="saveLine(${arg(id||'')})">Enregistrer le comptage</button>${l&&!l.ol?`<button class="b secondary" onclick="delLine(${arg(id)})">Supprimer cette ligne</button>`:''}<button class="b alt" onclick=closeM()>Annuler</button>`);
+ modal(`<h3>${l?'Modifier le comptage':p.newLot?'Ajouter un lot':'Compter un article'}</h3><label>Article du programme ${esc(s.prog)}</label>${s.strict?selectArticleHtml(s,key):`<input id=li list=dl value="${esc(key)}" onchange=fillCip() ${ro}><datalist id=dl>${productsFor(s).map(([k,x])=>`<option value="${esc(k)}">${esc(x.dci)}</option>`).join('')}</datalist>`}<label>DCI</label><input id=lnm value="${esc(l?l.name:c.dci)}" ${s.strict||c.districtId?'readonly':''}><div class=g><div><label>Programme</label><input id=lpg value="${esc(l?l.p:c.prog||s.prog)}" readonly></div><div><label>Unité</label><input id=lu value="${esc(l?l.u:c.unit)}" ${s.strict||c.districtId?'readonly':''}></div><div><label>N° de lot ${p.newLot?'*':''}</label><input id=ll list=dll value="${esc(p.lot)}" onchange=fillLot() ${ro} ${p.newLot?'required':''}><datalist id=dll>${lots(key).map(([k])=>`<option value="${esc(k)}">`).join('')}</datalist></div><div><label>Date de péremption</label><input id=le type=date value="${esc(p.exp)}" ${ro}></div></div><label>Prix de vente (FCFA)</label><input id=lpv type=number inputmode=decimal value="${l?l.pv??'':c.prix??''}" ${s.strict||c.districtId?'readonly':''}><label>Quantité comptée *</label><input id=lq type=number inputmode=decimal min=0 step=any value="${l?l.q:''}"><details ${p.unknown?'open':''}><summary>Associer un code-barres (facultatif)</summary><label>Code-barres / QR</label><div class=form-inline><input id=lc data-gs1="${p.gs1?'1':''}" oninput="this.dataset.gs1=''" value="${esc(p.code||'')}" placeholder="Saisir ou scanner"><button type=button onclick="scanInto('lc')">Scanner</button></div><label>Association</label><select id=ltype onchange="if(document.getElementById('lc').dataset.gs1){document.getElementById('lc').value='';document.getElementById('lc').dataset.gs1=''}"><option value="">Ne pas créer d’association</option><option value="PRODUCT" ${p.unknown&&(p.gs1||!p.lot)?'selected':''}>DCI / Article</option><option value="LOT" ${p.unknown&&!p.gs1&&p.lot?'selected':''}>Lot de cet article</option></select><small>Choisissez DCI pour un code commun à tous les lots, ou Lot pour un code propre à ce lot.</small></details><button class=b onclick="saveLine(${arg(id||'')})">Enregistrer le comptage</button>${l&&!l.ol?`<button class="b secondary" onclick="delLine(${arg(id)})">Supprimer cette ligne</button>`:''}<button class="b alt" onclick=closeM()>Annuler</button>`);
  if(s.strict&&key&&l)$('#li').disabled=true;
  if(p.newLot)$('#ll').focus();else if(key)$('#lq').focus();
 }
@@ -413,11 +489,11 @@ function barcodeForm(key,prelot='',fromArticle=false,preexp=''){
  const centralExpiry=c.lots?.[prelot]?.exp||'',pending=window._ch?.cip===key&&window._ch?.scan?.unknown?window._ch.code:'';
  barcodeContext={key,prelot,fromArticle};
  const html=sheetHeader(fromArticle?(prelot?'Ajouter un code au lot':'Ajouter un code à la DCI'):'Codes-barres',c.dci+(prelot?' · Lot '+prelot:''),fromArticle?'returnToArticle()':'closeM()')+
- `<div class=article-summary><small>Article</small><div class=price-row><b style="font-size:16px">${esc(c.dci)}</b><span>${fmt(c.prix||0)}</span></div></div>${known.length?'<div class=lot-heading>Codes déjà associés</div>'+known.map(x=>`<div class=rw><span>${esc(x.code)}</span><small>${x.type==='LOT'?'Lot '+esc(x.lot_number):'DCI'}</small></div>`).join(''):''}<label for=bcnew>Nouveau code-barres</label><div class=form-inline><input id=bcnew maxlength=120 placeholder="Saisir ou scanner" value="${esc(fromArticle?pending:'')}"><button type=button onclick="scanInto('bcnew')">Scanner</button></div>${fromArticle?`<input type=hidden id=bctype value="${type}">`:`<label>Type d’association</label><select id=bctype onchange=barcodeTypeChanged()><option value=PRODUCT>DCI / Article</option><option value=LOT ${prelot?'selected':''}>Lot de cet article</option></select>`}<div id=bclotbox ${prelot?'':'hidden'}><label>Numéro de lot</label><input id=bclot maxlength=120 list=bclots value="${esc(prelot)}" onchange="barcodeLotChanged(${arg(key)})" ${fromArticle?'readonly':''}><datalist id=bclots>${lots(key).map(([k])=>`<option value="${esc(k)}">`).join('')}</datalist><label>Date de péremption de référence</label><input type=date id=bcexp value="${esc(centralExpiry||preexp||'')}" ${fromArticle&&centralExpiry?'readonly':''}>${preexp&&centralExpiry&&preexp!==centralExpiry?'<p class=notice>Le lot de référence utilise la DLC '+esc(centralExpiry)+'. La DLC observée reste dans le comptage.</p>':''}</div><button class=b onclick="saveBarcode(${arg(key)})">Enregistrer le code-barres</button><button class="b alt" onclick="${fromArticle?'returnToArticle()':'closeM()'}">${fromArticle?'Retour à la fiche article':'Fermer'}</button>`;
+ `<div class=article-summary><small>Article</small><div class=price-row><b style="font-size:16px">${esc(c.dci)}</b><span>${fmt(c.prix||0)}</span></div></div>${known.length?'<div class=lot-heading>Codes déjà associés</div>'+known.map(x=>`<div class=rw><span>${esc(x.code)}</span><small>${x.type==='LOT'?'Lot '+esc(x.lot_number):'DCI'}</small></div>`).join(''):''}<label for=bcnew>Nouveau code-barres</label><div class=form-inline><input id=bcnew maxlength=120 oninput="this.dataset.gs1=''" placeholder="Saisir ou scanner" value="${esc(fromArticle?pending:'')}"><button type=button onclick="scanInto('bcnew')">Scanner</button></div>${fromArticle?`<input type=hidden id=bctype value="${type}">`:`<label>Type d’association</label><select id=bctype onchange=barcodeTypeChanged()><option value=PRODUCT>DCI / Article</option><option value=LOT ${prelot?'selected':''}>Lot de cet article</option></select>`}<div id=bclotbox ${prelot?'':'hidden'}><label>Numéro de lot</label><input id=bclot maxlength=120 list=bclots value="${esc(prelot)}" onchange="barcodeLotChanged(${arg(key)})" ${fromArticle?'readonly':''}><datalist id=bclots>${lots(key).map(([k])=>`<option value="${esc(k)}">`).join('')}</datalist><label>Date de péremption de référence</label><input type=date id=bcexp value="${esc(centralExpiry||preexp||'')}" ${fromArticle&&centralExpiry?'readonly':''}>${preexp&&centralExpiry&&preexp!==centralExpiry?'<p class=notice>Le lot de référence utilise la DLC '+esc(centralExpiry)+'. La DLC observée reste dans le comptage.</p>':''}</div><button class=b onclick="saveBarcode(${arg(key)})">Enregistrer le code-barres</button><button class="b alt" onclick="${fromArticle?'returnToArticle()':'closeM()'}">${fromArticle?'Retour à la fiche article':'Fermer'}</button>`;
  stockSheet(html);
 }
 function returnToArticle(){const ctx=barcodeContext;closeM();if(ctx?.fromArticle&&view==='s'&&!SS()?.val)chooseLot(ctx.key,'')}
-function barcodeTypeChanged(){$('#bclotbox').hidden=$('#bctype').value!=='LOT'}
+function barcodeTypeChanged(){const input=$('#bcnew');if(input?.dataset.gs1){input.value='';input.dataset.gs1=''}$('#bclotbox').hidden=$('#bctype').value!=='LOT'}
 function barcodeLotChanged(key){const lot=S.cat[key]?.lots?.[$('#bclot').value.trim()];if(lot)$('#bcexp').value=lot.exp||''}
 function saveBarcode(key){try{registerBarcode(key,$('#bcnew').value,$('#bctype').value,$('#bclot').value.trim(),$('#bcexp').value);save();const back=barcodeContext?.fromArticle;closeM();R();if(back)chooseLot(key,'');else alert('Code-barres enregistré sur cet appareil. Synchronisez pour le partager avec le District.')}catch(e){alert(e.message)}}
 
@@ -431,12 +507,26 @@ async function scan(cb){
  try{st=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});$('#vd').srcObject=st;const d=new BarcodeDetector({formats:['data_matrix','qr_code','ean_13','ean_8','upc_a','code_128','code_39','itf']});tm=setInterval(async()=>{try{const r=await d.detect($('#vd'));if(r.length){const v=r[0].rawValue;stopScan();cb(v)}}catch(e){}},250)}
  catch(e){stopScan();cb(prompt('Caméra indisponible. Saisir le code-barres :')||'')}
 }
-function scanInto(id){scan(raw=>{if(!raw)return;const input=$('#'+id);if(!input)return;const p=parseScan(raw);if(id==='bcnew'&&p.lot&&barcodeContext?.fromArticle&&barcodeContext.prelot&&p.lot!==barcodeContext.prelot)return alert('Le lot du code scanné ne correspond pas au lot choisi.');input.value=raw;
- if(id==='bcnew'&&p.lot&&!barcodeContext?.fromArticle){$('#bctype').value='LOT';barcodeTypeChanged();$('#bclot').value=p.lot;if(p.exp)$('#bcexp').value=p.exp}
- if(id==='lc'&&p.lot&&(!$('#line-code-box')||$('#ltype').value==='LOT')){$('#ll').value=p.lot;if(p.exp)$('#le').value=p.exp;$('#ltype').value='LOT';if($('#line-code-box'))setLineCodeType('LOT')}
-})}
-
-/* Synchronisation serveur local */
+function scanInto(id){scan(raw=>{if(!raw)return;const input=$('#'+id);if(!input)return;const p=parseScan(raw);if(!scanAccepted(p))return;
+  if(p.gs1){
+   const key=id==='bcnew'?barcodeContext?.key:$('#li')?.value,type=id==='bcnew'?$('#bctype').value:$('#ltype').value;
+   const owners=scanKeys(p,raw).map(codeFor).filter(Boolean);
+   if(key&&owners.some(x=>x.key!==key))return alert('Ce GTIN ou ce lot appartient à un autre article.');
+   const existingLot=id==='bcnew'?$('#bclot')?.value:$('#ll')?.value;
+   const expiry=id==='bcnew'?$('#bcexp'):$('#le');
+   if(type==='LOT'&&!p.lot)return alert('Ce DataMatrix ne contient pas de numéro de lot.');
+   if(p.lot&&existingLot&&p.lot!==existingLot)return alert('Le lot du DataMatrix diffère du lot sélectionné.');
+   if(p.exp&&expiry?.value&&expiry.value!==p.exp)return alert('La péremption du DataMatrix diffère de la date renseignée.');
+   // GTIN sur la DCI ; clé stable GTIN + lot pour une association LOT explicite.
+   input.value=type==='LOT'?p.lotCode:p.code;input.dataset.gs1='1';
+   if(id==='lc'){if(p.lot)$('#ll').value=p.lot;if(p.exp)$('#le').value=p.exp}
+   if(id==='bcnew'&&type==='LOT'){if(p.lot)$('#bclot').value=p.lot;if(p.exp)$('#bcexp').value=p.exp}
+   return;
+  }
+  input.value=raw;input.dataset.gs1='';
+ })}
+ 
+ /* Synchronisation serveur local */
 function scanSrv(){if(U.r!='admin'&&S.server){return syncAll()}scan(v=>{if(v&&/^https?:\/\//.test(v)){S.server=v.replace(/\/+$/,'');save();alert('Serveur mSupply : '+S.server)}else if(v)alert('QR non valide (URL attendue)')})}
 /* Transmission explicite au district, indépendante du serveur local mSupply. */
 async function districtAPI(path,body,token){
