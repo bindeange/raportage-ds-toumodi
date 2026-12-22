@@ -1,6 +1,7 @@
 const {chromium}=require('playwright-core');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
+const body='0345312000011',gtin=body+String((10-[...body].reduce((v,n,i)=>v+Number(n)*(i%2===0?3:1),0)%10)%10);
 const invite='INVDS1:192.168.10.2:9000:'+'A'.repeat(43);
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||chromium.executablePath(),args:['--no-sandbox']});
@@ -30,9 +31,9 @@ const invite='INVDS1:192.168.10.2:9000:'+'A'.repeat(43);
     return JSON.parse(answer);
    }
   });
-  await page.addInitScript(({name,role})=>{
+  await page.addInitScript(({name,role,gtin})=>{
    if(!localStorage.getItem('inv')){
-    localStorage.setItem('inv',JSON.stringify({users:[{n:name,r:'admin'}],progs:['CMU'],units:['Boîte'],prods:{},sess:[],server:'',str:[{id:'S1',nom:'CSU FICTIF'}],cat:role==='host'?{C1:{cip:'0001',dci:'Produit fictif',prog:'CMU',unit:'Boîte',prix:75,lots:{}}}: {}}));
+    localStorage.setItem('inv',JSON.stringify({users:[{n:name,r:'admin'}],progs:['CMU'],units:['Boîte'],prods:{},sess:[],server:'',str:[{id:'S1',nom:'CSU FICTIF'}],cat:role==='host'?{C1:{cip:gtin,dci:'Produit fictif',prog:'CMU',unit:'Boîte',prix:75,lots:{}}}: {}}));
     sessionStorage.setItem('u',name);
    }
    window.mockReplies=new Map();
@@ -42,14 +43,13 @@ const invite='INVDS1:192.168.10.2:9000:'+'A'.repeat(43);
     lanSend(id,code,req){reply(id,window.mockLan('send',code,req))},
     lanReply(id,body){const fn=window.mockReplies.get(id);window.mockReplies.delete(id);fn?.(body)}
    };
-  },{name,role});
+  },{name,role,gtin});
   await page.goto('https://fixture.test/inventaire/mobile.html');return page;
  };
  const click=(p,name)=>p.getByRole('button',{name,exact:true}).click();
  const add=async(p,lot,qty)=>{
-  await click(p,'Ajouter article');
-  await p.locator('.picker-row').filter({hasText:'Produit fictif'}).click();
-  await p.locator('#collab-lot').fill(lot);await p.locator('#collab-exp').fill('2028-04-30');await p.locator('#collab-qty').fill(String(qty));
+  await p.evaluate(raw=>{window.InventaireAndroid.scanBarcode=()=>window.nativeBarcodeResult(raw);InvCollab.scanProduct()},']d2\x1d01'+gtin+'10'+lot+'\x1d17280430');
+  assert.equal(await p.locator('#collab-lot').inputValue(),lot);assert.equal(await p.locator('#collab-exp').inputValue(),'2028-04-30');await p.locator('#collab-qty').fill(String(qty));
   await click(p,'Enregistrer');
  };
  host=await setup('Hôte','host');const guest=await setup('Agent','guest');

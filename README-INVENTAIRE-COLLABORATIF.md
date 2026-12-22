@@ -26,3 +26,30 @@ CI construit un APK non signé pour le package ci.toumodi.inventaireds.unified e
 `INVENTAIRE_KEYSTORE=/chemin/cle.p12 INVENTAIRE_KS_PASSWORD=... bash android-inventaire/build.sh`
 
 Ne publier que l'APK vérifié avec apksigner. Les futures mises à jour doivent conserver ce package et cette même clé, et incrémenter versionCode. Le lien historique vers 4.0 est conservé jusqu'à validation complète du transfert.
+
+
+## Inventaire DS 4.2 — lecture GS1 DataMatrix
+
+Le bouton flottant **Scanner** utilise le lecteur natif ZXing embarqué, sans Internet.
+Le GTIN (01) est identifié par sa clé de contrôle, le lot (10) et la péremption (17)
+préremplissent la fiche de comptage ; le numéro de série (21) est lu mais n'est pas utilisé
+pour identifier le produit ou le lot. Si le GTIN est inconnu, sélectionner la DCI du
+programme puis confirmer l'association **DCI / Article** en mode individuel. Les scans
+suivants de boîtes du même produit utilisent cette association, même pour un autre lot.
+Le comptage collaboratif utilise le catalogue partagé par l'hôte ; un GTIN inconnu peut
+être rapproché d'une DCI pour la saisie, mais son association permanente doit être faite
+en mode individuel avant une nouvelle session.
+
+Les chaînes GS1 à séparateurs ASCII 29 et les identifiants imprimés entre parenthèses
+sont reconnus. Les dates invalides, les GTIN erronés et les conflits de référence
+sont signalés. Un ancien jour 00 nécessite confirmation du dernier jour du mois.
+Les DataMatrix propriétaires et les champs GS1 non pris en charge nécessitent une
+saisie manuelle ; aucun lot ou date n'est déduit au hasard. Le scanner et les boutons
+flottants existants restent accessibles. Les années à deux chiffres sont interprétées
+dans la période 2000–2099.
+
+Les tests simulent deux lots, une nouvelle série d'un lot existant, des dates
+incohérentes et la transmission collaborative. Tester également en mode avion
+sur téléphone avec des boîtes réelles avant de diffuser l'APK 4.2. Pour une mise à jour
+de 4.1, conserver le package unifié et la clé permanente d'origine (versionCode 6).
+Ne pas désinstaller l'application existante pour contourner une erreur de signature.
