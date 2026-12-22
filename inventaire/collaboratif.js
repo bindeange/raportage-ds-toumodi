@@ -105,7 +105,7 @@ const InvCollab = (() => {
    const d=S.codeDetails[code];catalog[key].codes.push([code,d?.lot_number||'',d?.expiry_date||'']);
   }
   if(!Object.keys(catalog).length)return alert('Aucun article dans ce programme.');
-  await openHost({id:fresh(),meta:{name:s.name,date:s.date,str:s.str,structureName:s.structureName,prog:s.prog,user:U.n},catalog,state:{seq:0,rows:{},acks:{},closed:false}});
+  await openHost({id:fresh(),accountQuote:s.accountQuote,meta:{name:s.name,date:s.date,str:s.str,structureName:s.structureName,prog:s.prog,user:U.n},catalog,state:{seq:0,rows:{},acks:{},closed:false}});
  }
  async function openHost(h){
   if(busy)return;clear();busy=true;
@@ -182,7 +182,7 @@ const InvCollab = (() => {
   const rows=[...room.rows.values()].sort((a,b)=>room.catalog[a.product].name.localeCompare(room.catalog[b.product].name,'fr')||a.lot.localeCompare(b.lot));
   const meta=room.meta;
   app.innerHTML='<header class=stock-header><button type=button aria-label="Retour" onclick="InvCollab.leave()">←</button><div><b>Inventaire collaboratif</b><small>'+esc(meta.structureName)+' · '+esc(meta.prog)+'</small></div><span class=tag>'+(room.closed?'Clôturé':online?'Réseau local':'Hôte indisponible')+'</span></header>'+
-   '<main class=stock-screen><section class=stock-overview><h2>'+esc(meta.name)+'</h2><p>'+rows.length+' lot(s) · '+new Set(rows.map(l=>l.product)).size+' article(s)</p>'+(role==='host'?'<button class="b alt" onclick="InvCollab.showInvite()">Afficher le QR code</button>':'')+
+   '<main class=stock-screen><section class=stock-overview><h2>'+esc(meta.name)+'</h2><p>'+rows.length+' lot(s) · '+new Set(rows.map(l=>l.product)).size+' article(s)</p>'+ (role==='host'?accountPanel({...meta,strict:true,accountQuote:host.accountQuote},rows.reduce((a,l)=>a+l.qty*room.catalog[l.product].price,0),true):'')+(role==='host'?'<button class="b alt" onclick="InvCollab.showInvite()">Afficher le QR code</button>':'')+
    (pending?'<p role=status>Une saisie attend la confirmation de l’hôte.</p>':'')+'</section><h3>Lots comptés</h3>'+
    (rows.map(l=>'<button type=button class=counted-card '+(room.closed?'disabled':'onclick="InvCollab.edit('+arg(l.product)+','+arg(l.lot)+')"')+'><div class=head><b>'+esc(room.catalog[l.product].name)+'</b><b>'+esc(l.qty)+' '+esc(room.catalog[l.product].unit)+'</b></div><div class=sub>'+esc(l.lot||'Sans lot')+' · DLC '+esc(l.exp||'—')+' · '+esc(l.by)+'</div></button>').join('')||'<p>Aucun comptage enregistré.</p>')+'</main>'+
    (room.closed?'':'<div class=stock-dock role=group aria-label="Actions flottantes de l’inventaire">'+dockButton('scan','Scanner','InvCollab.scanProduct()')+
@@ -245,14 +245,14 @@ const InvCollab = (() => {
   const {meta,catalog,state}=h;
   const lines=Object.values(state.rows).map(r=>{const c=catalog[r.product];return {id:r.id,ic:r.product,productId:c.districtId,name:c.name,p:meta.prog,u:c.unit,lot:r.lot,exp:r.exp,q:r.qty,pv:c.price,by:r.by};});
   const entry={...meta,id:h.id,lines,strict:true,syncRevision:null,sy:0,val:1};
-  freeze(entry);S.sess.unshift(entry);
+  if(isRec(entry)){entry.accountQuote=h.accountQuote;entry.accountPending=true;}freeze(entry);S.sess.unshift(entry);
   try{save();}catch(e){S.sess.shift();throw e}
  }
  function finish(){
   if(role!=='host'||!room.rows.size||!confirm('Clôturer l’inventaire collaboratif ? Vérifiez que tous les participants ont reçu confirmation de leurs saisies. Le résultat restera sur cet appareil.'))return;
   try{const state={...host.state,closed:true,seq:host.state.seq+1};storeHost({...host,state});host.state=state;
    archive(host);closeM();refresh(snapshot(host,room.seq));
-   alert('Inventaire clôturé et archivé sur l’hôte. Aucun envoi au District.');
+   if(isRec(host.meta)){const id=host.id;clear();go('s',id);accountFinalizeDialog(SS());}else alert('Inventaire clôturé et archivé sur l’hôte. Aucun envoi au District.');
   }catch{if(host?.state.closed){refresh(snapshot(host,room.seq));alert('Session clôturée, mais l’archive n’a pas pu être créée. Utilisez « Retrouver le dernier inventaire clôturé ».');}else alert('Clôture non enregistrée.');}
  }
  return {enabled,menu,chooseScanned,collaborationMenu,seed,start,resume,recoverClosed,joinDialog,scanInvite,join,showInvite,leave,render,picker,drawPicker,edit,scanProduct,finish,apply,snapshot,lotKey,clear};

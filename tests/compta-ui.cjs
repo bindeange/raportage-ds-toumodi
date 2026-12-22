@@ -11,7 +11,7 @@ const people=[{id:'9',role:'ADMIN',nom_entite:'District'},{id:'1',role:'USER',no
   const page=await browser.newPage({viewport:{width:1366,height:870}});
   page.setDefaultTimeout(8000);
   page.on('pageerror',e=>{console.error(e);errors.push(e.message)});
-  page.on('dialog',async d=>{errors.push(d.message());await d.dismiss()});
+  page.on('dialog',async d=>{if(d.type()==='prompt'&&d.message().includes('Motif des modifications'))await d.accept('Test correction UI');else{errors.push(d.message());await d.dismiss()}});
   await page.route('**/*',async route=>{
    const r=route.request(),url=new URL(r.url()),p=url.pathname;
    if(p==='/api/clinical/bootstrap')return route.fulfill({json:{ok:true,structures:people}});
@@ -30,7 +30,8 @@ const people=[{id:'9',role:'ADMIN',nom_entite:'District'},{id:'1',role:'USER',no
   await page.waitForSelector('#tables table');await page.selectOption('#year','2025');
   await page.waitForFunction(()=>!document.getElementById('results').hidden);
   if(actor.role==='ADMIN'){
-   await page.selectOption('#entity','1');await page.waitForFunction(()=>document.querySelector('#tables').innerText.includes('Médicaments'));
+   await page.selectOption('#entity','1');await page.waitForSelector('#recon-edit');
+   await page.click('#recon-edit');await page.waitForSelector('#recon-save');await page.click('#recon-cancel');
    await page.click('a[href="#valeurs"]');await page.waitForSelector('#tables button');await page.click('#tables button');
    await page.selectOption('#scope','MI');await page.fill('#note','Test de révision');await page.click('#valueForm button.p');
    await page.waitForFunction(()=>document.querySelector('#tables').innerText.includes('Test de révision'));
@@ -40,10 +41,9 @@ const people=[{id:'9',role:'ADMIN',nom_entite:'District'},{id:'1',role:'USER',no
    const pending=page.waitForEvent('download');await page.click('#export');const file=await pending;assert.ok(fs.statSync(await file.path()).size>500);
   }else{
    assert.equal(await page.locator('[data-admin]:visible').count(),0);
-   await page.click('a[href="#journal"]');await page.waitForSelector('#tables h3');
-   await page.waitForFunction(()=>document.querySelector('#title').textContent.startsWith('Commandes'));
+   await page.waitForFunction(()=>document.querySelector('#title').textContent.startsWith('Suivi stock'));
    const rows=await page.innerText('#tables');
-   assert.equal(rows.includes('BC-1'),actor.id==='1');assert.ok(!rows.includes('VENTE-TEST'));
+   assert.ok(rows.includes('Inventaire physique'));assert.ok(!rows.includes('VENTE-TEST'));assert.ok(!rows.includes('BC-1'));
    assert.equal(await page.locator('#tables button').count(),0);
   }
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));

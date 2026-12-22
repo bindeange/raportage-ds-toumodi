@@ -150,3 +150,16 @@ assert.throws(()=>apply(h,fail,()=>{throw Error('disque plein')}),/disque plein/
 assert.equal(h.state.seq,4);
 assert.ok(!h.state.acks[fail.id]);
 console.log('Collaboration fictive : deux lots distincts, concurrence, relance idempotente et erreur de persistance vérifiées');
+
+// Affichage du rapprochement : convention mobile théorique - compté et absence de solde.
+vm.runInContext(`{
+ const old=S;try{
+  S={...S,districtLocalUser:U.n,districtAccountId:'9',districtRole:'ADMIN',districtStructureKeys:['s'],str:[{id:'s',districtId:'2',nom:'Centre fictif'}],accountQuotes:{'2:2025-03-01':{balance:1000000,at:'2025-03-01T10:00:00Z'}}};
+  const s={strict:true,prog:'Recouvrables',str:'s',date:'2025-03-01'};
+  if(!accountPanel(s,950000).includes(signedFcfa(50000)))throw Error('Différence provisoire incorrecte');
+  if(accountPanel({...s,prog:'CMU'},950000)!=='')throw Error('Solde CMU indûment affiché');
+  S.accountQuotes={};
+  if(!accountPanel(s,950000).includes('Non synchronisé'))throw Error('Solde absent assimilé à zéro');
+ }finally{S=old}
+}`,ctx);
+console.log('Entête Recouvrables fictif, signe du reste à compter et solde absent vérifiés.');

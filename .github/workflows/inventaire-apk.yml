@@ -23,9 +23,9 @@ jobs:
       - run: bash android-inventaire/build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: Inventaire-4.2-candidat-non-signe
+          name: Inventaire-4.3-candidat-non-signe
           path: |
-            Inventaire-DS-4.2-unsigned.apk
+            Inventaire-DS-4.3-unsigned.apk
             apksigner.jar
           if-no-files-found: error
   interface:
