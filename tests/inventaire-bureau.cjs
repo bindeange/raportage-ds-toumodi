@@ -42,7 +42,7 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
   if(path==='/api/inventory/apk'){assert.equal(r.request().headers().authorization,'Bearer test');return r.fulfill({body:Buffer.from('apk-test'),contentType:'application/vnd.android.package-archive'});}
   if(path.startsWith('/api/'))return r.fulfill({json:{ok:true,...mock[path.slice(5)]}});
   const name=path.split('/').pop()||'index.html';
-  if(!['index.html','bureau.css','bureau.js','xlsx.min.js','mobile.html','bureau.webmanifest'].includes(name))return r.abort();
+  if(!['index.html','bureau.css','bureau.js','xlsx.min.js','mobile.html','bureau.webmanifest','apk-installation.svg'].includes(name))return r.abort();
   return r.fulfill({path:'inventaire/'+name});
  });
  await page.goto('https://district.test/inventaire/');
@@ -79,7 +79,10 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  await click('nav a[href="#mobile"]');
  assert.equal(await page.locator('#mobile a[href$=".apk"]').count(),0);
  assert.equal(await page.locator('#mobile a[href="mobile.html"].p').count(),1);
- assert.equal(await page.locator('.apk-qr img').count(),0);
+ assert.equal(await page.locator('.apk-qr img').count(),1);
+ await page.waitForFunction(()=>{const i=document.querySelector('.apk-qr img');return i.complete&&i.naturalWidth>0});
+ assert.equal(await page.locator('.apk-qr a').getAttribute('href'),'https://raportage-ds-toumodi.onrender.com/inventaire/#mobile');
+ assert.match(await page.locator('.apk-qr').innerText(),/compte administrateur/);
  const apkDownload=page.waitForEvent('download');await click('[onclick="downloadApk()"]');
  assert.equal((await apkDownload).suggestedFilename(),'Inventaire-DS.apk');
  assert.match(await page.locator('#mobile').innerText(),/Synchroniser avec le District/);
