@@ -2,6 +2,10 @@
 // Journal de suivi du solde financier Recouvrables (MI). Source des soldes : ds_ledger.
 // Les inventaires ne réinitialisent jamais le solde. Les corrections sont auditées.
 const schema=`
+-- Normaliser uniquement la casse, les accents et séparateurs des noms historiques.
+CREATE OR REPLACE FUNCTION ds_account_key(value text) RETURNS text LANGUAGE SQL IMMUTABLE AS $key$
+ SELECT regexp_replace(translate(lower(coalesce(value,'')),'éèêëàâäîïôöùûüç','eeeeaaaiioouuuc'),'[^a-z0-9]+','','g')
+$key$;
 ALTER TABLE ds_ledger ADD COLUMN IF NOT EXISTS revision BIGINT NOT NULL DEFAULT 1;
 ALTER TABLE ds_ledger DROP CONSTRAINT IF EXISTS ds_ledger_kind_check;
 ALTER TABLE ds_ledger ADD CONSTRAINT ds_ledger_kind_check CHECK(kind IN ('ORDER','PAYMENT','SALE','OPEN_D','OPEN_C','ADJUST_D','ADJUST_C'));
@@ -28,14 +32,34 @@ const round=v=>Math.round((v+Number.EPSILON)*100)/100;
 const eventEffect=r=>(r.reversal?-1:1)*(debit.has(r.kind)?numeric(r.amount):credit.has(r.kind)?-numeric(r.amount):0);
 const effectSQL="(CASE WHEN reversal IS NULL THEN 1 ELSE -1 END)*(CASE WHEN kind IN ('ORDER','OPEN_D','ADJUST_D') THEN amount WHEN kind IN ('PAYMENT','OPEN_C','ADJUST_C') THEN -amount ELSE 0 END)";
 const uuid=v=>typeof v==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(v);
-function recouvrable(p){return /^(mi|recouvrables?|medicamentsessentiels?(et)?recouvrables?|medicamentsessentiels?|medicamentsetintrants|recouvrables?(et)?medicamentsessentiels?)$/.test(String(p||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,''))}
+const recouvrablePattern='^(mi|recouvrables?|medicaments?essentiels?(et)?recouvrables?|medicaments?essentiels?|medicamentsetintrants|recouvrables?(et)?medicaments?essentiels?)$';
+function recouvrable(p){return new RegExp(recouvrablePattern).test(String(p||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,''))}
+// Les ICCM ne possèdent pas de compte indépendant : ne jamais assimiler un
+// comptage communautaire partiel au comptage complet de la structure mère.
+const accountingEntity = alias => `${alias}.role='USER' AND ${alias}.nom_entite !~* '(^|[^[:alnum:]])ICCM([^[:alnum:]]|$)'`;
+const inventoryEntity = (i,e) => `ds_account_key(${e}.nom_entite)=ds_account_key(${i}.structure)
+ AND NOT EXISTS (SELECT 1 FROM entites dup WHERE dup.role='USER' AND ds_account_key(dup.nom_entite)=ds_account_key(${e}.nom_entite) AND dup.id<>${e}.id)`;
+const transmittedCounts = `
+ SELECT i.id,i.inventory_date AS day,e.id AS entity_id,round(sum(l.quantity*l.unit_price_fcfa),2) AS physical,
+ i.updated_at AS modified
+ FROM inventories i JOIN entites e ON ${accountingEntity('e')} AND ${inventoryEntity('i','e')}
+ JOIN inventory_lines l ON l.inventory_id=i.id
+ WHERE i.validated IS TRUE AND ($1::bigint IS NULL OR e.id=$1) AND i.inventory_date<$2::date
+ AND NOT EXISTS (SELECT 1 FROM ds_recon_counts c WHERE c.inventory_id=i.id)
+ AND NOT EXISTS (SELECT 1 FROM ds_valuations v WHERE v.inventory_id=i.id AND v.scope='MI')
+ GROUP BY i.id,i.inventory_date,e.id,i.updated_at
+ HAVING bool_and(ds_account_key(l.program_name) ~ '${recouvrablePattern}'
+ AND l.quantity IS NOT NULL AND l.quantity>=0 AND l.unit_price_fcfa IS NOT NULL
+ AND l.unit_price_fcfa>=0 AND (l.quantity=0 OR l.unit_price_fcfa>0))
+ AND sum(l.quantity*l.unit_price_fcfa)<=999999999999
+`;
 function timeline(entities,ledger,counts,start,end){
  const maps=new Map(entities.map(e=>[String(e.id),{...e,events:[]}]));
  for(const l of ledger)maps.get(String(l.entity_id))?.events.push({...l,type:'ledger'});
  for(const c of counts)maps.get(String(c.entity_id))?.events.push({...c,type:'count'});
  return [...maps.values()].map(e=>{
   let balance=0,last=null,opening=0,entries=0;const rows=[];
-  e.events.sort((a,b)=>a.day.localeCompare(b.day)||(a.type!==b.type?(a.type==='ledger'?-1:1):Number(a.id)-Number(b.id)));
+  e.events.sort((a,b)=>a.day.localeCompare(b.day)||(a.type!==b.type?(a.type==='ledger'?-1:1):(a.type==='count'?(String(a.observed||'').localeCompare(String(b.observed||''))||String(a.id).localeCompare(String(b.id),undefined,{numeric:true})):Number(a.id)-Number(b.id))));
   for(const x of e.events){
    if(x.day>=end)continue;
    if(x.type==='ledger'){balance+=eventEffect(x);entries++;if(!Number.isSafeInteger(balance))throw Error('Solde cumulé hors limites.');
@@ -52,14 +76,19 @@ function timeline(entities,ledger,counts,start,end){
 }
 const countSql=`
 SELECT c.id::text,c.entity_id::text,c.day::text,c.physical,c.note,c.revision::text,
- 'count' AS source,c.inventory_id::text,c.theory_at_validation AS original_theory,c.payment,c.receipt
+ 'count' AS source,c.inventory_id::text,c.theory_at_validation AS original_theory,c.payment,c.receipt,c.recorded::text AS observed
  FROM ds_recon_counts c WHERE ($1::bigint IS NULL OR c.entity_id=$1) AND c.day<$2::date
  UNION ALL
  SELECT v.id::text,v.entity_id::text,v.inventory_day::text,v.physical,v.note,v.id::text,
- 'legacy' AS source,v.inventory_id::text,v.theoretical AS original_theory,0::bigint,''::text
+ 'legacy' AS source,v.inventory_id::text,v.theoretical AS original_theory,0::bigint,''::text,v.recorded::text
  FROM (SELECT DISTINCT ON(entity_id,inventory_id) * FROM ds_valuations WHERE scope='MI' ORDER BY entity_id,inventory_id,id DESC) v
  WHERE ($1::bigint IS NULL OR v.entity_id=$1) AND v.inventory_day<$2::date
  AND NOT EXISTS(SELECT 1 FROM ds_recon_counts c WHERE c.inventory_id=v.inventory_id)
+ UNION ALL
+ SELECT t.id::text,t.entity_id::text,t.day::text,t.physical,
+ 'Inventaire transmis · rapprochement automatique (versement à confirmer si nécessaire)',t.modified::text,
+ 'transmitted',t.id::text,NULL::numeric,0::bigint,''::text,t.modified::text
+ FROM (${transmittedCounts}) t
 `;
 async function readLedger(db,id,end){
  return (await db.query(`SELECT l.id::text,l.entity_id::text,l.posted::text AS day,l.kind,l.amount,l.reference,l.memo,
@@ -105,7 +134,7 @@ function install(app,base,wrap,{error,str,identifier,day,money}){
     const a=money(r.amount);
     const row=(await db.query(`UPDATE ds_ledger SET posted=$3,kind=$4,amount=$5,reference=$6,memo=$7,revision=revision+1 WHERE entity_id=$1 AND id=$2 RETURNING *`,[id,old.id,posted,r.kind,a,ref,memo])).rows[0];
     await audit(db,id,actor,'ledger:'+old.id,old,row,reason);
-   }else if(['count','legacy','new'].includes(r.source)){
+   }else if(['count','legacy','transmitted','new'].includes(r.source)){
     const p=physical(r.physical),note=str(r.note??'',250);let old=null,row;
     if(r.source==='count'){
      old=(await db.query('SELECT * FROM ds_recon_counts WHERE entity_id=$1 AND id=$2 FOR UPDATE',[id,identifier(r.id)])).rows[0];
@@ -115,6 +144,12 @@ function install(app,base,wrap,{error,str,identifier,day,money}){
      old=(await db.query(`SELECT * FROM ds_valuations WHERE entity_id=$1 AND id=$2 AND scope='MI' AND NOT EXISTS (SELECT 1 FROM ds_recon_counts c WHERE c.inventory_id=ds_valuations.inventory_id) AND id=(SELECT max(v.id) FROM ds_valuations v WHERE v.entity_id=$1 AND v.inventory_id=ds_valuations.inventory_id AND v.scope='MI')`,[id,identifier(r.id)])).rows[0];
      if(!old||String(old.id)!==String(r.revision))throw error('Valorisation modifiée. Actualisez.',409);
      row=(await db.query('INSERT INTO ds_recon_counts(entity_id,inventory_id,day,physical,note,actor,source_modified,theory_at_validation) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *',[id,old.inventory_id,posted,p,note,actor.id,old.source_modified,old.theoretical])).rows[0];
+    }else if(r.source==='transmitted'){
+     if(!uuid(r.id))throw error('Identifiant inventaire invalide.');
+     await db.query('SELECT id FROM inventories WHERE id=$1 FOR SHARE',[r.id]);
+     old=(await db.query(`SELECT t.*,t.modified::text AS revision FROM (${transmittedCounts}) t WHERE t.id=$3`,[id,'2100-01-01',r.id])).rows[0];
+     if(!old||old.revision!==String(r.revision))throw error('Inventaire modifié ou déjà rapproché. Actualisez.',409);
+     row=(await db.query('INSERT INTO ds_recon_counts(entity_id,inventory_id,day,physical,note,actor,source_modified) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *',[id,old.id,posted,p,note,actor.id,old.modified])).rows[0];
     }else{
      row=(await db.query('INSERT INTO ds_recon_counts(entity_id,day,physical,note,actor) VALUES($1,$2,$3,$4,$5) RETURNING *',[id,posted,p,note,actor.id])).rows[0];
     }
@@ -133,8 +168,8 @@ function install(app,base,wrap,{error,str,identifier,day,money}){
   if(payment&&!receipt)throw error('Référence du reçu de versement obligatoire.');
   if(!payment&&receipt)throw error('Référence sans montant de versement.');
   const i=(await db.query(`SELECT i.id,i.inventory_date::text AS day,i.validated,i.updated_at::text AS modified,
-    i.structure FROM inventories i JOIN entites e ON e.id=$2 AND e.nom_entite=i.structure
-    WHERE i.id=$1 AND NOT EXISTS (SELECT 1 FROM entites dup WHERE dup.role='USER' AND dup.nom_entite=e.nom_entite AND dup.id<>e.id) FOR SHARE OF i`,[b.inventory,id])).rows[0];
+    i.structure FROM inventories i JOIN entites e ON e.id=$2 AND ${accountingEntity('e')} AND ${inventoryEntity('i','e')}
+    WHERE i.id=$1 FOR SHARE OF i`,[b.inventory,id])).rows[0];
   if(!i?.validated)throw error('Inventaire validé de cette structure requis.');
   day(i.day);
   const lines=(await db.query('SELECT program_name,quantity,unit_price_fcfa FROM inventory_lines WHERE inventory_id=$1',[i.id])).rows;
@@ -160,4 +195,4 @@ function install(app,base,wrap,{error,str,identifier,day,money}){
   return {finalized:true,physical:p,theoretical,gap:round(p-theoretical),day:i.day};
  }));
 }
-module.exports={schema,install,timeline,recouvrable};
+module.exports={schema,install,timeline,recouvrable,accountingEntity,inventoryEntity};

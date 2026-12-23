@@ -12,7 +12,7 @@ async function call(path,actor,data,status=200){
 const request={year:'2025',entity:'1'};
 async function run(){
  await pool.query(`CREATE TABLE entites(id bigint primary key,nom_entite text,role text);
- INSERT INTO entites VALUES(1,'Centre A','USER'),(2,'Centre B','USER'),(9,'District','ADMIN');
+ INSERT INTO entites VALUES(1,'Centre A','USER'),(2,'Centre B','USER'),(3,'CSR Yobouékro','USER'),(4,'ICCM Angonda','USER'),(5,'CSU Angonda','USER'),(6,'CSR Autre','USER'),(9,'District','ADMIN');
  CREATE TABLE inventories(id uuid primary key,structure text,inventory_date date,agent text,validated boolean,updated_at timestamptz);
  CREATE TABLE inventory_lines(id uuid primary key,inventory_id uuid,program_name text,quantity numeric,unit_price_fcfa numeric);
  INSERT INTO inventories VALUES('00000000-0000-4000-8000-000000000001','Centre A','2025-04-01','Agent',true,now());
@@ -54,7 +54,7 @@ async function run(){
  assert(!mine.entries.some(x=>x.kind==='SALE'));assert(!mine.history&&!mine.counts&&!('sales' in mine.entities[0].funds.MI));
  assert.equal((await call('',other,{year:'2025'})).entries.length,0);
  assert.equal((await call('',admin,{year:'2026',entity:'1'})).entities[0].funds.MI.opening,1120);
- assert.equal((await call('',admin,{year:'2025'})).entities.length,2);
+ assert.equal((await call('',admin,{year:'2025'})).entities.length,5);
  // Simulations du suivi continu, sur une deuxième structure fictive.
  const re='/reconciliation',b={entity:'2',fund:'MI',kind:'ORDER',day:'2025-01-02',amount:900000,reference:'B-1'};
  await call('/entry',admin,b);
@@ -89,6 +89,59 @@ async function run(){
  assert.equal((await call(re+'/bulk',admin,bulk)).saved,2);
  assert.equal((await call(re,admin,{year:'2025',entity:'2'})).detail.last.gap,-52000);
  assert.equal((await pool.query("SELECT count(*)::int AS n FROM ds_recon_audit WHERE reason='Correction fictive groupée'")).rows[0].n,2);
+ // Inventaires déjà transmis (sans second appel finalize) : rattrapage automatique.
+ const yob='00000000-0000-4000-8000-000000000003';
+ await pool.query(`INSERT INTO inventories VALUES
+ ('${yob}','csr Yobouekro','2025-06-15','Agent',true,now()),
+ ('00000000-0000-4000-8000-000000000004','ICCM Angonda','2025-07-01','Agent',true,now()),
+ ('00000000-0000-4000-8000-000000000005','CSR Yobouékro','2025-07-01','Agent',false,now()),
+ ('00000000-0000-4000-8000-000000000006','CSR Yobouékro','2025-08-01','Agent',true,now()),
+ ('00000000-0000-4000-8000-000000000007','CSR Yobouékro','2025-09-01','Agent',true,now()),
+ ('00000000-0000-4000-8000-000000000008','CSR Autre','2025-06-15','Agent',true,now());
+ INSERT INTO inventory_lines VALUES
+ (gen_random_uuid(),'${yob}','Médicaments essentiels et recouvrables',10,7000),
+ (gen_random_uuid(),'${yob}','MI',10,2000),
+ (gen_random_uuid(),'00000000-0000-4000-8000-000000000004','MI',10,20),
+ (gen_random_uuid(),'00000000-0000-4000-8000-000000000005','MI',10,5),
+ (gen_random_uuid(),'00000000-0000-4000-8000-000000000006','MI',10,0),
+ (gen_random_uuid(),'00000000-0000-4000-8000-000000000007','MI',1,20),
+ (gen_random_uuid(),'00000000-0000-4000-8000-000000000007','CMU',1,20),
+ (gen_random_uuid(),'00000000-0000-4000-8000-000000000008','Recouvrables',1,500);
+ `);
+ const yr={entity:'3',year:'2025'},yobUser={id:'3',role:'USER'},iccm={id:'4',role:'USER'};
+ // Aucun solde ne doit être inventé quand le journal n'est pas initialisé.
+ let y=await call(re,admin,yr);
+ assert.equal(y.detail.last.physical,90000);assert.equal(y.detail.last.gap,null);
+ await call('/entry',admin,{...row,entity:'3',amount:110000,reference:'Y-1'});
+ await call('/entry',admin,{...row,entity:'3',kind:'PAYMENT',amount:10000,reference:'Y-P1',day:'2025-06-15'});
+ y=await call(re,admin,yr);
+ const tx=y.detail.rows.filter(x=>x.type==='count');
+ assert.equal(tx.length,1);assert.equal(tx[0].source,'transmitted');assert.equal(tx[0].inventory_id,yob);
+ assert.deepEqual([tx[0].physical,tx[0].theoretical,tx[0].gap],[90000,100000,-10000]);
+ assert.equal((await call(re,yobUser,{year:'2025'})).detail.last.physical,90000);
+ assert.equal((await call(re,admin,yr)).detail.rows.filter(x=>x.type==='count').length,1);
+ assert.equal((await call('',admin,yr)).counts.length,4);
+ const ranks=await call(re,admin,{year:'2025'});
+ assert(!ranks.ranking.some(x=>x.id==='4'||x.name.includes('ICCM')));
+ assert.equal(ranks.ranking.find(x=>x.id==='5').physical,null);
+ assert(!(await call('',admin,{year:'2025'})).entities.some(x=>x.id==='4'));
+ assert(!(await call(re+'/quote',admin,{day:'2025-06-15'})).quotes.some(x=>x.id==='4'));
+ await call('',admin,{year:'2025',entity:'4'},404);
+ await call(re,iccm,{year:'2025'},404);
+ await call(re+'/finalize',admin,{entity:'3',inventory:yob,complete:true,payment:2000,receipt:'Y-P2',expected:100000});
+ y=await call(re,admin,yr);
+ assert.equal(y.detail.rows.filter(x=>x.type==='count').length,1);
+ assert.equal(y.detail.last.source,'count');assert.equal(y.detail.last.theoretical,98000);assert.equal(y.detail.last.gap,-8000);
+ // Une correction manuelle auditée remplace la source automatique, sans doublon.
+ const otherYr={entity:'6',year:'2025'};
+ const transmitted=(await call(re,admin,otherYr)).detail.last;
+ const edit={entity:'6',reason:'Correction automatique test',rows:[{...transmitted,physical:600}]};
+ await call(re+'/bulk',admin,{...edit,rows:[{...edit.rows[0],revision:'obsolete'}]},409);
+ await call(re+'/bulk',admin,edit);
+ const corrected=(await call(re,admin,otherYr)).detail;
+ assert.equal(corrected.rows.length,1);assert.equal(corrected.last.physical,600);assert.equal(corrected.last.source,'count');
+ console.log('Inventaires transmis, prix manquants, CMU, normalisation, ICCM, absence de doublons et finalisation vérifiés.');
+
  console.log('Rapprochement : écart persistant, versement avant inventaire, droits, classement, corrections atomiques et idempotence vérifiés.');
  console.log('PostgreSQL OK : droits, soldes, reports, valorisations, corrections, ventes et marge.');
 }
