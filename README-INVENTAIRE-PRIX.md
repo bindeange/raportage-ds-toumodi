@@ -5,7 +5,7 @@ Dans le formulaire de comptage, « Appliquer le prix » permet de choisir :
 - **À tous les lots de la DCI** : un changement de prix actualise les lots sans tarif spécifique des inventaires encore modifiables sur cet appareil.
 - **À ce lot uniquement** : le lot conserve son tarif, même après un changement du prix général.
 
-Un nouveau lot prend son prix spécifique s'il en possède un, sinon le prix du dernier lot inventorié de la même DCI, puis le prix général de la DCI. Sans prix disponible, la saisie reste obligatoire. Zéro est un prix valide.
+Un nouveau lot prend son prix spécifique s’il en possède un, sinon le prix général mémorisé de la DCI, puis celui du catalogue. Si la DCI n’a aucun prix, le dernier prix de lot est repris. Sans prix disponible, la saisie reste obligatoire. Zéro est un prix valide.
 
 Les prix sont enregistrés sur le téléphone, persistent après redémarrage et sont inclus dans la sauvegarde complète. Une actualisation du catalogue Neon ne les efface pas. Les anciens inventaires validés gardent leur valorisation. Les anciens comptages dont le tarif diffère du prix catalogue sont conservés comme exceptions.
 

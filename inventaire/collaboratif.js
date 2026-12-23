@@ -11,7 +11,7 @@ const InvCollab = (() => {
  const lotPriceKey=lot=>JSON.stringify(normalize(lot));
  function suggestedPrice(c,r,lot,row){
   const own=(r?.lots??c.lotPrices)?.[lotPriceKey(lot)];
-  return own??row?.price??r?.last??c.lastPrice??c.price??null;
+  return own??row?.price??r?.general??c.price??r?.last??c.lastPrice??null;
  }
  // Compare-and-set: a stale absolute quantity is never silently added or overwritten.
  function apply(h,op,commit){
