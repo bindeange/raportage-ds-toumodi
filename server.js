@@ -52,9 +52,11 @@ app.use(express.json({ limit: '1mb' }));
 app.get('/', (_req,res)=>res.sendFile(path.join(__dirname,'index.html')));
 app.get('/index.html', (_req,res)=>res.sendFile(path.join(__dirname,'index.html')));
 // Adresse de diffusion permanente ; changer la cible uniquement après validation d'une nouvelle version Android.
-app.get('/inventaire/telecharger-apk', (_req, res) => {
-    res.set('Cache-Control', 'no-store');
-    res.download(path.join(__dirname, 'inventaire', 'telechargements', 'Inventaire-DS-4.5.apk'), 'Inventaire-DS-4.5.apk');
+// Les anciens liens publics ne distribuent aucun APK.
+app.use('/inventaire', (req,res,next)=>{
+ let requested;try{requested=decodeURIComponent(req.path)}catch{return res.sendStatus(400)}
+ if(requested==='/telecharger-apk'||/\.apk(?:\/|$)/i.test(requested))return res.status(403).send('Téléchargement réservé à l’administration du rapportage.');
+ next();
 });
 app.use('/inventaire', express.static(path.join(__dirname, 'inventaire'), { index: 'index.html' }));
 for(const asset of ['delivery-archive-ui.js','clinical-ui.js','clinical-fields.js','dashboard.js','portal.css','dispensation_summary.js','requisitions-ui.js','requisitions-filters.js',
@@ -125,6 +127,11 @@ const NEON_COLUMNS = {
 
 const clinical=require('./clinical-api')(app,pool,DATABASE_URL,Object.keys(NEON_COLUMNS));
 require('./inventory-api').installInventoryApi(app, pool);
+app.get('/api/inventory/apk', (req,res)=>{
+ if(req.clinicalActor?.role!=='ADMIN'||req.inventoryDevice)return res.status(403).json({ok:false,error:'Accès réservé à l’administration du rapportage.'});
+ res.set('Cache-Control','no-store');res.download(path.join(__dirname,'inventaire','telechargements','Inventaire-DS-4.5.apk'),'Inventaire-DS-4.5.apk');
+});
+
 const deliveryImport = require('./delivery-import');
 require('./requisitions-api').installRequisitions(app, pool);
 require('./msupply-information-api').installMsupplyInformation(app, pool);
@@ -576,4 +583,5 @@ pool.query(fs.readFileSync(path.join(__dirname, 'stock-movements.sql'), 'utf8'))
         process.exitCode = 1;
         return pool.end();
     });
+
 

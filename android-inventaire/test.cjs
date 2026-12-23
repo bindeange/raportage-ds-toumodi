@@ -7,6 +7,7 @@ const ctx={window:{},navigator:{onLine:false},document:{getElementById:id=>eleme
 vm.createContext(ctx);
 vm.runInContext(source,ctx);
 assert.match(nodes['#app'].innerHTML,/Créez/);
+element('#initName').value='admin';
 element('#init1').value=element('#init2').value='test-password';
 nodes['#initGo'].onclick();
 element('#lp').value='test-password';
@@ -181,3 +182,4 @@ assert.equal(apply(pricedHost,{...op('LOT-PRIX',2,1),price:-1},()=>{}).error,'Pr
 assert.equal(apply(pricedHost,{...op('LOT-PRIX',2,1),price:0},()=>{}).ok,true);
 assert.equal(pricedHost.state.rows['["C1","LOT-PRIX"]'].price,0);
 console.log('Prix modifiable : validation des montants, zéro, historique et prix partagé collaboratif vérifiés.');
+

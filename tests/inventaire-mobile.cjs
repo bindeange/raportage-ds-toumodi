@@ -14,7 +14,7 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
    {id:'a',cip:'00234',name:'Alpha CMU',program_name:'CMU',unit:'Comprimé',unit_price_fcfa:'0',barcode_details:[],lots:[]}
   ];
   let transmitted;const published=[];
-  const mocks={'clinical/bootstrap':{structures},'clinical/login':{token:'mock-token',user:admin},'clinical/context':{user:admin,structures:[centre]},'inventory/programs':{programs:[{name:'CMU'},{name:'Recouvrables'}]}};
+  const mocks={'clinical/bootstrap':{structures},'clinical/login':{token:'mock-token',user:admin},'clinical/context':{user:admin,structures:[centre]},'inventory/devices':{token:'invdev_mock',user:admin,device_id:'test-device'},'inventory/programs':{programs:[{name:'CMU'},{name:'Recouvrables'}]}};
   await page.route('**/*',async route=>{
    const req=route.request(),path=new URL(req.url()).pathname;
    if(path==='/api/inventory/mobile/catalog/sync'){
@@ -23,6 +23,7 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
     for(const b of body.barcodes||[]){const p=products.find(x=>x.id===b.product_id);if(p&&!p.barcode_details.some(d=>d.code===b.code))p.barcode_details.push({code:b.code,type:b.type||'PRODUCT',lot_number:b.lot_number,expiry_date:b.expiry_date});}
     return route.fulfill({json:{ok:true,products,added:body.barcodes?.length||0,lots_added:body.lots?.length||0,conflicts:[],lot_conflicts:[]}})
    }
+   if(path==='/api/inventory/audit/sync')return route.fulfill({json:{ok:true,accepted:req.postDataJSON().events.map(e=>e.id)}});
    if(path==='/api/inventory/articles/create'){const a=req.postDataJSON().article;published.push(a);const article={...a,barcode_details:[],lots:[]};products.push(article);return route.fulfill({json:{ok:true,created:true,article}})}
    if(path==='/api/inventory/inventories/pull')return route.fulfill({json:{ok:true,inventories:[{id:'remote',structure:'CSU BINAVA',inventory_date:'2026-12-20',programs:'CMU',line_count:1,total_value_fcfa:'50',validated:true}],next_cursor:null}});
    if(path==='/api/inventory/inventories/sync'){transmitted=req.postDataJSON().inventory;return route.fulfill({json:{ok:true,inventory_id:transmitted.id,lines:transmitted.lines.length,sync_revision:'1'}})}
@@ -32,9 +33,9 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
   });
   const click=async name=>{const target=page.getByRole('button',{name,exact:true});const menu=page.locator('.smart-panel').getByRole('button',{name,exact:true,includeHidden:true});if(await menu.count()&&await page.locator('.smart-panel').isHidden())await page.getByRole('button',{name:'Actions',exact:true}).click();await target.click()};
   await page.goto('https://district.test/inventaire/mobile.html');
-  await page.locator('#init1').fill('test-password');await page.locator('#init2').fill('test-password');await click('Créer le compte admin');
+  await page.locator('#initName').fill('Alice');await page.locator('#init1').fill('test-password');await page.locator('#init2').fill('test-password');await click('Créer mon compte');
   await page.locator('#lp').fill('test-password');await click('Connexion');
-  await click('⇅ Synchroniser avec le District');await page.locator('#ca').selectOption('0');await page.locator('#cp').fill('password');await click('Synchroniser');
+  await page.locator('#ca').selectOption('0');await page.locator('#cp').fill('password');await click('Synchroniser');
   await page.locator('.md').waitFor({state:'hidden'});await page.getByText(/Dernière synchronisation/).waitFor();
   await click('+ Nouvel inventaire');await page.locator('#ss').selectOption({label:'CSU BINAVA'});await page.locator('#sp').selectOption('CMU');await click('Commencer l’inventaire');
   // New session is deliberately empty. Catalogue only appears in the add sheet.
@@ -111,7 +112,7 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
   await page.setViewportSize({width:390,height:844});
   if(process.env.SCREENSHOT_PATH)await page.screenshot({path:process.env.SCREENSHOT_PATH});
   // Sync from the home button, verifies both code types and independent lots.
-  await page.getByRole('button',{name:'←'}).click();await click('⇅ Synchroniser avec le District');await page.locator('#ca').selectOption('0');await page.locator('#cp').fill('password');await click('Synchroniser');
+  await page.getByRole('button',{name:'←'}).click();await page.evaluate(()=>automaticSync());
   await page.locator('.md').waitFor({state:'hidden'});await page.getByText(/Dernière synchronisation/).waitFor();
   const sent=requests.flatMap(x=>x.barcodes||[]);
   assert.ok(sent.some(b=>b.code==='BARLOT'&&b.type==='LOT'&&b.lot_number==='L-2027'&&b.product_id==='c'),JSON.stringify(requests));
@@ -119,19 +120,19 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
   assert.ok(requests.flatMap(x=>x.lots||[]).some(l=>l.lot_number==='L-2028'&&l.product_id==='c'&&l.expiry_date==='2028-12-31'));
   assert.ok(sent.some(b=>b.code==='BARLOT2'&&b.type==='LOT'&&b.lot_number==='L-2028'));
   // The central sync already sends the unsent inventory and pulls remote inventory summaries.
-  assert.equal(transmitted.structure,'CSU BINAVA');assert.equal(transmitted.expected_revision,null);
+  assert.equal(transmitted,undefined,'Draft inventories stay local');
   await page.getByText('Inventaires sur Neon',{exact:true}).waitFor();
   // Selected structure is retained when transmitting, no re-selection.
-  await page.getByText(/Inventaire CMU —/).first().click();await click('Envoyer au District');await page.locator('#da').selectOption('0');await page.locator('#dp').fill('password');await click('Transmettre');
+  await page.getByText(/Inventaire CMU —/).first().click();await page.evaluate(()=>automaticSync());
   await page.waitForFunction(()=>!document.querySelector('.md'));
-  assert.equal(transmitted.structure,'CSU BINAVA');assert.deepEqual(transmitted.lines.map(l=>l.lot).sort(),['L-2027','L-2028']);assert.deepEqual(Object.fromEntries(transmitted.lines.map(l=>[l.lot,l.unitPriceFcfa])),{'L-2027':60,'L-2028':55.5});assert.ok(transmitted.lines.every(l=>l.programName==='CMU'));assert.equal(products.find(x=>x.id==='c').unit_price_fcfa,'50');
+  assert.equal(transmitted,undefined,'Manual sync does not transmit a draft');
   assert.deepEqual(errors,[]);
   // Create a new article with an authenticated District admin, then publish on resync.
   await click('Ajouter article');await click('+ Créer un article');await page.locator('#new-cip').fill('123-NEON');await page.locator('#new-dci').fill('Nouveau CMU');await page.locator('#new-unit').fill('Boîte');await page.locator('#new-price').fill('175');await click('Créer et compter');
   await click('+ Nouveau lot');await page.locator('#ll').fill('LOT-N');await page.locator('#le').fill('2028-12-31');await page.locator('#lq').fill('3');await click('Enregistrer le comptage');
-  await page.getByText('Total : 3 Boîte').waitFor();await page.getByRole('button',{name:'←'}).click();await click('⇅ Synchroniser avec le District');await page.locator('#ca').selectOption('0');await page.locator('#cp').fill('password');await click('Synchroniser');await page.locator('.md').waitFor({state:'hidden'});
+  await page.getByText('Total : 3 Boîte').waitFor();await page.getByRole('button',{name:'←'}).click();await page.evaluate(()=>automaticSync());await page.locator('.md').waitFor({state:'hidden'});
   assert.equal(published.length,1);assert.equal(published[0].program_name,'CMU');assert.equal(published[0].unit_price_fcfa,175);
-  assert.ok(transmitted.lines.some(l=>l.productId===published[0].id&&l.unitPriceFcfa===175&&l.quantity===3));
+  assert.equal(transmitted,undefined);
   assert.deepEqual(errors,[]);
   // Unknown code: choose an article, retain code, count zero without hiding it.
   await page.getByText(/Inventaire CMU —/).first().click();
@@ -141,6 +142,8 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
   await page.locator('#lq').fill('0');await click('Enregistrer le comptage');
   assert.equal(await page.locator('.counted-card').count(),3);await page.getByText('Total : 0 Comprimé').waitFor();
   assert.equal(await page.locator('.stock-progress').getAttribute('aria-valuenow'),'100');
+  await click('Valider');await page.waitForFunction(()=>S.sess.some(s=>s.val&&s.sy));
+  assert.equal(transmitted.structure,'CSU BINAVA');assert.equal(transmitted.agent,'Alice');assert.ok(transmitted.lines.every(l=>l.modified_by==='Alice'));assert.equal(await page.locator('#cp').count(),0);
   await click('←');
   // Existing synced catalogue/structures remain available offline.
   await page.context().setOffline(true);
@@ -148,4 +151,5 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
   console.log('Inventaire fluide : catalogue séparé, prix, zéro, lots modifiables, codes DCI/LOT, création admin et synchronisation vérifiés.');
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exit(1)});
+
 

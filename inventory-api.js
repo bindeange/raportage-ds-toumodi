@@ -7,6 +7,11 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 
 function installInventoryApi(app, pool) {
     const ready = pool.query(`
+        CREATE TABLE IF NOT EXISTS inventory_audit (
+            event_id TEXT PRIMARY KEY, device_id UUID, authorized_by BIGINT NOT NULL,
+            operator_name TEXT NOT NULL, claimed_operator TEXT, recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            event_at TEXT, section TEXT, object_key TEXT, action TEXT, changes JSONB
+        );
         CREATE TABLE IF NOT EXISTS inventory_products (
             id UUID PRIMARY KEY,
             name TEXT NOT NULL,
@@ -631,9 +636,31 @@ function installInventoryApi(app, pool) {
         }
     });
 
+    app.post('/api/inventory/audit/sync', async(req,res)=>{
+        if(!authenticated(req,res))return;
+        const events=req.body?.events;
+        if(!Array.isArray(events)||events.length>100||events.some(e=>!e||typeof e.id!=='string'||e.id.length>120))return fail(res,'Lot de traçabilité invalide.');
+        const client=await pool.connect();
+        try{
+            await ready;await client.query('BEGIN');
+            for(const e of events)await client.query(`INSERT INTO inventory_audit(event_id,device_id,authorized_by,operator_name,claimed_operator,event_at,section,object_key,action,changes)
+                VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(event_id) DO NOTHING`,[
+                e.id,req.inventoryDevice?.id||null,req.clinicalActor.id,req.inventoryDevice?.operator_name||req.clinicalActor.nom_entite,
+                cleanText(e.by,120),cleanText(e.at,80),cleanText(e.section,80),cleanText(e.key,200),cleanText(e.action,30),JSON.stringify({before:e.before??null,after:e.after??null})]);
+            await client.query('COMMIT');res.json({ok:true,accepted:events.map(e=>e.id)});
+        }catch(e){await client.query('ROLLBACK').catch(()=>{});fail(res,'Traçabilité conservée sur l’appareil, en attente de transmission.',500)}finally{client.release()}
+    });
+    app.get('/api/inventory/audit',async(req,res)=>{
+        if(!admin(req,res))return;
+        try{await ready;res.set('Cache-Control','no-store').json({ok:true,events:(await pool.query('SELECT * FROM inventory_audit ORDER BY recorded_at DESC,event_id LIMIT 500')).rows})}
+        catch(e){fail(res,'Historique indisponible.',500)}
+    });
+
     app.post('/api/inventory/inventories/sync', async (req, res) => {
         if (!authenticated(req, res)) return;
         const item = req.body?.inventory;
+        const audit=req.body?.audit||[];
+        if(!Array.isArray(audit)||audit.length>100)return fail(res,'Lot de traçabilité invalide.');
         if (!item || !validId(item.id) || !cleanText(item.structure) || !validDate(item.date) ||
             !Array.isArray(item.lines) || item.lines.length > 10000) return fail(res, 'Inventaire invalide.');
         if (req.clinicalActor.role === 'USER' && cleanText(item.structure) !== cleanText(req.clinicalActor.nom_entite)) return fail(res, 'Un utilisateur de structure ne peut enregistrer que pour sa propre structure.', 403);
@@ -647,8 +674,8 @@ function installInventoryApi(app, pool) {
             await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',[item.id]);
             const old=(await client.query('SELECT created_by,sync_revision::text,sync_hash FROM inventories WHERE id=$1 FOR UPDATE',[item.id])).rows[0];
             if(old&&req.clinicalActor.role!=='ADMIN'&&String(old.created_by)!==String(req.clinicalActor.id))throw Object.assign(new Error('Cet inventaire appartient à un autre compte.'),{status:403});
-            if(old&&old.sync_hash===fingerprint){await client.query('COMMIT');return res.set('Cache-Control','no-store').json({ok:true,inventory_id:item.id,lines:item.lines.length,sync_revision:old.sync_revision});}
-            if(old&&expected!==undefined&&String(old.sync_revision)!==String(expected)){
+            if(old&&old.sync_hash===fingerprint&&!audit.length){await client.query('COMMIT');return res.set('Cache-Control','no-store').json({ok:true,inventory_id:item.id,lines:item.lines.length,sync_revision:old.sync_revision});}
+            if(old&&old.sync_hash!==fingerprint&&expected!==undefined&&String(old.sync_revision)!==String(expected)){
                 throw Object.assign(new Error('Inventaire modifié sur Neon : le comptage local est conservé. Vérifiez le conflit.'),{status:409});
             }
             if(!old&&expected!=null)throw Object.assign(new Error('Cet inventaire n’existe plus sur Neon.'),{status:409});
@@ -662,6 +689,16 @@ function installInventoryApi(app, pool) {
                 RETURNING id,sync_revision::text
             `, [item.id, cleanText(item.structure), item.date, req.clinicalActor.id, req.clinicalActor.role === 'ADMIN', cleanText(item.agent, 120), item.validated !== false,fingerprint]);
             if (!savedHeader.rowCount) throw Object.assign(new Error('Cet inventaire appartient à un autre compte.'), { status: 403 });
+            for(const event of audit){
+                if(!event||typeof event.id!=='string'||event.id.length>120)throw Object.assign(new Error('Événement de traçabilité invalide.'),{status:400});
+                await client.query(`INSERT INTO inventory_audit(event_id,device_id,authorized_by,operator_name,claimed_operator,event_at,section,object_key,action,changes)
+                    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(event_id) DO NOTHING`,[
+                    event.id,req.inventoryDevice?.id||null,req.clinicalActor.id,req.inventoryDevice?.operator_name||req.clinicalActor.nom_entite,
+                    cleanText(event.by,120),cleanText(event.at,80),cleanText(event.section,80),cleanText(event.key,200),cleanText(event.action,30),JSON.stringify({before:event.before??null,after:event.after??null})]);
+            }
+            await client.query(`INSERT INTO inventory_audit(event_id,device_id,authorized_by,operator_name,section,object_key,action,changes)
+                VALUES($1,$2,$3,$4,'inventory',$5,'transmit',$6) ON CONFLICT(event_id) DO NOTHING`,[
+                item.id+':'+fingerprint,req.inventoryDevice?.id||null,req.clinicalActor.id,req.inventoryDevice?.operator_name||req.clinicalActor.nom_entite,item.id,JSON.stringify({agent:item.agent,contributors:item.lines.map(l=>({id:l.id,name:cleanText(l.modified_by,120)}))})]);
             await client.query('DELETE FROM inventory_lines WHERE inventory_id=$1', [item.id]);
             const lotSetting = (await client.query("SELECT value FROM inventory_settings WHERE key='require_lot_expiry'")).rows[0]?.value === 'true';
             for (const line of item.lines) {
@@ -695,3 +732,4 @@ function installInventoryApi(app, pool) {
 }
 
 module.exports = { installInventoryApi };
+

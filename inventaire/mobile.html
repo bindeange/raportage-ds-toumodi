@@ -119,10 +119,33 @@ for(i=0;i<8;i++)for(j=3;j+1;j--){var b=(h[i]>>(j*8))&255;r+=(b<16?0:'')+b.toStri
 const app=document.getElementById('app'),$=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 let S=JSON.parse(localStorage.getItem('inv')||'null')||{users:[],progs:['PNLP','PEV','PNLS','PNSME','PNSR'],units:['Boîte','Plaquette','Comprimé','Flacon'],prods:{},sess:[],server:''};
-const save=()=>localStorage.setItem('inv',JSON.stringify(S));
+let auditReady=false;
+let auditBaseline=JSON.stringify({cat:S.cat||{},bc:S.bc||{},sess:S.sess||[]});
+const save=()=>{
+ const next=JSON.stringify({cat:S.cat||{},bc:S.bc||{},sess:S.sess||[]});
+ if(auditReady&&U&&next!==auditBaseline){
+  S.audit=S.audit||[];const before=JSON.parse(auditBaseline),after=JSON.parse(next);
+  for(const section of ['cat','bc','sess']){
+   const old=section==='sess'?Object.fromEntries(before[section].map(x=>[x.id,x])):before[section];
+   const now=section==='sess'?Object.fromEntries(after[section].map(x=>[x.id,x])):after[section];
+   const record=(section,key,before,after)=>{if(JSON.stringify(before)!==JSON.stringify(after))S.audit.push({id:Date.now().toString(36)+Math.random().toString(36).slice(2),at:new Date().toISOString(),by:U.n,section,key,action:after==null?'delete':before==null?'create':'update',before:before??null,after:after??null})};
+   for(const key of new Set([...Object.keys(old),...Object.keys(now)])){
+    if(section!=='sess'){record(section,key,old[key],now[key]);continue}
+    const before=old[key],after=now[key];
+    const {lines:oldLines=[],...oldMeta}=before||{}, {lines:newLines=[],...newMeta}=after||{};
+    record(section,key,before?oldMeta:null,after?newMeta:null);
+    const left=Object.fromEntries(oldLines.map(l=>[l.id,l])),right=Object.fromEntries(newLines.map(l=>[l.id,l]));
+    for(const id of new Set([...Object.keys(left),...Object.keys(right)]))record('line',key+':'+id,left[id],right[id]);
+   }
+  }
+ }
+ localStorage.setItem('inv',JSON.stringify(S));auditBaseline=next;
+};
 S.oms=S.oms||{store:'51D5E6E0858F994EAC2EA2BA9CF50574',user:'',token:''};S.items=S.items||{};S.cat=S.cat||{};S.bc=S.bc||{};S.str=S.str||[];S.cpt=S.cpt||[];if('neon' in S){delete S.neon;save()}S.pendingArticles=S.pendingArticles||{};S.neonInventories=S.neonInventories||[];S.codeDetails=S.codeDetails||{};S.pendingCodes=S.pendingCodes||{};S.pendingLots=S.pendingLots||{};
 let neonSession=null,neonBusy=false;
+S.deviceAuth=S.deviceAuth||{};
 let U=S.users.find(u=>u.n==sessionStorage.getItem('u')),view='h',cur=null;
+auditReady=true;
 const arg=v=>esc(JSON.stringify(String(v??'')));
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,5);
 function modal(h){smartClose();const m=document.createElement('div');m.className='md';m.innerHTML='<div class=bx role=dialog aria-modal=true>'+h+'</div>';document.body.appendChild(m)}
@@ -137,9 +160,9 @@ function logout(){window.InvCollab?.clear();sessionStorage.removeItem('u');U=nul
 function R(){if(!U)return login();if(view==='collab'&&window.InvCollab)return InvCollab.render();({s:sessView,set:setView,p:prodView,st:strView,c:cptView}[view]||home)();if(view!='s')app.insertAdjacentHTML('beforeend',nav())}
 
 /* Connexion */
-function linksDS(){return window.InventaireAndroid?'':(localStorage.getItem('inv2')?'<p><a href="archives-v1.html">Retrouver mes anciens comptages</a></p>':'')+'<p><a style="color:#0f766e" href="/inventaire/telecharger-apk">Télécharger Inventaire DS pour Android</a></p><a href="/">Rapportage</a> · <a href="gestion.html">Gestion du district</a>'}
-function login(){if(!S.users.length){app.innerHTML='<div class=lg><h1>Inventaire DS</h1><p>Créez le mot de passe administrateur de cet appareil.</p><input id=init1 type=password placeholder="8 caractères minimum"><input id=init2 type=password placeholder="Confirmer le mot de passe"><button class=b id=initGo>Créer le compte admin</button>'+linksDS()+'</div>';$('#initGo').onclick=()=>{const pass=$('#init1').value;if(pass.length<8||pass!==$('#init2').value)return alert('Vérifiez les deux mots de passe (8 caractères minimum).');S.users.push({n:'admin',h:sha('admin:'+pass),r:'admin'});save();login();$('#ln').value='admin'};return;}app.innerHTML=`<div class=lg><h1>Inventaire DS</h1><input id=ln placeholder="Utilisateur" autocapitalize=off><input id=lp type=password placeholder="Mot de passe"><button class=b onclick=doLogin()>Connexion</button><small>Compte local de cet appareil. Le compte du district sert à la synchronisation.</small>${linksDS()}</div>`}
-function doLogin(){const n=$('#ln').value.trim(),u=S.users.find(x=>x.n==n&&x.h==sha(n+':'+$('#lp').value));if(!u)return alert('Identifiants incorrects');U=u;sessionStorage.setItem('u',n);view='h';R()}
+function linksDS(){return window.InventaireAndroid?'':'<a href="/">Rapportage</a>'}
+function login(){if(!S.users.length){app.innerHTML='<div class=lg><h1>Inventaire DS</h1><p>Créez votre compte personnel sur cet appareil.</p><input id=initName maxlength=120 placeholder="Votre nom" autocomplete=name><input id=init1 type=password placeholder="8 caractères minimum"><input id=init2 type=password placeholder="Confirmer le mot de passe"><button class=b id=initGo>Créer mon compte</button>'+linksDS()+'</div>';$('#initGo').onclick=()=>{const name=$('#initName').value.trim(),pass=$('#init1').value;if(!name||pass.length<8||pass!==$('#init2').value)return alert('Vérifiez les deux mots de passe (8 caractères minimum).');S.users.push({n:name,h:sha(name+':'+pass),r:'admin'});save();login();$('#ln').value=name};return;}app.innerHTML=`<div class=lg><h1>Inventaire DS</h1><input id=ln placeholder="Utilisateur" autocapitalize=off><input id=lp type=password placeholder="Mot de passe"><button class=b onclick=doLogin()>Connexion</button><small>Compte local de cet appareil. Le compte du district sert à la synchronisation.</small>${linksDS()}</div>`}
+function doLogin(){const n=$('#ln').value.trim(),u=S.users.find(x=>x.n==n&&x.h==sha(n+':'+$('#lp').value));if(!u)return alert('Identifiants incorrects');U=u;sessionStorage.setItem('u',n);view='h';restoreDeviceAuth();R();if(neonSession)void automaticSync();else if(navigator.onLine)void districtCatalogueSync()}
 
 
 /* Transfert v4 vers application unifiée. Aucun mot de passe ni jeton inclus. */
@@ -233,7 +256,7 @@ async function migrationImport(file){
 
 /* Accueil */
 function syncStatus(){return S.catalogSyncAt?'Dernière synchronisation Neon : '+new Date(S.catalogSyncAt).toLocaleString('fr-FR')+' · '+activeProducts().length+' articles · '+availableStructures().length+' structures':'Aucune synchronisation. Récupérez d’abord le catalogue du District.'}
-function home(){app.innerHTML=hdr('Inventaire DS 4')+`<div class=ct><div class=hero-actions><button class=b onclick="districtCatalogueSync()">⇅ Synchroniser avec le District</button><small class=sync-info>${esc(syncStatus())}</small><button class="b alt" onclick="newSess()">+ Nouvel inventaire</button><button class="b alt" onclick="syncAll()">Envoyer les inventaires au District</button><button class="b alt" onclick="migrationDialog()">Sauvegarde / transfert des comptages</button></div><h3 class=section-title>Mes inventaires</h3>${S.sess.map(s=>`<div class=cd onclick="go('s',${arg(s.id)})"><b>${esc(s.name)}</b><span>${esc(s.structureName||strName(s.str)||'Sans structure')} · ${esc(s.prog)} · ${s.lines.length} lignes · ${esc(s.date)}</span>${s.sy?'<i class=ok>✓ synchronisé</i>':'<i>● local, non synchronisé</i>'}${s.syncError?'<small class=ex>'+esc(s.syncError)+'</small>':''}</div>`).join('')||'<p class=em>Aucun inventaire.</p>'}<h3 class=section-title>Inventaires sur Neon</h3>${remoteInventoryCards()}<button class="b alt" onclick="pullOms()">Récupérer un inventaire Open mSupply</button><button class="b alt" onclick="scanSrv()">Configurer le serveur local</button></div>`}
+function home(){app.innerHTML=hdr('Inventaire DS 4')+`<div class=ct><div class=hero-actions><button class=b onclick="districtCatalogueSync()">⇅ Synchroniser avec le District</button><small class=sync-info>${esc(syncStatus())}</small><button class="b alt" onclick="newSess()">+ Nouvel inventaire</button><button class="b alt" onclick="syncAll()">État de synchronisation au District</button><button class="b alt" onclick="migrationDialog()">Sauvegarde / transfert des comptages</button></div><h3 class=section-title>Mes inventaires</h3>${S.sess.map(s=>`<div class=cd onclick="go('s',${arg(s.id)})"><b>${esc(s.name)}</b><span>${esc(s.structureName||strName(s.str)||'Sans structure')} · ${esc(s.prog)} · ${s.lines.length} lignes · ${esc(s.date)}</span>${s.sy?'<i class=ok>✓ synchronisé</i>':'<i>● local, non synchronisé</i>'}${s.syncError?'<small class=ex>'+esc(s.syncError)+'</small>':''}</div>`).join('')||'<p class=em>Aucun inventaire.</p>'}<h3 class=section-title>Inventaires sur Neon</h3>${remoteInventoryCards()}<button class="b alt" onclick="pullOms()">Récupérer un inventaire Open mSupply</button><button class="b alt" onclick="scanSrv()">Configurer le serveur local</button></div>`}
 function availableStructures(){const ids=S.districtStructureKeys;return S.str.filter(x=>!Array.isArray(ids)||ids.includes(x.id)).sort((a,b)=>a.nom.localeCompare(b.nom,'fr'))}
 function activeProducts(){return Object.entries(S.cat).filter(([k,c])=>!Array.isArray(S.catalogProductIds)||S.catalogProductIds.includes(c.districtId)||!!S.pendingArticles[k])}
 function availablePrograms(){const names=new Map((S.districtPrograms||[]).filter(p=>progKey(p)).map(p=>[progKey(p),p]));for(const [k,c] of activeProducts()){if(c.prog&&progKey(c.prog))names.set(progKey(c.prog),c.prog)}return [...names.values()].sort((a,b)=>a.localeCompare(b,'fr'))}
@@ -301,8 +324,7 @@ async function accountFinalizeDialog(s){
   if(p===null||p>0&&!receipt||p===0&&receipt)return alert('Saisissez un montant valide et le reçu si nécessaire.');
   if(!$('#rec-complete').checked)return alert('Confirmez la vérification complète du stock.');
   s.accountFinalization={payment:p,receipt,expected:q?.balance??null,complete:true};s.accountQuote=q;s.accountPending=true;s.val=1;s.sy=0;freeze(s);save();closeM();R();
-  if(neonSession?.owner===U&&navigator.onLine){try{const msg=await syncNeon(neonSession.token,neonSession.user);R();alert(msg)}catch(e){alert(e.message)}}
-  else alert('Inventaire enregistré localement. Rapprochement en attente de synchronisation avec le District.');
+  void automaticSync();
  };
 }
 /* Inventaire */
@@ -333,10 +355,10 @@ if(typeof document.addEventListener==='function'){
 if(typeof window.addEventListener==='function')window.addEventListener('scroll',smartClose,{passive:true});
 function sessView(){const s=SS(),lk=s.val;if(s.strict){
  const groups=countedGroups(s),program=productsFor(s),keys=new Set(program.map(([k])=>k)),covered=groups.filter(g=>keys.has(g.key)).length,pct=program.length?Math.round(100*covered/program.length):0,lines=s.lines.filter(countedLine);
- app.innerHTML=`<header class=stock-header><button type=button aria-label="←" onclick="go('h')">←</button><div><b>Inventaire</b><small>${esc(s.date)} · ${lk?'Validé':s.sy?'Synchronisé':'Brouillon local'}</small></div><span class=tag>${navigator.onLine?'En ligne':'Hors ligne'}</span></header><main class=stock-screen><section class=stock-overview><div class=context><div><h2>${esc(s.structureName||strName(s.str))}</h2><small>${esc(s.prog)}</small></div><span class=tag>${lk?'Validé':s.sy?'Neon':'En cours'}</span></div><div class=stock-kpis><div class=stock-kpi><small>Articles comptés</small><b>${groups.length}</b></div><div class=stock-kpi><small>Lots / lignes</small><b>${lines.length}</b></div><div class="stock-kpi value"><small>Valeur totale</small><b>${fmt(invVal(s))}</b></div></div>${accountPanel(s,invVal(s))}<small>${covered} / ${program.length} articles du programme · ${pct}%</small><div class=stock-progress role=progressbar aria-label="Progression de l’inventaire" aria-valuemin=0 aria-valuemax=100 aria-valuenow=${pct}><div style="width:${pct}%"></div></div>${s.syncError?'<p class=ex>'+esc(s.syncError)+'</p>':''}</section><div class=stock-section><h3>Articles inventoriés</h3><small id=counted-results></small></div>${groups.length?'<input class=stock-search id=inventory-search placeholder="Rechercher parmi les articles comptés" aria-label="Rechercher parmi les articles comptés" oninput=inventoryProducts()>':''}<div id=inventory-products></div>${s.str&&!isRec(s)?'<details class=account-fold><summary>Compte de la structure</summary>'+banner(s)+'</details>':''}</main>${smartDock(lk?dockButton('sync','Envoyer au District','syncAll([SS()])','primary'):dockButton('add','Ajouter article','openArticlePicker()','primary')+dockButton('scan','Scanner','scanMenu()')+dockButton('sync','Envoyer au District','syncAll([SS()])')+dockButton('check',isRec(s)?'Finaliser':'Valider','validate()','last'))}`;
+ app.innerHTML=`<header class=stock-header><button type=button aria-label="←" onclick="go('h')">←</button><div><b>Inventaire</b><small>${esc(s.date)} · ${lk?'Validé':s.sy?'Synchronisé':'Brouillon local'}</small></div><span class=tag>${navigator.onLine?'En ligne':'Hors ligne'}</span></header><main class=stock-screen><section class=stock-overview><div class=context><div><h2>${esc(s.structureName||strName(s.str))}</h2><small>${esc(s.prog)}</small></div><span class=tag>${lk?'Validé':s.sy?'Neon':'En cours'}</span></div><div class=stock-kpis><div class=stock-kpi><small>Articles comptés</small><b>${groups.length}</b></div><div class=stock-kpi><small>Lots / lignes</small><b>${lines.length}</b></div><div class="stock-kpi value"><small>Valeur totale</small><b>${fmt(invVal(s))}</b></div></div>${accountPanel(s,invVal(s))}<small>${covered} / ${program.length} articles du programme · ${pct}%</small><div class=stock-progress role=progressbar aria-label="Progression de l’inventaire" aria-valuemin=0 aria-valuemax=100 aria-valuenow=${pct}><div style="width:${pct}%"></div></div>${s.syncError?'<p class=ex>'+esc(s.syncError)+'</p>':''}</section><div class=stock-section><h3>Articles inventoriés</h3><small id=counted-results></small></div>${groups.length?'<input class=stock-search id=inventory-search placeholder="Rechercher parmi les articles comptés" aria-label="Rechercher parmi les articles comptés" oninput=inventoryProducts()>':''}<div id=inventory-products></div>${s.str&&!isRec(s)?'<details class=account-fold><summary>Compte de la structure</summary>'+banner(s)+'</details>':''}</main>${smartDock(lk?dockButton('sync','État de synchronisation','syncAll([SS()])','primary'):dockButton('add','Ajouter article','openArticlePicker()','primary')+dockButton('scan','Scanner','scanMenu()')+dockButton('sync','État de synchronisation','syncAll([SS()])')+dockButton('check',isRec(s)?'Finaliser':'Valider','validate()','last'))}`;
  inventoryProducts();return;
  }
- app.innerHTML=hdr(s.name,1)+`<div class=ct><small>${esc(s.prog)} · ${s.lines.length} lignes ${lk?' · VALIDÉ':''}</small>${banner(s)}${s.lines.map(l=>`<div class=cd><b>${esc(l.name)}</b>${inventoryLine(l,lk)}</div>`).join('')||'<p class=em>Scannez ou ajoutez un produit.</p>'}</div>`+smartDock(lk?dockButton('sync','Envoyer au District','syncAll([SS()])','primary'):dockButton('add','Ajouter article','lineForm()','primary')+dockButton('scan','Scanner','scanLine()')+dockButton('check','Valider','validate()','last')+dockButton('sync','Envoyer au District','syncAll([SS()])'))
+ app.innerHTML=hdr(s.name,1)+`<div class=ct><small>${esc(s.prog)} · ${s.lines.length} lignes ${lk?' · VALIDÉ':''}</small>${banner(s)}${s.lines.map(l=>`<div class=cd><b>${esc(l.name)}</b>${inventoryLine(l,lk)}</div>`).join('')||'<p class=em>Scannez ou ajoutez un produit.</p>'}</div>`+smartDock(lk?dockButton('sync','État de synchronisation','syncAll([SS()])','primary'):dockButton('add','Ajouter article','lineForm()','primary')+dockButton('scan','Scanner','scanLine()')+dockButton('check','Valider','validate()','last')+dockButton('sync','État de synchronisation','syncAll([SS()])'))
 }
 let articlePicker={query:'',filter:'all',limit:60,scan:null};
 function canCreateArticle(){return U?.r==='admin'&&S.districtRole==='ADMIN'&&S.districtLocalUser===U.n}
@@ -685,55 +707,20 @@ function districtInventory(s,structure){
  const lines=s.lines.map(l=>({
  id:l.districtId ||= crypto.randomUUID(),productName:l.name||S.cat[l.ic]?.dci||l.ic,
  productId:l.productId&&S.cat[l.ic]?.districtId===l.productId&&S.catalogProductIds?.includes(l.productId)?l.productId:undefined,barcode:l.code||S.cat[l.ic]?.cip||l.ic,quantity:+l.q,lot:l.lot||'',expiry:l.exp||'',unit:l.u||'',
- programName:l.p||s.prog||'',unitPriceFcfa:Number(l.pv||0)
+ programName:l.p||s.prog||'',unitPriceFcfa:Number(l.pv||0),modified_by:l.by||s.user||U.n
  }));
  return {id:s.districtId,structure,agent:s.user||U.n,date:s.date,validated:!!s.val,lines,...(s.syncRevision!==undefined?{expected_revision:s.syncRevision}:{})};
 }
-async function syncAll(list){
- const items=(list||S.sess.filter(s=>!s.sy||s.accountPending)).filter(s=>s.lines.length);
- if(!items.length)return districtCatalogueSync();
- if(!navigator.onLine)return alert('Hors ligne. Inventaires conservés sur cet appareil. Réessayez avec ⇅.');
- const owner=U;
- try{
- const data=await districtAPI('clinical/bootstrap');
- if(U!==owner)return;
- const accounts=data.structures.filter(x=>['ADMIN','USER'].includes(x.role));
- const choices=accounts.map((x,i)=>'<option value="'+i+'">'+esc(x.nom_entite)+'</option>').join('');
- modal('<h3>Envoyer au district</h3><label>Compte de rapportage</label><select id=da><option value="">Choisir…</option>'+choices+'</select><input id=dp type=password placeholder="Mot de passe du rapportage"><div id=dl></div><button class=b id=ds>Transmettre</button><button class=b id=dc>Fermer</button>');
- const sel=$('#da'),btn=$('#ds'),cancel=$('#dc'),box=$('#dl');
- cancel.onclick=closeM;
- function render(){
-  const admin=accounts[sel.value]?.role==='ADMIN';
-  box.innerHTML=items.map((s,i)=>'<label>'+esc(s.name)+' · '+esc(s.date)+' · '+s.lines.length+' lignes</label>'+(s.structureName?'<p>'+esc(s.structureName)+'</p>':admin?'<select id="target'+i+'"><option value="">Structure destinataire…</option>'+choices+'</select>':'<br>')).join('');
- }
- sel.onchange=render;render();
- btn.onclick=async()=>{
-  const a=accounts[sel.value];
-  if(!a||!$('#dp').value)return alert('Renseignez votre compte de rapportage.');
-  const targets=items.map((s,i)=>s.structureName||(a.role==='ADMIN'?accounts[$('#target'+i).value]?.nom_entite:a.nom_entite));
-  if(a.role==='USER'&&targets.some(t=>t!==a.nom_entite))return alert('Ce compte ne peut envoyer que les inventaires de sa structure.');
-  if(targets.some(x=>!x))return alert('Sélectionnez chaque structure destinataire.');
-  if(!confirm(items.map((s,i)=>s.name+' → '+targets[i]).join('\n')+'\nConfirmer la transmission ?'))return;
-  btn.disabled=cancel.disabled=sel.disabled=true;
-  try{
-   const auth=await districtAPI('clinical/login',{id:Number(a.id),password:$('#dp').value});
-   if(!auth.token||!['ADMIN','USER'].includes(auth.user?.role))throw Error('Compte non autorisé.');
-   rememberNeonAuth(auth);
-   const pending=await flushPendingArticles(auth.token,auth.user);
-   let msg=await refreshDistrictCatalogue(auth.token,auth.user);
-   let sent=0;const errors=[...pending.errors];
-   for(const [i,s] of items.entries()){
-    if(U!==owner)break;
-    try{await sendInventoryWithToken(s,targets[i],auth.token);sent++}catch(e){s.syncError=e.message;save();errors.push(s.name+' : '+e.message)}
-   }
-   msg+='\n'+sent+' inventaire(s) envoyé(s).';
-   try{msg+='\n'+await pullNeonInventories(auth.token)}catch(e){errors.push(e.message)}
-   if(errors.length)msg+='\nEn attente : '+errors.join('\n');
-   closeM();R();alert(msg);
-  }catch(e){closeM();R();alert('Transmission interrompue. Les comptages restent sur cet appareil. '+e.message)}
- };
- }catch(e){alert('District inaccessible. Vos inventaires restent sur cet appareil. '+e.message)}
+function restoreDeviceAuth(){
+ const auth=U&&S.deviceAuth[U.n];neonSession=auth?{token:auth.token,user:auth.user,owner:U}:null;
 }
+async function automaticSync(){
+ if(!U||!navigator.onLine||neonBusy)return;
+ restoreDeviceAuth();if(!neonSession)return;
+ try{await syncNeon(neonSession.token,neonSession.user);if(!document.querySelector('.md'))R()}
+ catch(e){for(const s of S.sess.filter(s=>s.val&&(!s.sy||s.accountPending))){s.syncError=e.status===401?'Autorisation de l’appareil à renouveler.':e.message}save()}
+}
+async function syncAll(){return neonSession?automaticSync():districtCatalogueSync()}
 /* Les prix du District sont prioritaires. Les lignes déjà comptées restent intactes. */
 function mergeDistrictProducts(products){
  let updated=0,added=0,conflicts=0;
@@ -826,7 +813,7 @@ async function refreshDistrictCatalogue(token,user){
 function rememberNeonAuth(auth){
  if(String(S.districtAccountId)!==String(auth.user.id)||S.districtLocalUser!==U.n){S.neonInventories=[];S.neonInventoryCount=0;S.accountQuotes={};}
  S.districtAccountId=auth.user.id;S.districtRole=auth.user.role;S.districtLocalUser=U.n;
- neonSession={token:auth.token,user:auth.user,owner:U};save();
+ S.deviceAuth[U.n]={token:auth.token,user:auth.user,device_id:auth.device_id};neonSession={token:auth.token,user:auth.user,owner:U};save();
 }
 async function flushPendingArticles(token,user){
  const errors=[];let created=0;
@@ -852,10 +839,10 @@ async function flushPendingArticles(token,user){
  return {created,errors};
 }
 async function sendInventoryWithToken(s,structure,token){
- const inventory=districtInventory(s,structure);save();
- const result=await districtAPI('inventory/inventories/sync',{inventory},token);
+ const inventory=districtInventory(s,structure);save();const audit=[];
+ const result=await districtAPI('inventory/inventories/sync',{inventory,audit},token);
  if(!result.ok||result.inventory_id!==inventory.id||result.lines!==inventory.lines.length)throw Error('Envoi non confirmé.');
- s.districtName=structure;s.sy=1;delete s.syncError;
+ for(const a of audit)a.sent=true;s.transmittedBy=U.n;s.transmittedAt=new Date().toISOString();s.districtName=structure;s.sy=1;delete s.syncError;
  if(result.sync_revision!=null)s.syncRevision=result.sync_revision;
  save();
  if(isRec(s)&&s.val&&!s.accountResult){
@@ -893,34 +880,44 @@ async function remoteInventoryForm(id){
   modal(`<h3>${esc(s.structure)} — ${esc(s.inventory_date)}</h3>${s.lines.map(l=>`<div class=rw><span>${esc(l.product_name)}<small> · Lot ${esc(l.lot||'—')} · ${esc(l.expiry_date||'—')}</small></span><b>${esc(l.quantity)} ${esc(l.unit)} · ${fmt(Number(l.unit_price_fcfa)||0)}</b></div>`).join('')}<button class=b onclick=closeM()>Fermer</button>`);
  }catch(e){alert(e.message)}
 }
+async function flushAudit(token){
+ for(;;){
+  const events=(S.audit||[]).filter(e=>!e.sent&&e.by===U.n).slice(0,20);if(!events.length)return;
+  const data=await districtAPI('inventory/audit/sync',{events},token);
+  if(!Array.isArray(data.accepted)||events.some(e=>!data.accepted.includes(e.id)))throw Error('Traçabilité non confirmée.');
+  events.forEach(e=>e.sent=true);save();
+ }
+}
 async function syncNeon(token,user){
  if(neonBusy)return 'Synchronisation déjà en cours.';
  neonBusy=true;
  try{
   const p=await flushPendingArticles(token,user);let message=await refreshDistrictCatalogue(token,user),sent=0,errors=[...p.errors];
-  for(const s of S.sess.filter(s=>(!s.sy||s.accountPending)&&s.lines.length)){
+  for(const s of S.sess.filter(s=>s.val&&s.user===U.n&&(!s.sy||s.accountPending)&&s.lines.length)){
    const structure=s.structureName||s.districtName;
-   if(!structure||!availableStructures().some(x=>x.nom===structure)){errors.push(s.name+' : structure à sélectionner via Envoyer les inventaires');continue}
+   if(!structure||!availableStructures().some(x=>x.nom===structure)){errors.push(s.name+' : structure à sélectionner via État de synchronisation');continue}
    if(s.lines.some(l=>l.q===''||l.q==null)){errors.push(s.name+' : comptage incomplet');continue}
    try{await sendInventoryWithToken(s,structure,token);sent++}catch(e){s.syncError=e.message;save();errors.push(s.name+' : '+e.message)}
   }
   message+='\n'+p.created+' article(s) créé(s) · '+sent+' inventaire(s) transmis.';
+  try{await flushAudit(token)}catch(e){errors.push(e.message)}
   try{message+='\n'+await pullNeonInventories(token)}catch(e){errors.push(e.message)}
   return message+(errors.length?'\nÀ vérifier / en attente :\n'+errors.join('\n'):'');
  }finally{neonBusy=false}
 }
 async function districtCatalogueSync(){
+ if(neonSession?.owner===U)return automaticSync();
  if(!navigator.onLine)return alert('Hors ligne. Les structures, programmes, articles, prix et lots téléchargés restent disponibles.');
  const owner=U;
  try{
   const data=await districtAPI('clinical/bootstrap');if(U!==owner)return;
   const accounts=data.structures.filter(x=>['ADMIN','USER'].includes(x.role));
-  modal('<h3>Synchroniser avec le District</h3><p>Base centrale Neon : récupérer structures, programmes, articles, unités, prix, lots, codes-barres et inventaires. Envoyer les nouveaux articles (admin), lots, codes-barres et comptages locaux. Les prix historiques restent inchangés.</p><label>Compte de rapportage</label><select id=ca><option value="">Choisir…</option>'+accounts.map((a,i)=>'<option value="'+i+'">'+esc(a.nom_entite)+'</option>').join('')+'</select><input id=cp type=password placeholder="Mot de passe du rapportage"><button class=b id=cs>Synchroniser</button><button class=b id=cc>Fermer</button>');
+  modal('<h3>Autoriser cet appareil</h3><p>Saisissez une seule fois les identifiants de rapportage. Après validation, les inventaires seront transmis automatiquement. Hors ligne, ils restent en attente sur cet appareil.</p><label>Compte de rapportage</label><select id=ca><option value="">Choisir…</option>'+accounts.map((a,i)=>'<option value="'+i+'">'+esc(a.nom_entite)+'</option>').join('')+'</select><input id=cp type=password placeholder="Mot de passe du rapportage"><button class=b id=cs>Synchroniser</button><button class=b id=cc>Fermer</button>');
   $('#cc').onclick=closeM;
   $('#cs').onclick=async()=>{
    const a=accounts[$('#ca').value],password=$('#cp').value;if(!a||!password)return alert('Renseignez le compte de rapportage.');
    $('#cs').disabled=$('#cc').disabled=true;
-   try{const auth=await districtAPI('clinical/login',{id:Number(a.id),password});$('#cp').value='';if(!auth.token||!['ADMIN','USER'].includes(auth.user?.role))throw Error('Compte non autorisé.');rememberNeonAuth(auth);const msg=await syncNeon(auth.token,auth.user);closeM();R();alert(msg)}
+   try{const auth=await districtAPI('clinical/login',{id:Number(a.id),password});$('#cp').value='';if(!auth.token||!['ADMIN','USER'].includes(auth.user?.role))throw Error('Compte non autorisé.');const device=await districtAPI('inventory/devices',{operator_name:U.n},auth.token);if(!device.token)throw Error('Autorisation de l’appareil impossible.');rememberNeonAuth(device);const msg=await syncNeon(auth.token,auth.user);closeM();R();alert(msg)}
    catch(e){closeM();R();alert('Synchronisation incomplète : '+e.message)}
   };
  }catch(e){alert('District inaccessible : '+e.message)}
@@ -960,10 +957,10 @@ async function finish(s){if(!S.server)return alert('Validé localement. Envoi à
 try{const r=await pushOms(s);alert('Validé sur Open mSupply : '+r.n+' ligne(s) envoyée(s).'+(r.sk.length?'\nNon envoyées (article inconnu d\'Open mSupply) : '+r.sk.join(', '):''))}catch(e){alert('Envoi à Open mSupply en attente : '+e.message)}R()}
 async function validate(){const s=SS();if(isRec(s)&&!s.oms)return accountFinalizeDialog(s);if(s.strict&&(!s.lines.length||s.lines.some(l=>l.q===''||l.q==null)))return alert('Enregistrez au moins un comptage valide avant de valider.');
 if(!s.oms){const recorded=new Set(s.lines.filter(countedLine).map(l=>l.ic)),remaining=s.strict?productsFor(s).filter(([k])=>!recorded.has(k)).length:0;
-if(!confirm('Valider cet inventaire ? Il ne sera plus modifiable.'+(remaining?'\n'+remaining+' article(s) non inventorié(s) dans ce programme. Ils ne seront pas considérés comme des stocks nuls.':'')))return;s.val=1;freeze(s);s.sy=0;save();R();if(neonSession&&neonSession.owner===U&&navigator.onLine&&s.structureName){try{const msg=await syncNeon(neonSession.token,neonSession.user);R();alert(msg);return}catch(e){neonSession=null}}return syncAll([s])}
+if(!confirm('Valider cet inventaire ? Il ne sera plus modifiable.'+(remaining?'\n'+remaining+' article(s) non inventorié(s) dans ce programme. Ils ne seront pas considérés comme des stocks nuls.':'')))return;s.val=1;freeze(s);s.sy=0;save();R();void automaticSync()}
 const un=s.lines.filter(l=>l.q==='').length;
 if(!confirm('Valider l\'inventaire sur Open mSupply ?\n'+(s.lines.length-un)+' ligne(s) comptée(s), '+un+' non comptée(s).\nLa validation est définitive.'))return;
-s.val=1;s.sy=0;freeze(s);save();R();await finish(s);if(s.lines.length&&s.lines.every(l=>l.q!==''&&l.q!=null))return syncAll([s])}
+s.val=1;s.sy=0;freeze(s);save();R();await finish(s);if(s.lines.length&&s.lines.every(l=>l.q!==''&&l.q!=null))return automaticSync()}
 
 /* Données métier : produits, structures, comptes */
 const num=v=>{v=parseFloat(String(v==null?'':v).replace(/\s/g,'').replace(',','.'));return isNaN(v)?0:v};
@@ -1037,8 +1034,14 @@ function addU(){const n=prompt('Nom d\'utilisateur :');if(!n||S.users.find(u=>u.
 function pw(i){const u=S.users[i],p=prompt('Nouveau mot de passe pour '+u.n);if(p){u.h=sha(u.n+':'+p);save();alert('Mot de passe modifié')}}
 function delU(i){const u=S.users[i];if(u.n==U.n)return alert('Impossible de supprimer votre propre compte');if(confirm('Supprimer '+u.n+' ?')){S.users.splice(i,1);save();R()}}
 
-if(typeof window.addEventListener==='function')window.addEventListener('online',async()=>{if(U&&neonSession?.owner===U){try{await syncNeon(neonSession.token,neonSession.user);R()}catch(e){console.warn('Synchronisation Neon à reprendre',e.message)}}});
+if(typeof window.addEventListener==='function'){
+ window.addEventListener('online',()=>void automaticSync());
+ window.addEventListener('focus',()=>void automaticSync());
+ setInterval(()=>void automaticSync(),60000);
+}
+restoreDeviceAuth();if(neonSession)void automaticSync();
 R();if(!window.InventaireAndroid && 'serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script><script src="collaboratif.js"></script></body></html>
+
 
 

@@ -12,7 +12,7 @@ async function api(path,method,body){
  if(!r.ok||d.ok===false)throw Error(d.error||'Opération impossible.');return d}
 const run=f=>async(...a)=>{try{msg('');return await f(...a)}catch(e){msg(e.message==='Failed to fetch'?'Serveur injoignable.':e.message,true)}};
 
-const url=$('link').href;
+const url=location.href;
 window.copyLink=async()=>{try{await navigator.clipboard.writeText(url);msg('Lien copié.')}catch(e){msg(url)}};
 /* Connexion */
 async function loadAccounts(){try{const d=await (await fetch('/api/clinical/bootstrap')).json();structures=d.structures||[];
@@ -94,7 +94,9 @@ window.saveArticleBatch=e=>{e.preventDefault();run(async()=>{
   $('articles-cancel').disabled=false;for(const x of $('articles-body').querySelectorAll('input'))x.disabled=false;
   if(articleDraft)updateArticleChanges();
  }
- })();return false};
+ 
+
+})();return false};
 
 /* 5 · Articles et fiches techniques */
 const typeOf=d=>String(d.type||'PRODUCT').toUpperCase();
@@ -370,4 +372,18 @@ $('msg').onclick=()=>msg('');
 
 loadAccounts().then(run(show));
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/inventaire/sw.js',{scope:'/inventaire/'}).catch(()=>{});
+window.downloadApk=async()=>{
+ try{
+  if(auth?.user?.role!=='ADMIN')throw Error('Connexion administrateur requise.');
+  const response=await fetch('/api/inventory/apk',{headers:{Authorization:'Bearer '+auth.token},cache:'no-store'});
+  if(!response.ok)throw Error('Téléchargement non autorisé ou indisponible.');
+  const url=URL.createObjectURL(await response.blob()),link=document.createElement('a');link.href=url;link.download='Inventaire-DS.apk';link.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
+ }catch(e){msg(e.message)}
+};
+window.showAudit=run(async()=>{
+ const data=await api('/audit');
+ $('audit-events').innerHTML='<table><thead><tr><th>Date</th><th>Utilisateur</th><th>Action</th><th>Élément</th></tr></thead><tbody>'+data.events.map(e=>'<tr><td>'+esc(e.event_at||e.recorded_at)+'</td><td>'+esc(e.claimed_operator||e.operator_name)+'<small> · transmis par '+esc(e.operator_name)+'</small></td><td>'+esc(e.action)+'</td><td>'+esc(e.section)+' · '+esc(e.object_key)+'</td></tr>').join('')+'</tbody></table>';
+});
 })();
+
+
