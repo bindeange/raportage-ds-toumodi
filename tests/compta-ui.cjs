@@ -37,6 +37,8 @@ const people=[{id:'9',role:'ADMIN',nom_entite:'District'},{id:'1',role:'USER',no
    await page.click('a[href="#valeurs"]');await page.waitForSelector('#tables button');await page.click('#tables button');
    await page.selectOption('#scope','MI');await page.fill('#note','Test de révision');await page.click('#valueForm button.p');
    await page.waitForFunction(()=>document.querySelector('#tables').innerText.includes('Test de révision'));
+   await page.click('#manual-count');await page.fill('#manual-day','2025-08-01');await page.fill('#manual-amount','1 234,50');await page.fill('#manual-reference','PV-UI');await page.fill('#manual-note','Test PV manuel');await page.check('#manual-confirm');
+   await page.click('#manual-form button.p');await page.waitForFunction(()=>document.querySelector('#tables').innerText.includes('PV manuel PV-UI'));
    await page.click('#add');await page.selectOption('#kind','SALE');await page.fill('#amount','150');await page.fill('#cost','50');await page.fill('#ref','VENTE-TEST');
    await page.click('#write button.p');await page.waitForFunction(()=>document.querySelector('#tables').innerText.includes('VENTE-TEST'));
    assert.match(await page.innerText('#metrics'),/700/);

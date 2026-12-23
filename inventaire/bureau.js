@@ -8,7 +8,7 @@ let timeout;const msg=(t,err)=>{clearTimeout(timeout);if(t)timeout=setTimeout(()
 async function api(path,method,body){
  const identity=auth;const r=await fetch('/api/inventory'+path,{method:method||'GET',headers:{'Content-Type':'application/json',...(auth?.token?{Authorization:'Bearer '+auth.token}:{})},body:body?JSON.stringify(body):undefined});
  const d=await r.json().catch(()=>({}));
- if(!auth||auth!==identity)throw Error('Session fermée.');if(r.status===401||r.status===403){logout(true);throw Error('Session expirée : reconnectez-vous.')}
+ if(!auth||auth!==identity)throw Error('Session fermée.');if(r.status===401){logout(true);throw Error('Session expirée : reconnectez-vous.')}
  if(!r.ok||d.ok===false)throw Error(d.error||'Opération impossible.');return d}
 const run=f=>async(...a)=>{try{msg('');return await f(...a)}catch(e){msg(e.message==='Failed to fetch'?'Serveur injoignable.':e.message,true)}};
 
@@ -22,12 +22,13 @@ window.login=run(async()=>{const id=Number($('account').value),password=$('passw
  if(!r.ok||!d.token)throw Error(d.error||'Connexion refusée.');
  if(d.user?.role!=='ADMIN')throw Error('Cette page est réservée au District admin.');
  auth={token:d.token,user:d.user};sessionStorage.setItem(AUTH_KEY,JSON.stringify(auth));$('password').value='';await show()});
-window.logout=(silent)=>{cancelImport();resetArticleEditor();tick++;auth=null;all=[];inventories=[];products=[];programs=[];for(const id of ['metrics','chart','recent','alerts','team','inv-body','detail-body','art-body','prog-body','who','syncstate'])$(id).textContent='';$('art-form').hidden=true;clearInv();sessionStorage.removeItem(AUTH_KEY);$('admin').hidden=true;$('login-card').hidden=false;if(silent!==true)msg('Déconnecté.')};
-async function show(){if(auth?.user?.role!=='ADMIN'){$('admin').hidden=true;$('login-card').hidden=false;return}
+window.logout=(silent)=>{closePhone(true);countDraft=null;countLoadedOwner='';clearCountLine();$('count-rows').textContent='';$('count-title').textContent='';$('count-value').textContent='';$('count-work').hidden=true;$('count-start').hidden=false;cancelImport();resetArticleEditor();tick++;auth=null;all=[];inventories=[];products=[];programs=[];for(const id of ['metrics','chart','recent','alerts','team','inv-body','detail-body','art-body','prog-body','who','syncstate'])$(id).textContent='';$('art-form').hidden=true;clearInv();sessionStorage.removeItem(AUTH_KEY);$('admin').hidden=true;$('login-card').hidden=false;if(silent!==true)msg('Déconnecté.')};
+async function show(){if(auth?.user?.role==='ADMIN'&&auth.user.id==null){sessionStorage.removeItem(AUTH_KEY);auth=null}
+ if(auth?.user?.role!=='ADMIN'){$('admin').hidden=true;$('login-card').hidden=false;return}
  $('login-card').hidden=true;$('admin').hidden=false;$('who').textContent=auth.user.nom_entite||'';await refresh()}
 window.refresh=run(async()=>{$('syncstate').textContent='Synchronisation Neon en cours…';
  const seq=++tick;await loadAccounts();if(seq!==tick)return;const [s,p,c,h]=await Promise.all([api('/settings'),api('/programs'),api('/catalog'),api('/inventories')]);if(seq!==tick)return;all=h.inventories;
- programs=p.programs;products=c.products;renderSettings(s.settings||{});renderPrograms();renderProducts();renderArticlePrograms();overview();await loadInventories();
+ programs=p.programs;products=c.products;prepareCount();renderSettings(s.settings||{});renderPrograms();renderProducts();renderArticlePrograms();overview();await loadInventories();
  $('syncstate').textContent=`${programs.length} programme(s) · ${products.length} article(s) · synchronisé sur Neon à ${new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})}`});
 
 /* 3 · Paramètres */
@@ -269,13 +270,14 @@ window.applyImport=run(async()=>{
 
 /* 6 · Inventaires */
 window.loadInventories=run(async()=>{const q=new URLSearchParams();for(const [k,id] of [['structure','inv-struct'],['agent','inv-agent'],['from','inv-from'],['to','inv-to'],['validated','inv-valid']])if($(id).value)q.set(k,$(id).value);
- $('detail').hidden=true;inventories=q.toString()?(await api('/inventories?'+q)).inventories:all;$('resultCount').textContent=inventories.length+' inventaire(s)'+(inventories.length>=500?' · Limite de 500 résultats atteinte. Affinez les filtres.':'');
+ $('detail').hidden=true;detailInventory=null;inventories=q.toString()?(await api('/inventories?'+q)).inventories:all;$('resultCount').textContent=inventories.length+' inventaire(s)'+(inventories.length>=500?' · Limite de 500 résultats atteinte. Affinez les filtres.':'');
  const names=[...new Set(structures.map(x=>x.nom_entite).concat(all.map(i=>i.structure),inventories.map(i=>i.structure)))].sort(),cur=$('inv-struct').value;
  $('inv-struct').innerHTML='<option value="">Toutes les structures</option>'+names.map(n=>`<option>${esc(n)}</option>`).join('');$('inv-struct').value=cur;
  $('inv-body').innerHTML=inventories.map(i=>`<tr><td>${esc(i.structure)}</td><td>${esc(i.agent||'—')}</td><td>${esc(i.inventory_date)}</td><td><span class="tag ${i.validated?'ok':''}">${i.validated?'Validé':'Non validé'}</span></td><td>${i.line_count}</td><td>${Number(i.total_value_fcfa||0).toLocaleString('fr-FR')}</td><td><button onclick="showInventory('${i.id}')">Détail</button> <button onclick="downloadInventory('${i.id}')">Excel</button></td></tr>`).join('')||'<tr><td colspan="7" class="mu">Aucun inventaire pour ces filtres.</td></tr>'});
 const lineRows=(h,lines)=>lines.map(x=>[h.structure,h.agent||'',h.inventory_date,h.validated?'Validé':'Non validé',x.program_name,x.product_name,x.barcode,x.lot,x.expiry_date||'',Number(x.quantity),x.unit,Number(x.unit_price_fcfa),Number(x.quantity)*Number(x.unit_price_fcfa)]);
 const HEAD=['Structure','Agent','Date','Statut','Programme','Article','Code-barres','Lot','DLC','Quantité','Unité','Prix unitaire (FCFA)','Valeur (FCFA)'];
-window.showInventory=run(async id=>{const d=(await api('/inventories/'+id)).inventory;$('detail-title').textContent=`${d.structure}${d.agent?' · '+d.agent:''} · ${d.inventory_date} · ${d.validated?'validé':'non validé'}`;
+let detailInventory=null;
+window.showInventory=run(async id=>{const d=(await api('/inventories/'+id)).inventory;detailInventory=d;renderDetailActions(d);$('detail-title').textContent=`${d.structure}${d.agent?' · '+d.agent:''} · ${d.inventory_date} · ${d.validated?'validé':'non validé'}`;
  $('detail-body').innerHTML=d.lines.map(x=>`<tr><td>${esc(x.program_name)}</td><td>${esc(x.product_name)}</td><td>${esc(x.barcode)}</td><td>${esc(x.lot)}</td><td>${esc(x.expiry_date||'')}</td><td>${Number(x.quantity)}</td><td>${esc(x.unit)}</td><td>${Number(x.unit_price_fcfa).toLocaleString('fr-FR')}</td></tr>`).join('')||'<tr><td colspan="8" class="mu">Aucune ligne.</td></tr>';$('detail').hidden=false;$('detail').scrollIntoView({behavior:'smooth'})});
 const fname=s=>String(s||'sans-nom').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
 window.downloadInventory=run(async id=>{const d=(await api('/inventories/'+id)).inventory,wb=XLSX.utils.book_new();
@@ -305,6 +307,7 @@ function route(){
 window.addEventListener('hashchange',route);route();
 function jump(id){location.hash=id;route()}
 function clearInv(){
+ detailInventory=null;
  for(const k of ['inv-agent','inv-struct','inv-valid','inv-from','inv-to'])$(k).value='';
  $('detail').hidden=true;
 }
@@ -369,6 +372,298 @@ window.mobileExport=run(async()=>{
 });
 for(const el of document.querySelectorAll('.legacy'))if(localStorage.getItem('inv2'))el.innerHTML='<a href="archives-v1.html">Retrouver mes anciens comptages</a>';
 $('msg').onclick=()=>msg('');
+
+// GS1 DataMatrix : identifiants (AI) et séparateur FNC1 transmis comme ASCII 29.
+ // Les champs variables ne sont jamais découpés en devinant les chiffres suivants.
+ const GS='\x1d';
+ const gs1Fields={
+  '00':[18,18,true],'01':[14,14,true],'02':[14,14,true],
+  '10':[0,20,false],'11':[6,6,true],'12':[6,6,true],'13':[6,6,true],'15':[6,6,true],
+  '16':[6,6,true],'17':[6,6,true],'20':[2,2,true],'21':[0,20,false],'22':[0,20,false],
+  '30':[0,8,true],'37':[0,8,true],'240':[0,30,false],'241':[0,30,false],
+  '242':[0,6,true],'250':[0,30,false],'251':[0,30,false],
+  '710':[0,20,false],'711':[0,20,false],'712':[0,20,false],'713':[0,20,false],
+  '714':[0,20,false],'715':[0,20,false],'716':[0,20,false]
+ };
+ for(let i=90;i<=99;i++)gs1Fields[String(i)]=[0,i===90?30:90,false];
+ function gtinValid(v){
+  if(!/^\d{14}$/.test(v))return false;
+  return [...v].reduce((sum,d,i)=>sum+Number(d)*(i%2===0?3:1),0)%10===0;
+ }
+ function gs1Date(v){
+  if(!/^\d{6}$/.test(v))throw Error('Date de péremption GS1 invalide.');
+  const year=2000+Number(v.slice(0,2)),month=Number(v.slice(2,4)),day=Number(v.slice(4));
+  if(month<1||month>12)throw Error('Mois de péremption GS1 invalide.');
+  const last=new Date(Date.UTC(year,month,0)).getUTCDate();
+  if(day>last)throw Error('Jour de péremption GS1 invalide.');
+  return {value:year+'-'+v.slice(2,4)+'-'+String(day||last).padStart(2,'0'),legacyDay:day===0};
+ }
+ function parseScan(raw){
+  const original=String(raw??'').trim(),plain={code:original,lot:'',exp:''};
+  const explicit=/^\]d2/i.test(original)||original.startsWith(GS)||/^\(\d{2,4}\)/.test(original);
+  const payload=original.replace(/^\]d2/i,'').replace(/^\x1d/,'');
+  // Certains lecteurs suppriment le préfixe FNC1. Un GTIN valide au début permet
+  // alors de reconnaître les chaînes GS1 usuelles sans confondre un EAN-13.
+  if(!explicit&&!(payload.startsWith('01')&&payload.length>=16&&gtinValid(payload.slice(2,16))))return plain;
+  const fields=Object.create(null);
+  try{
+   const add=(ai,value)=>{
+    const rule=gs1Fields[ai];if(!rule)throw Error('Identifiant GS1 non pris en charge : '+ai+'.');
+    const [fixed,max,numeric]=rule;
+    if(!value||value.length>max||(fixed&&value.length!==fixed)||(numeric&&!/^\d+$/.test(value))||/[\x00-\x1f\x7f]/.test(value))throw Error('Champ GS1 ('+ai+') invalide.');
+    if(Object.prototype.hasOwnProperty.call(fields,ai))throw Error('Identifiant GS1 répété : '+ai+'.');
+    fields[ai]=value;
+   };
+   if(payload.startsWith('(')){
+    let rest=payload;
+    while(rest){const m=/^\((\d{2,4})\)(.*?)(?=\(\d{2,4}\)|$)/s.exec(rest);if(!m||!m[0].length)throw Error('Structure GS1 invalide.');add(m[1],m[2]);rest=rest.slice(m[0].length)}
+   }else{
+    let i=0;
+    while(i<payload.length){
+     if(payload[i]===GS)throw Error('Séparateur GS1 inattendu.');
+     const ai=[4,3,2].map(n=>payload.slice(i,i+n)).find(a=>Object.prototype.hasOwnProperty.call(gs1Fields,a));
+     if(!ai)throw Error('Identifiant GS1 non pris en charge.');
+     i+=ai.length;const [fixed]=gs1Fields[ai];
+     if(fixed){add(ai,payload.slice(i,i+fixed));i+=fixed;if(payload[i]===GS)i++}
+     else{let end=payload.indexOf(GS,i);if(end<0)end=payload.length;add(ai,payload.slice(i,end));i=end+1}
+    }
+   }
+   if(!gtinValid(fields['01']||''))throw Error('GTIN absent ou clé de contrôle invalide.');
+   const date=fields['17']?gs1Date(fields['17']):{value:'',legacyDay:false};
+   return {gs1:true,code:fields['01'],lot:fields['10']||'',exp:date.value,legacyDay:date.legacyDay,serial:fields['21']||'',
+    // Une association LOT peut être stable même si chaque boîte a son propre numéro de série.
+    lotCode:fields['10']?'01'+fields['01']+'10'+fields['10']:'',payload};
+  }catch(e){return {...plain,gs1:true,error:e.message}}
+ }
+/* Poste de comptage : brouillon local par compte, transmission et validation distinctes. */
+let countDraft=null,countLoadedOwner='',countEditing=null,countPendingScan=null,countBusy=false,phone=null,phoneQueue=[],installPrompt=null;
+const fcfa=n=>Number(n||0).toLocaleString('fr-FR',{maximumFractionDigits:2})+' FCFA';
+const localDay=()=>new Date().toISOString().slice(0,10);
+const countKey=()=>auth?.user?.id!=null?'invds:desktop-draft:'+auth.user.id:null;
+const accountStructure=name=>structures.find(s=>s.role==='USER'&&s.nom_entite===name&&!/(^|[^a-z0-9])iccm([^a-z0-9]|$)/i.test(name));
+const recProgram=name=>/^(mi|recouvrables?|medicaments?essentiels?(et)?recouvrables?|medicaments?essentiels?|medicamentsetintrants|recouvrables?(et)?medicaments?essentiels?)$/.test(pk(name));
+const accountLink=(name,d)=>{const e=accountStructure(name);if(!e)return false;location.href='comptabilite.html?entity='+encodeURIComponent(e.id)+'&year='+encodeURIComponent(d.slice(0,4))+'#rapprochement';return true};
+function renderDetailActions(d){
+ $('detail-validate').hidden=!!d.validated||!d.sync_revision||!d.lines?.length;
+ $('detail-account').hidden=!d.validated||!accountStructure(d.structure)||!d.lines?.some(x=>recProgram(x.program_name));
+ const total=(d.lines||[]).reduce((a,l)=>a+Number(l.quantity||0)*Number(l.unit_price_fcfa||0),0);
+ $('detail-state').textContent=(d.lines||[]).length+' ligne(s) · '+fcfa(total)+(d.validated?' · Inventaire validé':' · En attente de validation');
+}
+$('detail-account').onclick=()=>{if(detailInventory)accountLink(detailInventory.structure,detailInventory.inventory_date)};
+$('detail-validate').onclick=run(async()=>{
+ const d=detailInventory;if(!d||d.validated||!d.sync_revision)return;
+ if(!confirm('Valider le comptage complet de '+d.structure+' du '+d.inventory_date+' ? Vérifiez les lots, quantités et prix.'))return;
+ $('detail-validate').disabled=true;
+ try{await api('/inventories/'+d.id+'/validate','POST',{expected_revision:Number(d.sync_revision),complete:true});await refresh();await showInventory(d.id);msg('Inventaire validé. Les Recouvrables éligibles apparaissent en comptabilité.')}
+ finally{$('detail-validate').disabled=false}
+});
+function saveCountLocal(){
+ const key=countKey();if(!key||!countDraft)return;
+ localStorage.setItem(key,JSON.stringify(countDraft));
+}
+function prepareCount(){
+ const keepS=$('count-structure').value,keepP=$('count-program').value;
+ $('count-structure').innerHTML='<option value="">Choisir…</option>'+structures.filter(x=>x.role==='USER'||x.role==='ADMIN').map(x=>'<option value="'+esc(x.nom_entite)+'">'+esc(x.nom_entite)+'</option>').join('');
+ $('count-program').innerHTML='<option value="">Choisir…</option>'+programs.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.name)+'</option>').join('');
+ $('count-structure').value=keepS;$('count-program').value=keepP;
+ $('count-date').max=localDay();if(!$('count-date').value)$('count-date').value=localDay();if(!$('count-agent').value)$('count-agent').value=auth?.user?.nom_entite||'';
+ const owner=countKey();if(owner&&countLoadedOwner!==owner){
+  countLoadedOwner=owner;countDraft=null;
+  try{const d=JSON.parse(localStorage.getItem(owner)||'null');if(d?.id&&Array.isArray(d.lines)&&!d.finalized)countDraft=d}catch{}
+  clearCountLine();
+ }
+ renderCount();
+}
+const countProducts=()=>countDraft?products.filter(p=>String(p.program_id)===String(countDraft.programId)||pk(p.program_name)===pk(countDraft.program)):[];
+function fillCountOptions(selected=''){
+ const q=pk($('count-search').value);
+ const ps=countProducts().filter(p=>!q||pk(p.name).includes(q)||pk(p.cip).includes(q)||(p.barcodes||[]).some(c=>pk(c).includes(q))||p.id===selected);
+ $('count-product').innerHTML='<option value="">Choisir un article…</option>'+ps.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+(p.cip?' · '+esc(p.cip):'')+'</option>').join('');
+ $('count-product').value=selected;
+}
+function countLots(p){
+ const lots=new Map();
+ for(const l of [...(p?.lots||[]),...(p?.barcode_details||[]).filter(b=>typeOf(b)==='LOT'),...(countDraft?.lines||[]).filter(l=>l.productId===p?.id).map(l=>({lot_number:l.lot,expiry_date:l.expiry}))])if(l.lot_number&&!lots.has(l.lot_number))lots.set(l.lot_number,l.expiry_date||'');
+ return lots;
+}
+function selectCountProduct(id,{preserve=false}={}){
+ const p=countProducts().find(p=>p.id===id);
+ $('count-unit').value=p?.unit||'';
+ const lots=countLots(p);
+ $('count-known-lot').innerHTML='<option value="">Nouveau lot / saisir</option>'+[...lots].map(([lot,expiry])=>'<option value="'+esc(lot)+'">'+esc(lot)+(expiry?' · '+expiry:'')+'</option>').join('');
+ if(!preserve){$('count-known-lot').value='';$('count-lot').value='';$('count-expiry').value='';
+ const last=countDraft?.lines.filter(l=>l.productId===id).at(-1);
+ $('count-price').value=p?String(last?.unitPriceFcfa??p.unit_price_fcfa??0):''}
+}
+function clearCountLine(){
+ countEditing=null;countPendingScan=null;
+ $('count-line').reset();$('count-code').value='';$('count-scan-state').textContent='';
+ $('count-association').hidden=true;$('count-add').textContent='Enregistrer la ligne';
+ fillCountOptions();selectCountProduct('');
+}
+function renderCount(){
+ $('count-start').hidden=!!countDraft;$('count-work').hidden=!countDraft;$('count-new').hidden=!countDraft;
+ if(!countDraft)return;
+ const d=countDraft;
+ $('count-title').textContent=d.structure+' · '+d.program+' · '+d.date;
+ $('count-sync').textContent=d.validated?'Validé sur Neon':d.revision?(d.dirty?'Modifié localement depuis la transmission':'Brouillon transmis · version '+d.revision):'Brouillon local';
+ $('count-value').textContent=fcfa(d.lines.reduce((a,l)=>a+l.quantity*l.unitPriceFcfa,0));$('count-size').textContent=d.lines.length+' lot(s) ou article(s)';
+ $('count-rows').innerHTML=d.lines.map((l,i)=>'<tr><td>'+esc(l.productName)+(l.cip?' · '+esc(l.cip):'')+'</td><td>'+esc(l.lot||'—')+'</td><td>'+esc(l.expiry||'—')+'</td><td>'+fmt(l.quantity)+'</td><td>'+esc(l.unit)+'</td><td>'+fmt(l.unitPriceFcfa)+'</td><td>'+fcfa(l.quantity*l.unitPriceFcfa)+'</td><td><button data-edit="'+i+'">Modifier</button> <button data-remove="'+i+'">Retirer</button></td></tr>').join('')||'<tr><td colspan="8" class="mu">Aucun article compté. Commencez par scanner ou rechercher une DCI.</td></tr>';
+ $('count-rows').querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>editCountLine(Number(b.dataset.edit)));
+ $('count-rows').querySelectorAll('[data-remove]').forEach(b=>b.onclick=()=>{if(countBusy)return;if(!confirm('Retirer cette ligne du brouillon ?'))return;d.lines.splice(Number(b.dataset.remove),1);d.dirty=true;clearCountLine();saveCountLocal();renderCount()});
+ $('count-save').disabled=$('count-final').disabled=countBusy||!d.lines.length;
+ const selected=$('count-product').value;fillCountOptions(selected);
+}
+$('count-start').onsubmit=run(async e=>{
+ e.preventDefault();if(countDraft)return;
+ const st=$('count-structure').value,pr=programs.find(x=>String(x.id)===$('count-program').value),date=$('count-date').value,agent=$('count-agent').value.trim();
+ if(!st||!pr||!date||date>localDay()||!agent)throw Error('Choisissez la structure, le programme, la date et l’agent.');
+ countDraft={id:crypto.randomUUID(),structure:st,programId:String(pr.id),program:pr.name,date,agent,lines:[],dirty:true,revision:null};
+ saveCountLocal();clearCountLine();renderCount();$('count-code').focus();
+});
+$('count-new').onclick=run(async()=>{
+ if(countBusy)return;
+ if(!confirm('Abandonner ce brouillon local et commencer un nouveau comptage ? '+(countDraft.revision?'Le brouillon déjà transmis restera sur Neon.':'')))return;
+ await closePhone();localStorage.removeItem(countKey());countDraft=null;clearCountLine();renderCount();
+});
+$('count-search').oninput=()=>fillCountOptions($('count-product').value);
+$('count-product').onchange=()=>{const p=countPendingScan,prev=countEditing;selectCountProduct($('count-product').value);if(p){$('count-lot').value=p.lot||'';$('count-expiry').value=p.exp||''}if(prev!=null)$('count-scan-state').textContent='Vérifiez les nouvelles données avant enregistrement.'};
+$('count-known-lot').onchange=()=>{
+ const p=countProducts().find(p=>p.id===$('count-product').value),lot=$('count-known-lot').value;
+ $('count-lot').value=lot;$('count-expiry').value=countLots(p).get(lot)||'';
+ const old=countDraft?.lines.find(l=>l.productId===p?.id&&l.lot===lot);
+ if(old)$('count-price').value=String(old.unitPriceFcfa);
+};
+$('count-clear').onclick=()=>{if(countBusy)return;clearCountLine();advancePhone();$('count-code').focus()};
+function matchingCode(raw){
+ const p=parseScan(raw);
+ if(p.error)throw Error('DataMatrix GS1 : '+p.error);
+ if(p.legacyDay&&!confirm('Péremption mensuelle : utiliser le dernier jour du mois '+p.exp+' ?'))return;
+ // GTIN 14 et EAN-13/8 complétés de zéros ne sont équivalents que si numériques.
+ const forms=new Set([p.code,raw.trim(),p.lotCode].filter(Boolean));
+ if(/^\d{14}$/.test(p.code))forms.add(p.code.replace(/^0+(?=\d{8,13}$)/,''));
+ const allowed=countProducts();
+ const byBarcode=allowed.filter(x=>(x.barcodes||[]).some(c=>forms.has(c))||(x.barcode_details||[]).some(b=>forms.has(b.code)));
+ const matches=byBarcode.length?byBarcode:allowed.filter(x=>forms.has(x.cip));
+ if(matches.length===1){
+  const product=matches[0],details=(product.barcode_details||[]).filter(b=>forms.has(b.code)),lot=details.find(b=>typeOf(b)==='LOT'&&(!p.lot||p.lot===b.lot_number)),pack=details.find(b=>typeOf(b)==='PACK');
+  if(lot&&p.exp&&lot.expiry_date&&p.exp!==lot.expiry_date)throw Error('DLC du DataMatrix différente du lot référencé. Contrôlez avant la saisie.');
+  return {...p,raw,product,lot:p.lot||lot?.lot_number||'',exp:p.exp||lot?.expiry_date||'',factor:pack?Number(pack.factor||1):1,known:true,associationCode:p.code};
+ }
+ if(matches.length>1)throw Error('Plusieurs articles correspondent dans ce programme : sélectionnez la DCI manuellement.');
+ if(products.some(x=>!allowed.includes(x)&&(x.barcodes||[]).some(c=>forms.has(c))))throw Error('Ce code est référencé dans un autre programme. Vérifiez la sélection.');
+ return {...p,raw,known:false,associationCode:p.code,factor:1};
+}
+function useCountScan(raw){
+ if(!countDraft||countBusy||countEditing!==null)return false;
+ if($('count-quantity').value!==''||$('count-product').value){$('count-scan-state').textContent='Enregistrez ou annulez d’abord la ligne actuelle.';return false}
+ try{
+ const r=matchingCode(raw);if(!r)return true;
+ countPendingScan=r;$('count-search').value='';fillCountOptions(r.product?.id||'');selectCountProduct(r.product?.id||'');
+ $('count-lot').value=r.lot||'';$('count-expiry').value=r.exp||'';$('count-code').value=r.raw;
+ if(r.product&&r.lot){const old=countDraft.lines.find(l=>l.productId===r.product.id&&l.lot===r.lot);if(old)$('count-price').value=String(old.unitPriceFcfa)}
+ if(r.product&&r.factor>1)$('count-quantity').value=String(r.factor);
+ $('count-association').hidden=r.known;
+ $('count-scan-state').textContent=r.known?'Article reconnu'+(r.factor>1?' · colis ×'+r.factor:'')+' : indiquez la quantité totale comptée dans l’unité affichée.':'Code inconnu : choisissez la DCI et, si nécessaire, associez le code.';
+ (r.known?$('count-quantity'):$('count-search')).focus();return true;
+ }catch(e){$('count-scan-state').textContent=e.message;return true}
+}
+$('count-scan-form').onsubmit=e=>{e.preventDefault();const raw=$('count-code').value;if(raw.trim())useCountScan(raw);else $('count-code').focus()};
+function editCountLine(i){
+ if(countBusy)return;clearCountLine();const l=countDraft.lines[i];if(!l)return;countEditing=i;
+ fillCountOptions(l.productId);selectCountProduct(l.productId);
+ $('count-lot').value=l.lot;$('count-expiry').value=l.expiry||'';$('count-quantity').value=l.quantity;$('count-price').value=l.unitPriceFcfa;
+ $('count-add').textContent='Mettre à jour la ligne';$('count-quantity').focus();
+}
+$('count-line').onsubmit=run(async e=>{
+ e.preventDefault();if(countBusy||!countDraft)return;
+ const p=countProducts().find(x=>x.id===$('count-product').value),lot=$('count-lot').value.trim(),expiry=$('count-expiry').value;
+ const quantity=Number($('count-quantity').value),price=Number($('count-price').value);
+ if(!p||$('count-quantity').value===''||$('count-price').value===''||!Number.isFinite(quantity)||quantity<0||quantity>99999999999||!Number.isFinite(price)||price<0||price>999999999999)throw Error('Article, quantité et prix valides requis.');
+ if($('opt-req').checked&&(!lot||!expiry))throw Error('Le lot et la DLC sont obligatoires.');
+ if(recProgram(countDraft.program)&&quantity>0&&price<=0)throw Error('Renseignez le prix de ce produit Recouvrables.');
+ const known=countLots(p).get(lot);if(known&&expiry&&known!==expiry)throw Error('DLC différente du lot déjà référencé. Vérifiez le lot.');
+ const duplicate=countDraft.lines.findIndex((l,i)=>i!==countEditing&&l.productId===p.id&&l.lot===lot);
+ if(duplicate>=0&&!confirm('Ce lot a déjà été compté. Remplacer sa quantité par '+quantity+' ? (La quantité n’est pas additionnée automatiquement.)'))return;
+ const i=countEditing??(duplicate>=0?duplicate:countDraft.lines.length),old=countDraft.lines[i],assoc=$('count-association-type').value;
+ if(assoc==='LOT'&&!lot)throw Error('Indiquez le numéro du lot pour associer le code.');
+ let association=old?.association||null;
+ if(countPendingScan&&!countPendingScan.known&&assoc){
+  const code=assoc==='LOT'?(countPendingScan.lotCode||countPendingScan.associationCode):countPendingScan.associationCode;
+  if(!code||code.length>120)throw Error('Code trop long pour l’association. Saisissez un code stable.');
+  association={code,product_id:p.id,type:assoc,...(assoc==='LOT'?{lot_number:lot,expiry_date:expiry||null}:{})};
+ }
+ if(association&&(association.product_id!==p.id||(association.type==='LOT'&&association.lot_number!==lot)))association=null;
+ const line={id:old?.id||crypto.randomUUID(),productId:p.id,productName:p.name,cip:p.cip||'',unit:p.unit||'',programName:countDraft.program,barcode:countPendingScan?(countPendingScan.lotCode||countPendingScan.associationCode):(old?.barcode||p.cip||''),lot,expiry:expiry||known||'',quantity,unitPriceFcfa:price,association};
+ if(duplicate>=0&&i!==duplicate){countDraft.lines[i]=line;countDraft.lines.splice(duplicate,1)}else countDraft.lines[i]=line;
+ if($('count-price-all').checked)countDraft.lines.filter(l=>l.productId===p.id).forEach(l=>l.unitPriceFcfa=price);
+ countDraft.dirty=true;saveCountLocal();clearCountLine();renderCount();advancePhone();if(!$('count-product').value)$('count-code').focus();
+});
+async function transmitCount(){
+ const d=countDraft;if(!d||!d.lines.length)throw Error('Aucune ligne comptée.');
+ if(countEditing!==null||$('count-product').value||$('count-quantity').value!=='')throw Error('Enregistrez ou annulez la ligne en cours.');
+ if(d.revision&&!d.dirty)return d;
+ // Lier les nouveaux lots et codes via l'API existante, qui détecte les conflits.
+ const barcodes=d.lines.map(l=>l.association).filter(Boolean),lots=d.lines.filter(l=>l.lot).map(l=>({product_id:l.productId,lot_number:l.lot,expiry_date:l.expiry||null}));
+ for(let i=0;i<Math.max(barcodes.length,lots.length);i+=500){
+  const sent=await api('/mobile/catalog/sync','POST',{barcodes:barcodes.slice(i,i+500),lots:lots.slice(i,i+500)});
+  if(sent.conflicts?.length||sent.lot_conflicts?.length)throw Error('Conflit de code ou de DLC dans le catalogue. Le comptage local est conservé : corrigez la ligne.');
+ }
+ const inventory={id:d.id,structure:d.structure,date:d.date,agent:d.agent,validated:false,lines:d.lines.map(({association,cip,...l})=>l),expected_revision:d.revision};
+ const result=await api('/inventories/sync','POST',{inventory});
+ if(result.inventory_id!==d.id||result.lines!==d.lines.length||!result.sync_revision)throw Error('Transmission non confirmée.');
+ d.revision=result.sync_revision;d.dirty=false;saveCountLocal();renderCount();return d;
+}
+async function saveDesktopCount(finalize){
+ if(countBusy||!countDraft)return;
+ if(finalize&&!confirm('Attestez-vous que tout le stock de ce programme a été compté et valorisé ?'))return;
+ countBusy=true;renderCount();$('count-line').inert=true;$('count-scan-form').inert=true;
+ try{
+  const d=await transmitCount();
+  if(finalize){
+   if(recProgram(d.program)&&d.lines.some(l=>l.quantity>0&&l.unitPriceFcfa<=0))throw Error('Prix Recouvrables manquants.');
+   const result=await api('/inventories/'+d.id+'/validate','POST',{expected_revision:Number(d.revision),complete:true});
+   if(!result.validated)throw Error('Validation non confirmée.');
+   d.finalized=true;saveCountLocal();await closePhone();countDraft=null;localStorage.removeItem(countKey());clearCountLine();renderCount();
+   try{await refresh();jump('receptions');await showInventory(d.id)}catch{}
+   msg('Inventaire validé sur Neon. Les Recouvrables éligibles sont repris en comptabilité.');
+  }else msg('Brouillon transmis. Validez-le après contrôle.');
+ }finally{countBusy=false;$('count-line').inert=false;$('count-scan-form').inert=false;renderCount()}
+}
+$('count-save').onclick=run(()=>saveDesktopCount(false));$('count-final').onclick=run(()=>saveDesktopCount(true));
+/* Scanner distant : codes bruts seulement, jamais de quantité automatique. */
+function advancePhone(){
+ $('count-next').hidden=!phoneQueue.length;$('count-next').textContent='Code suivant ('+phoneQueue.length+')';
+ if(!countBusy&&phoneQueue.length&&!$('count-product').value&&$('count-quantity').value===''&&countEditing===null&&!countPendingScan){
+  if(useCountScan(phoneQueue[0]))phoneQueue.shift();
+  $('count-next').hidden=!phoneQueue.length;$('count-next').textContent='Code suivant ('+phoneQueue.length+')';
+ }
+}
+$('count-next').onclick=()=>advancePhone();
+async function pollPhone(s){
+ if(phone!==s)return;
+ try{const r=await api('/scanner/poll?id='+encodeURIComponent(s.id)+'&after='+s.cursor);
+  if(phone!==s)return;
+  $('phone-state').textContent=r.paired?'Téléphone appairé · scanner prêt':'En attente de l’appairage · 1 heure maximum';
+  for(const v of r.events||[]){if(v.seq>s.cursor){phoneQueue.push(v.raw);s.cursor=v.seq}}advancePhone();
+ }catch(e){if(phone===s)$('phone-state').textContent=e.message+' · reconnectez le scanner si la session a expiré.'}
+ if(phone===s)s.timer=setTimeout(()=>pollPhone(s),1200);
+}
+async function closePhone(silent=false){
+ const s=phone;phone=null;phoneQueue=[];if(s)clearTimeout(s.timer);
+ $('phone-panel').hidden=true;$('count-next').hidden=true;
+ if(s&&auth)try{await api('/scanner/close','POST',{id:s.id})}catch(e){if(!silent)msg(e.message,true)}
+}
+$('count-phone').onclick=run(async()=>{
+ if(!countDraft||countBusy)return;if(phone){$('phone-panel').hidden=false;return}
+ const r=await api('/scanner/create','POST',{});phone={id:r.id,code:r.code,cursor:0};$('phone-code').value=r.code;$('phone-panel').hidden=false;void pollPhone(phone);
+});
+$('phone-close').onclick=()=>closePhone();
+$('phone-copy').onclick=run(async()=>{if(!phone)return;await navigator.clipboard.writeText(phone.code);msg('Code de liaison copié.')});
+$('phone-link').onclick=run(async()=>{if(!phone)return;await navigator.clipboard.writeText(location.origin+'/inventaire/mobile.html#scanner='+phone.code);msg('Lien de liaison copié.')});
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e});
+window.addEventListener('appinstalled',()=>{installPrompt=null;$('install-bureau').textContent='Application installée';$('install-bureau').disabled=true});
+$('install-bureau').onclick=run(async()=>{if(!installPrompt){msg('Dans Chrome ou Edge, ouvrez le menu du navigateur puis « Installer Inventaire DS » / « Installer ce site en tant qu’application ».');return}await installPrompt.prompt();installPrompt=null});
 
 loadAccounts().then(run(show));
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/inventaire/sw.js',{scope:'/inventaire/'}).catch(()=>{});

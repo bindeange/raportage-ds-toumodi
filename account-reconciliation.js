@@ -17,6 +17,8 @@ CREATE TABLE IF NOT EXISTS ds_recon_counts (
  payment BIGINT NOT NULL DEFAULT 0 CHECK(payment>=0), receipt TEXT NOT NULL DEFAULT '',
  payment_entry_id BIGINT REFERENCES ds_ledger(id), theory_at_validation NUMERIC(24,2)
 );
+ALTER TABLE ds_recon_counts ADD COLUMN IF NOT EXISTS manual_request UUID;
+CREATE UNIQUE INDEX IF NOT EXISTS ds_recon_manual_request ON ds_recon_counts(manual_request) WHERE manual_request IS NOT NULL;
 CREATE INDEX IF NOT EXISTS ds_recon_counts_entity ON ds_recon_counts(entity_id,day);
 CREATE TABLE IF NOT EXISTS ds_recon_audit (
  id BIGSERIAL PRIMARY KEY, entity_id BIGINT NOT NULL, actor BIGINT NOT NULL,
@@ -116,6 +118,23 @@ function install(app,base,wrap,{error,str,identifier,day,money}){
   // La structure ne reçoit ni identifiant de pièce modifiable, ni notes privées ni métadonnées de correction.
   if(!admin&&detail){const safe=r=>({type:r.type,day:r.day,kind:r.kind,amount:r.amount,theoretical:r.theoretical,physical:r.physical,gap:r.gap,gapDay:r.gapDay,variation:r.variation,reversal:!!r.reversal,hasBalance:r.hasBalance});detail.rows=detail.rows.map(safe);detail.last=detail.last?safe(detail.last):null}
   return {admin,year:input.year,ranking:ranks,detail};
+ }));
+ // Saisie directe d'un PV manuel : aucun mouvement financier n'est créé.
+ app.post(base+'/reconciliation/manual',wrap(true,async({db,id,actor,input:b})=>{
+  if(!uuid(b.request)||b.complete!==true)throw error('Référence de demande et comptage complet attesté requis.');
+  const d=day(b.day),p=physical(b.physical),ref=str(b.reference,80),memo=str(b.note,150);
+  if(!ref||!memo)throw error('Référence de PV et observation obligatoires.');
+  const note='PV manuel '+ref+' · '+memo;
+  const old=(await db.query('SELECT *,day::text AS manual_day FROM ds_recon_counts WHERE manual_request=$1',[b.request])).rows[0];
+  if(old){
+   if(String(old.entity_id)!==id||old.manual_day!==d||numeric(old.physical)!==p||old.note!==note)throw error('Cette demande a déjà été utilisée. Actualisez.',409);
+   return {saved:true,already:true};
+  }
+  // Ne pas compter deux fois la même référence pour le même jour.
+  if((await db.query("SELECT 1 FROM ds_recon_counts WHERE entity_id=$1 AND day=$2 AND manual_request IS NOT NULL AND split_part(note,' · ',1)=$3",[id,d,'PV manuel '+ref])).rowCount)throw error('Ce PV est déjà enregistré pour cette date.',409);
+  const row=(await db.query('INSERT INTO ds_recon_counts(entity_id,day,physical,note,actor,manual_request) VALUES($1,$2,$3,$4,$5,$6) RETURNING *',[id,d,p,note,actor.id,b.request])).rows[0];
+  await audit(db,id,actor,'count:'+row.id,null,row,'Saisie manuelle du PV '+ref);
+  return {saved:true};
  }));
  app.post(base+'/reconciliation/bulk',wrap(true,async({db,id,actor,input:b})=>{
   const reason=str(b.reason,250);if(!reason)throw error('Justification obligatoire pour la validation groupée.');
