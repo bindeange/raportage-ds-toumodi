@@ -224,7 +224,7 @@ function migrationRestore(d){
  try{
   localStorage.setItem('inv',encoded);
   if(localStorage.getItem('inv')!==encoded)throw Error('Échec de la vérification de l’écriture.');
-  S=next;return migrationStats(d);
+  S=next;if(recoverCountPrices())save();return migrationStats(d);
  }catch(e){localStorage.setItem('inv',JSON.stringify(previous));S=previous;throw e;}
 }
 function migrationDialog(){
@@ -426,7 +426,7 @@ function renderArticlePicker(){
  const q=searchKey(articlePicker.query),counted=new Set(countedGroups(s).map(g=>g.key));
  const rows=productsFor(s).filter(([k,c])=>(articlePicker.filter!=='todo'||!counted.has(k))&&(!q||searchKey([c.dci,c.cip,c.unit].join(' ')).includes(q)));
  $('#picker-all').classList.toggle('active',articlePicker.filter==='all');$('#picker-todo').classList.toggle('active',articlePicker.filter==='todo');$('#picker-count').textContent=rows.length+' article(s) · '+s.prog;
- el.innerHTML=rows.slice(0,articlePicker.limit).map(([k,c])=>`<button type=button class=picker-row onclick="selectPickerArticle(${arg(k)})"><span><b>${esc(c.dci)}</b><small>CIP ${esc(c.cip||'—')} · ${esc(c.unit||'—')}</small></span><span class=price>${fmt(c.prix||0)}${counted.has(k)?'<small>✓ Déjà compté</small>':''}</span></button>`).join('')||'<p class=stock-empty>Aucun article trouvé.</p>';
+ el.innerHTML=rows.slice(0,articlePicker.limit).map(([k,c])=>`<button type=button class=picker-row onclick="selectPickerArticle(${arg(k)})"><span><b>${esc(c.dci)}</b><small>CIP ${esc(c.cip||'—')} · ${esc(c.unit||'—')}</small></span><span class=price>${fmt(defaultCountPrice(k)??0)}${counted.has(k)?'<small>✓ Déjà compté</small>':''}</span></button>`).join('')||'<p class=stock-empty>Aucun article trouvé.</p>';
  if(rows.length>articlePicker.limit)el.innerHTML+='<button class="b alt" onclick="articlePicker.limit+=60;renderArticlePicker()">Afficher plus d’articles</button>';
 }
 function selectPickerArticle(key){const p=articlePicker.scan;closeM();if(p?.lot)return openLot(key,p.code,p.lot,p.exp,false,p);chooseLot(key,p?.code||'',p)}
@@ -570,7 +570,7 @@ function chooseLot(key,code='',scanData=null){
  const c=S.cat[key],counted=s.lines.filter(l=>l.ic===key&&countedLine(l)),m=new Map(lots(key).map(([k,v])=>[k,v.exp||'']));
  for(const l of counted)if(l.lot)m.delete(l.lot);
  const a=[...m].sort((x,y)=>(x[1]||'9').localeCompare(y[1]||'9'));window._ch={cip:key,code,a,scan:scanData};
- stockSheet(sheetHeader(c.dci,[c.cip?'CIP '+c.cip:'Sans CIP',c.prog,c.unit].filter(Boolean).join(' · '))+`<div class=article-summary><small>Prix général de la DCI sur cet appareil</small><div class=price-row><b>${fmt(c.localPrice??c.prix??0)}</b><span>par ${esc(c.unit||'unité')}</span></div>${counted.length?'<small style="margin:8px 0 0">'+counted.reduce((n,l)=>n+Number(l.q),0)+' '+esc(c.unit)+' déjà comptés · '+fmt(counted.reduce((n,l)=>n+Number(l.q)*num(l.pv),0))+'</small>':''}</div>${scanData?.unknown?'<p class=notice>Code à associer : '+esc(code)+'. Sélectionnez le lot ou ajoutez-le.</p>':''}<div class=article-actions><button onclick="pickLot(-1)">+ Nouveau lot</button><button onclick="barcodeForm(${arg(key)},'',true,'')">+ Code-barres DCI</button></div>${counted.length?'<div class=lot-heading>Lots inventoriés</div>'+counted.map(l=>`<div class=lot-entry><button type=button class=row-main onclick="editCountedLot(${arg(l.id)})"><b>${esc(l.lot||'Sans lot')} · ${esc(l.q)} ${esc(l.u)}</b><small>DLC ${esc(l.exp||'—')} · ${fmt(l.pv||0)}/unité · Modifier</small></button>${l.lot?`<button type=button class=lot-code onclick="barcodeForm(${arg(key)},${arg(l.lot)},true,${arg(l.exp)})">+ Code lot</button>`:''}</div>`).join(''):''}${a.length?'<div class=lot-heading>Lots existants du catalogue</div><div class=lot-list>'+a.map(([k,e],i)=>`<div class=lot-entry><button type=button class=row-main onclick="pickLot(${i})"><b>${esc(k)}</b><small>DLC ${esc(e||'—')} · Compter</small></button><button type=button class=lot-code onclick="barcodeForm(${arg(key)},${arg(k)},true,${arg(e)})">+ Code lot</button></div>`).join('')+'</div>':'<div class=lot-empty>Aucun autre lot enregistré. Vous pouvez ajouter un nouveau lot.</div>'}<button class="b alt" onclick="pickLot(-2)">Compter sans lot</button><button class="b secondary" onclick=closeM()>Retour à l’inventaire</button>`);
+ stockSheet(sheetHeader(c.dci,[c.cip?'CIP '+c.cip:'Sans CIP',c.prog,c.unit].filter(Boolean).join(' · '))+`<div class=article-summary><small>Prix général de la DCI sur cet appareil</small><div class=price-row><b>${fmt(defaultCountPrice(key)??0)}</b><span>par ${esc(c.unit||'unité')}</span></div>${counted.length?'<small style="margin:8px 0 0">'+counted.reduce((n,l)=>n+Number(l.q),0)+' '+esc(c.unit)+' déjà comptés · '+fmt(counted.reduce((n,l)=>n+Number(l.q)*num(l.pv),0))+'</small>':''}</div>${scanData?.unknown?'<p class=notice>Code à associer : '+esc(code)+'. Sélectionnez le lot ou ajoutez-le.</p>':''}<div class=article-actions><button onclick="pickLot(-1)">+ Nouveau lot</button><button onclick="barcodeForm(${arg(key)},'',true,'')">+ Code-barres DCI</button></div>${counted.length?'<div class=lot-heading>Lots inventoriés</div>'+counted.map(l=>`<div class=lot-entry><button type=button class=row-main onclick="editCountedLot(${arg(l.id)})"><b>${esc(l.lot||'Sans lot')} · ${esc(l.q)} ${esc(l.u)}</b><small>DLC ${esc(l.exp||'—')} · ${fmt(l.pv||0)}/unité · Modifier</small></button>${l.lot?`<button type=button class=lot-code onclick="barcodeForm(${arg(key)},${arg(l.lot)},true,${arg(l.exp)})">+ Code lot</button>`:''}</div>`).join(''):''}${a.length?'<div class=lot-heading>Lots existants du catalogue</div><div class=lot-list>'+a.map(([k,e],i)=>`<div class=lot-entry><button type=button class=row-main onclick="pickLot(${i})"><b>${esc(k)}</b><small>DLC ${esc(e||'—')} · Compter</small></button><button type=button class=lot-code onclick="barcodeForm(${arg(key)},${arg(k)},true,${arg(e)})">+ Code lot</button></div>`).join('')+'</div>':'<div class=lot-empty>Aucun autre lot enregistré. Vous pouvez ajouter un nouveau lot.</div>'}<button class="b alt" onclick="pickLot(-2)">Compter sans lot</button><button class="b secondary" onclick=closeM()>Retour à l’inventaire</button>`);
 }
 function pickLot(i){const{cip,code,a,scan}=window._ch;closeM();i<0?openLot(cip,code,'',scan?.exp||'',i===-1,scan):openLot(cip,code,a[i][0],scan?.exp||a[i][1],false,scan)}
 function editCountedLot(id){const scan=window._ch?.scan,code=window._ch?.code;closeM();lineForm(id,scan?.unknown?{...scan,code}:undefined)}
@@ -581,11 +581,34 @@ function selectArticleHtml(s,key){return '<select id=li onchange=fillCip()><opti
 // Les tarifs locaux restent dans la sauvegarde, même après une actualisation Neon.
 // Les inventaires validés conservent toujours leur valorisation historique.
 function storedPrice(v){return v===null||v===undefined||String(v).trim()===''?null:parseCountPrice(v)}
+function latestCountPrice(key){
+ const c=S.cat[key]||{};
+ if(storedPrice(c.lastCountPrice)!==null)return storedPrice(c.lastCountPrice);
+ // Sessions et lignes sont rangées de la plus récente à la plus ancienne.
+ // Les éditions récentes portent leur propre date, indépendante de cet ordre.
+ let latest=null,at=-1;
+ for(const session of S.sess)for(const l of session.lines||[]){
+  if(l.ic!==key||!countedLine(l)||storedPrice(l.pv)===null)continue;
+  const stamp=Number(l.priceUpdatedAt)||0;
+  if(latest===null||stamp>at){latest=storedPrice(l.pv);at=stamp}
+ }
+ return latest;
+}
 function defaultCountPrice(key){
  const c=S.cat[key]||{};
- if(storedPrice(c.lastCountPrice)!==null)return Number(c.lastCountPrice);
- for(const s of S.sess)for(const l of s.lines||[])if(l.ic===key&&countedLine(l)&&storedPrice(l.pv)!==null)return Number(l.pv);
- return storedPrice(c.localPrice)??storedPrice(c.prix);
+ return storedPrice(c.localPrice)??storedPrice(c.prix)??latestCountPrice(key);
+}
+function recoverCountPrices(){
+ let changed=false;
+ for(const [key,c] of Object.entries(S.cat)){
+  if(storedPrice(c.localPrice)!==null)continue;
+  // Récupérer les saisies historiques sans toucher aux inventaires valorisés.
+  const rows=S.sess.flatMap(s=>s.lines||[]).filter(l=>l.ic===key&&countedLine(l)&&storedPrice(l.pv)!==null);
+  const general=rows.filter(l=>l.priceSource!=='lot').sort((a,b)=>(Number(b.priceUpdatedAt)||0)-(Number(a.priceUpdatedAt)||0))[0];
+  const price=general?storedPrice(general.pv):storedPrice(c.prix)===null?latestCountPrice(key):null;
+  if(price!==null){c.localPrice=price;changed=true}
+ }
+ return changed;
 }
 function lotCountPrice(key,lot,line){
  const c=S.cat[key]||{},own=c.lotPrices?.[JSON.stringify(lot||'')];
@@ -610,11 +633,12 @@ function applyCountPrice(key,lot,line,price,scope,initial){
     if(session.val)continue;
     for(const row of session.lines||[])if(row.ic===key&&row!==line&&countPriceScope(row)==='dci'&&!Object.prototype.hasOwnProperty.call(c.lotPrices,JSON.stringify(row.lot||''))){row.pv=price;row.priceSource='dci';session.sy=0}
    }
-   c.localPrice=price;
-   if(S.pendingArticles[key])S.pendingArticles[key].unit_price_fcfa=price;
   }
+  // Mémoriser aussi un prix accepté sans modification dans le formulaire.
+  c.localPrice=price;
+  if(S.pendingArticles[key])S.pendingArticles[key].unit_price_fcfa=price;
  }
- line.pv=price;c.lastCountPrice=price;
+ line.pv=price;line.priceUpdatedAt=Date.now();c.lastCountPrice=price;
 }
 function strictLineForm(s,l,p,key,c,id){
  if(!key)return openArticlePicker(p.unknown?p:null);
@@ -1032,7 +1056,7 @@ function setStr(){const s=SS();if(s.strict)return alert('La structure de cet inv
 function prodView(){app.innerHTML=hdr('Produits')+`<div class=ct><button class=b onclick=districtCatalogueSync()>⇅ Synchroniser avec le District</button><small>${S.catalogSyncAt?'Dernière synchronisation Neon : '+new Date(S.catalogSyncAt).toLocaleString('fr-FR'):'Catalogue du District non encore synchronisé.'}</small><input id=pq placeholder="Rechercher CIP, DCI, programme" oninput=prodList()><small id=pn></small><div id=pl></div></div>`+fab([['Nouveau produit','prodForm()','add'],['Importer Excel',"document.getElementById('xf').click()",'sync'],['Exporter Excel','xexp()','sync'],['Synchroniser','districtCatalogueSync()','sync']])+`<input id=xf type=file accept=".xlsx,.xls,.csv" hidden onchange="ximp(this)">`;prodList()}
 function prodList(){if(!$('#pq'))return;const q=($('#pq').value||'').toLowerCase(),all=activeProducts().filter(([k,c])=>!q||(c.cip+' '+c.dci+' '+c.prog).toLowerCase().includes(q)).sort((x,y)=>(x[1].dci||'').localeCompare(y[1].dci||'')),a=all.slice(0,200);
 $('#pn').textContent=all.length+' produit(s)'+(all.length>200?' (200 premiers affichés)':'');
-$('#pl').innerHTML=a.map(([k,c])=>`<div class=cd onclick="prodForm(${arg(k)})"><b>${esc(c.dci)}</b><span>CIP ${esc(c.cip)} · ${esc(c.prog)} · ${esc(c.unit)} · ${fmt(c.prix||0)}</span><span>${Object.keys(c.lots||{}).length} lot(s) · ${bcOf(k).length} code(s)</span><button class="b alt" onclick="event.stopPropagation();barcodeForm(${arg(k)})">Codes-barres DCI / Lot</button></div>`).join('')||'<p class=em>Aucun produit. Importez un fichier Excel (⬆) ou appuyez sur +.</p>'}
+$('#pl').innerHTML=a.map(([k,c])=>`<div class=cd onclick="prodForm(${arg(k)})"><b>${esc(c.dci)}</b><span>CIP ${esc(c.cip)} · ${esc(c.prog)} · ${esc(c.unit)} · ${fmt(defaultCountPrice(k)??0)}</span><span>${Object.keys(c.lots||{}).length} lot(s) · ${bcOf(k).length} code(s)</span><button class="b alt" onclick="event.stopPropagation();barcodeForm(${arg(k)})">Codes-barres DCI / Lot</button></div>`).join('')||'<p class=em>Aucun produit. Importez un fichier Excel (⬆) ou appuyez sur +.</p>'}
 function prodForm(cip){const c=S.cat[cip]||{lots:{}};modal(`<h3>${cip?'Produit':'Nouveau produit'}</h3><label>CIP</label><input id=pc value="${esc(c.cip||'')}" ${cip?'readonly':''}><label>DCI</label><input id=pd value="${esc(c.dci)}" ${c.districtId?'readonly':''}><div class=g><div><label>Programme</label><select id=pg ${c.districtId?'disabled':''}><option></option>${opts(S.progs,c.prog)}</select></div><div><label>Unité de comptage</label><select id=pu ${c.districtId?'disabled':''}>${opts(S.units,c.unit)}</select></div></div><label>Prix de vente</label><input id=pp type=number inputmode=decimal value="${c.prix??''}" ${c.districtId?'readonly':''}><label>Lots (LOT;AAAA-MM-JJ, un par ligne)</label><textarea id=pl2 rows=4>${esc(Object.entries(c.lots||{}).map(([k,v])=>k+';'+(v.exp||'')).join('\n'))}</textarea><label>Codes-barres / QR (un par ligne)</label><textarea id=pb rows=3>${esc(bcOf(cip||'').join('\n'))}</textarea><button class=b onclick="prodSave('${esc(cip||'')}')">Enregistrer</button>${cip?`<button class=b style="background:#b91c1c" onclick="prodDel('${esc(cip)}')">Supprimer</button>`:''}<button class=b style="background:#64748b" onclick=closeM()>Annuler</button>`)}
 function prodSave(old){const cip=$('#pc').value.trim(),dci=$('#pd').value.trim();if((!cip&&!S.cat[old]?.districtId)||!dci)return alert('CIP et DCI requis');const key=old||newKey(cip,$('#pg').value);if(!old&&S.cat[key])return alert('Ce CIP existe déjà dans ce programme');
 const c=S.cat[key]=S.cat[key]||{cip,lots:{}};if(!c.districtId)Object.assign(c,{dci,prog:$('#pg').value,unit:$('#pu').value,prix:num($('#pp').value),upd:Date.now()});
@@ -1090,6 +1114,7 @@ if(typeof window.addEventListener==='function'){
  window.addEventListener('focus',()=>void automaticSync());
  setInterval(()=>void automaticSync(),60000);
 }
+if(recoverCountPrices())save();
 restoreDeviceAuth();if(neonSession)void automaticSync();
 R();if(!window.InventaireAndroid && 'serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script><script src="collaboratif.js"></script></body></html>

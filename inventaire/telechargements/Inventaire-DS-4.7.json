@@ -1,0 +1,9 @@
+{
+  "version": "4.7",
+  "versionCode": 11,
+  "package": "ci.toumodi.inventaireds.unified",
+  "sha256": "55e45a4c8b36939dcf8ae15bc1a50473b6dfd3ff8bd79bae829a82ae95934781",
+  "certificateSha256": "0bd143f48393c104f9a9c7b7c14a5135afc41d025875cdd5844da2554ceb14f1",
+  "sourceCommit": "713a494f2bd9d4b3731032873f4dff9a1ce8abdf",
+  "workflowRun": 51323793967
+}

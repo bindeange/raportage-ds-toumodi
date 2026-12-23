@@ -25,7 +25,7 @@ const b=enter('LOT-B');
 assert.equal(run("SS().lines.find(l=>l.lot==='LOT-B').pv"),125);
 const c=enter('LOT-C',150,'lot');
 assert.equal(run("lotCountPrice('A','LOT-C')"),150);
-assert.equal(run("defaultCountPrice('A')"),150);
+assert.equal(run("defaultCountPrice('A')"),125,'le prix DCI reste prioritaire sur une exception de lot');
 enter('LOT-D');
 enter('LOT-A',200,'dci',a);
 assert.equal(run("SS().lines.find(l=>l.lot==='LOT-B').pv"),200);
@@ -42,7 +42,8 @@ const transmitted=run("districtInventory(SS(),'Centre fictif')");
 assert.equal(transmitted.lines.find(l=>l.lot==='LOT-C').unitPriceFcfa,150);
 assert.equal(transmitted.lines.find(l=>l.lot==='LOT-B').unitPriceFcfa,200);
 enter('LOT-C',0,'lot',c);enter('LOT-ZERO');
-assert.equal(run("SS().lines.find(l=>l.lot==='LOT-ZERO').pv"),0,'zéro est un vrai prix');
+assert.equal(run("SS().lines.find(l=>l.lot==='LOT-C').pv"),0,'zéro est un vrai prix de lot');
+assert.equal(run("SS().lines.find(l=>l.lot==='LOT-ZERO').pv"),200,'le prix DCI reste prioritaire');
 enter('LOT-C',210,'dci',c);
 assert.equal(run("lotCountPrice('A','LOT-C')"),210);
 assert.equal(run("SS().lines.find(l=>l.lot==='LOT-B').pv"),210);
@@ -55,6 +56,31 @@ run(`S.cat.A={prix:100,lots:{}};S.sess[0].lines=[{id:'old',ic:'A',q:1,pv:100,lot
 enter('NOUVEAU',130);
 assert.equal(run("SS().lines.find(l=>l.id==='old').pv"),130);
 assert.equal(run("SS().lines.find(l=>l.id==='specific').pv"),75);
+// Deux inventaires successifs, migration des anciens prix et redémarrage réel du script.
+run(`S.cat={A:{prix:100,lots:{}},M:{lots:{}}};
+ S.sess=[{id:'ancien',val:1,lines:[
+ {id:'a',ic:'A',lot:'A1',q:2,pv:175},
+ {id:'m1',ic:'M',lot:'M1',q:1,pv:60,priceSource:'lot',priceUpdatedAt:20},
+ {id:'m2',ic:'M',lot:'M2',q:1,pv:40,priceSource:'lot',priceUpdatedAt:10}]}];`);
+const frozen=run('JSON.stringify(S.sess)');
+assert.equal(run('recoverCountPrices()'),true);
+assert.equal(run("defaultCountPrice('A')"),175,'récupération du prix saisi dans un ancien inventaire');
+assert.equal(run("defaultCountPrice('M')"),60,'prix du lot le plus récemment saisi si DCI sans prix');
+assert.equal(run('JSON.stringify(S.sess)'),frozen,'historique jamais revalorisé');
+run(`S.sess.unshift({id:'nouveau',prog:'CMU',lines:[]});cur='nouveau';save();`);
+assert.equal(run("lotCountPrice('A','A2')"),175,'nouvel inventaire prérempli');
+enter('A2');
+assert.equal(run('S.cat.A.localPrice'),175,'prix accepté mémorisé même sans changement');
+// Une nouvelle instance relit seulement le stockage persistant, hors connexion.
+const restarted={...ctx,window:{},sessionStorage:storage()};vm.createContext(restarted);
+vm.runInContext(fs.readFileSync('inventaire/mobile.html','utf8').split('<script>')[1].split('</script>')[0],restarted);
+assert.equal(vm.runInContext("defaultCountPrice('A')",restarted),175);
+run(`S.cat.A={prix:100,localPrice:175,lastCountPrice:900,lotPrices:{'"SPECIAL"':900},lots:{}};`);
+assert.equal(run("lotCountPrice('A','SPECIAL')"),900);
+assert.equal(run("lotCountPrice('A','STANDARD')"),175,'une exception ne remplace pas le tarif DCI');
+run(`S.cat.A={prix:null,lastCountPrice:90,lots:{}};S.cat.Z={prix:0,lastCountPrice:50};`);
+assert.equal(run("defaultCountPrice('A')"),90,'dernier lot utilisé en absence de prix DCI');
+assert.equal(run("defaultCountPrice('Z')"),0,'prix DCI nul conservé');
 console.log('OK prix APK hors ligne : DCI, exceptions, dernier lot, zéro, ancien historique, rechargement, catalogue et transmission.');
 
 const lan={window:{},crypto:crypto.webcrypto,localStorage:storage(),console};vm.createContext(lan);
