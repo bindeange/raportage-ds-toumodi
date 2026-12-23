@@ -154,5 +154,21 @@ async function run(){
 
  console.log('Rapprochement : écart persistant, versement avant inventaire, droits, classement, corrections atomiques et idempotence vérifiés.');
  console.log('PostgreSQL OK : droits, soldes, reports, valorisations, corrections, ventes et marge.');
+ const paymentForm={entity:'2',fund:'MI',kind:'RECEIPT',amount:1750,day:'2025-12-31',key:require('node:crypto').randomUUID(),payer:'Versant',collector:'Agent'};
+ await call('/entry',user,paymentForm,403);
+ await call('/entry',admin,{...paymentForm,payer:''},400);
+ const created=await call('/entry',admin,paymentForm);
+ assert.match(created.numbers[0],/^REC-DS-/);
+ assert.deepEqual((await call('/entry',admin,paymentForm)).numbers,created.numbers);
+ const selection={entity:'2',year:'2025'};
+ const readPayment=async()=>(await call('/receipts',admin,selection)).receipts.find(x=>x.reference===created.numbers[0]);
+ await call('/receipts',other,selection,403);
+ const handoff={entity:'2',payment:(await readPayment()).id,stage:1,sender:'Agent',recipient:'Caissier',reference:'B1'};
+ await call('/remit',admin,{...handoff,stage:2},400);
+ await call('/remit',admin,handoff);
+ await call('/remit',admin,handoff,409);
+ await call('/remit',admin,{...handoff,stage:2,sender:'Caissier',recipient:'Banque',reference:'B2'});
+ assert.equal((await readPayment()).transfers.length,2);
+ await call('/reverse',admin,{entity:'2',entry:handoff.payment,reason:'Test'},400);
 }
 run().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>pool.end());

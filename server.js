@@ -129,7 +129,8 @@ const clinical=require('./clinical-api')(app,pool,DATABASE_URL,Object.keys(NEON_
 require('./inventory-api').installInventoryApi(app, pool);
 app.get('/api/inventory/apk', (req,res)=>{
  if(req.clinicalActor?.role!=='ADMIN'||req.inventoryDevice)return res.status(403).json({ok:false,error:'Accès réservé à l’administration du rapportage.'});
- res.set('Cache-Control','no-store');res.download(path.join(__dirname,'inventaire','telechargements','Inventaire-DS-4.7.apk'),'Inventaire-DS-4.7.apk');
+ const file=req.query.caisse==='1'?'Caisse-DS-1.0.apk':'Inventaire-DS-4.7.apk';
+ res.set('Cache-Control','no-store');res.download(path.join(__dirname,'inventaire','telechargements',file),file);
 });
 
 const deliveryImport = require('./delivery-import');

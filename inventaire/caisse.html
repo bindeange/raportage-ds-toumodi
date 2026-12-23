@@ -1,0 +1,114 @@
+<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'none'; base-uri 'none'"><title>Caisse DS · Toumodi</title>
+<style>
+*{box-sizing:border-box}body{background:#eef5f4;color:#173039;font:16px/1.45 system-ui;margin:0 auto;padding:16px;max-width:680px}h1,h2,p{margin:8px 0}h2{font-size:19px}small{color:#38605d}section,article,details{background:white;border-radius:14px;margin:14px 0;padding:16px;overflow-wrap:anywhere}button,select,input{font:inherit;border-radius:9px;padding:10px;margin:5px 0 12px;border:1px solid #b4cbc8;width:100%;background:white}button{cursor:pointer;background:#00695e;color:white;border:none;font-weight:bold}button:disabled{opacity:.45}summary{font-weight:bold;cursor:pointer}#notice{position:sticky;top:0;color:#7d3100;background:#fff0cb;padding:10px;border-radius:6px}#notice:empty{display:none}pre{white-space:pre-wrap;overflow-wrap:anywhere}#ticket{display:none}@page{margin:0}@media print{body>*{display:none}body{background:white;padding:0}#ticket{display:block;margin:2mm auto;color:black;font:11px monospace}}
+</style>
+<small>DISTRICT SANITAIRE DE TOUMODI</small><h1>Caisse DS</h1>
+<p id="notice" role="status"></p>
+<section id="signin"><form id="login"><label>Compte du district<select id="account" required></select></label><label>Mot de passe<input type="password" id="password" required></label><button>Connexion</button></form></section>
+<main hidden id="desk">
+<section><label>Structure<select id="entity"></select></label><label>Exercice<input id="year" type="number" min="2000" max="2099"></label>
+<label>Papier thermique<select id="width"><option>58 mm</option><option>80 mm</option></select></label>
+<button id="refresh">Actualiser les versements</button>
+<button id="logout">Déconnexion</button></section>
+<details id="create"><summary>＋ Nouveau reçu ESPC</summary>
+<form id="receipt"><label>Programme<select id="fund"><option value="MI">Médicaments et intrants</option><option>CMU</option></select></label>
+<label>Date<input type="date" required id="day"></label>
+<label>Montant en FCFA<input type="number" min="1" max="999999999999" required id="amount"></label>
+<label>Nom du versant<input id="payer" maxlength="100" required></label>
+<label>Agent collecteur<input id="collector" maxlength="100" required></label>
+<label>Motif<input id="memo" maxlength="250"></label>
+<button>Enregistrer le versement</button></form></details>
+<h2>Suivi des versements</h2><section id="totals"></section>
+<div id="list"></div></main><pre id="ticket"></pre>
+<script>
+'use strict';
+const el=id=>document.getElementById(id),base='/api/inventory/accounts',today=new Date().toISOString().slice(0,10);
+const money=n=>Number(n).toLocaleString('fr-FR').replace(/\s/g,' ')+' FCFA';
+const state=['Chez le collecteur','Au district','Déposé par le district'];
+function uuid(){
+ const b=crypto.getRandomValues(new Uint8Array(16));
+ b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;
+ return Array.from(b,x=>x.toString(16).padStart(2,'0')).join('').replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/,'$1-$2-$3-$4-$5');
+}
+let token='',key=uuid(),serial=0,busy=false;
+const say=t=>el('notice').textContent=t;
+async function api(url,body){
+ const r=await fetch(url,{method:body?'POST':'GET',cache:'no-store',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:body?JSON.stringify(body):undefined});
+ const d=await r.json();
+ if(!r.ok||!d.ok)throw Error(d.error||'Réponse invalide');
+ return d;
+}
+async function action(fn){
+ if(busy)return;
+ busy=true;say('');
+ el('desk').inert=true;el('login').inert=true;
+ try{await fn()}catch(e){say(e.message+' · Vérifiez le journal avant toute nouvelle saisie.')}
+ finally{busy=false;el('desk').inert=false;el('login').inert=false}
+}
+function add(parent,type,text){const n=document.createElement(type);n.textContent=text;parent.append(n);return n}
+function button(parent,label,fn){const b=add(parent,'button',label);b.onclick=()=>action(fn)}
+function printReceipt(r,structure){
+ const text=['DISTRICT SANITAIRE DE TOUMODI','RECU DE VERSEMENT',r.reference,r.day+' / '+r.fund,'ESPC : '+structure,'Verse par : '+(r.payer||'Non renseigne'),'Collecteur : '+(r.collector||'Non renseigne'),r.memo,'TOTAL : '+money(r.amount),'Compte : '+r.actor,'Signatures :','',''].join('\n');
+ if(window.Thermal)return Thermal.send(text,el('width').value==='58 mm'?32:48);
+ el('ticket').style.width=el('width').value==='58 mm'?'48mm':'70mm';
+ el('ticket').textContent=text;window.print();
+}
+async function load(){
+ const entity=el('entity').value,structure=el('entity').selectedOptions[0]?.text,year=el('year').value,n=++serial;
+ el('list').replaceChildren();el('totals').textContent='';
+ if(!entity)return;
+ const {receipts}=await api(base+'/receipts?entity='+entity+'&year='+encodeURIComponent(year));
+ if(n!==serial)return;
+ const totals=[0,0,0];
+ for(const r of receipts){
+  const i=r.transfers.length,card=add(el('list'),'article','');
+  totals[i]+=Number(r.amount);
+  add(card,'small',r.day+' · '+r.fund+' · '+r.reference);
+  add(card,'h2',money(r.amount)+' · '+state[i]);
+  add(card,'p',(r.payer||'Versant non renseigné')+' → '+(r.collector||'Collecteur non renseigné'));
+  add(card,'small','Compte '+r.actor+' · '+new Date(r.recorded).toLocaleString('fr-FR'));
+  if(r.memo)add(card,'p',r.memo);
+  for(const t of r.transfers){
+   add(card,'p',state[t.stage]+' · '+t.sender+' → '+t.recipient+' · '+t.reference);
+   add(card,'small',new Date(t.recorded).toLocaleString('fr-FR')+' · Compte '+t.actor);
+  }
+  if(r.reference.startsWith('REC-DS-')&&r.payer)button(card,'Imprimer le reçu',()=>printReceipt(r,structure));
+  if(i<2)button(card,i?'Dépôt banque ou fournisseur':'Remise au district',async()=>{
+   const sender=r.transfers[i-1]?.recipient||r.collector||prompt('Nom du remettant');
+   if(!sender)return;
+   const recipient=prompt(i?'Banque ou fournisseur et nom du bénéficiaire':'Nom du caissier du district');
+   if(!recipient)return;
+   const reference=prompt('Référence du bordereau');
+   if(!reference||!confirm('Remise intégrale de '+money(r.amount)+' de '+sender+' à '+recipient+' ?'))return;
+   await api(base+'/remit',{entity,payment:r.id,stage:i+1,sender,recipient,reference});await load();
+  });
+ }
+ state.forEach((s,i)=>add(el('totals'),'p',s+' · '+money(totals[i])));
+ add(el('totals'),'b','Total encaissé · '+money(totals.reduce((a,b)=>a+b,0)));
+}
+el('year').value=today.slice(0,4);el('day').value=el('day').max=today;
+el('login').onsubmit=e=>{e.preventDefault();action(async()=>{
+ token='';const d=await api('/api/clinical/login',{id:Number(el('account').value),password:el('password').value});
+ el('password').value='';token=d.token;
+ const a=await api(base+'?year='+el('year').value);
+ if(!a.admin)throw Error('Accès district requis');
+ el('entity').replaceChildren(new Option('Choisir un ESPC',''));
+ for(const x of a.entities)el('entity').add(new Option(x.name,x.id));
+ el('signin').hidden=true;el('desk').hidden=false;
+})};
+el('logout').onclick=()=>location.reload();
+el('refresh').onclick=el('entity').onchange=el('year').onchange=()=>action(load);
+el('receipt').onsubmit=e=>{e.preventDefault();action(async()=>{
+ const body={key,kind:'RECEIPT'};
+ for(const k of ['entity','fund','day','amount','collector','payer','memo'])body[k]=el(k).value.trim();
+ if(!body.entity)throw Error('Choisissez un ESPC');
+ body.amount=Number(body.amount);
+ if(!confirm(el('entity').selectedOptions[0].text+' · '+money(body.amount)+' reçus de '+body.payer+' ?'))return;
+ const d=await api(base+'/entry',body);
+ key=uuid();el('year').value=body.day.slice(0,4);
+ el('receipt').reset();el('day').value=today;el('create').open=false;
+ say('Reçu enregistré · '+d.numbers[0]);await load();
+})};
+action(async()=>{const d=await api('/api/clinical/bootstrap');for(const x of d.structures.filter(x=>x.role==='ADMIN'))el('account').add(new Option(x.nom_entite,x.id))});
+</script></html>

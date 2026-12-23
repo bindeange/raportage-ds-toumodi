@@ -667,12 +667,12 @@ $('install-bureau').onclick=run(async()=>{if(!installPrompt){msg('Dans Chrome ou
 
 loadAccounts().then(run(show));
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/inventaire/sw.js',{scope:'/inventaire/'}).catch(()=>{});
-window.downloadApk=async()=>{
+window.downloadApk=async(caisse=false)=>{
  try{
   if(auth?.user?.role!=='ADMIN')throw Error('Connexion administrateur requise.');
-  const response=await fetch('/api/inventory/apk',{headers:{Authorization:'Bearer '+auth.token},cache:'no-store'});
+  const response=await fetch(caisse?'/api/inventory/apk?caisse=1':'/api/inventory/apk',{headers:{Authorization:'Bearer '+auth.token},cache:'no-store'});
   if(!response.ok)throw Error('Téléchargement non autorisé ou indisponible.');
-  const url=URL.createObjectURL(await response.blob()),link=document.createElement('a');link.href=url;link.download='Inventaire-DS.apk';link.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
+  const url=URL.createObjectURL(await response.blob()),link=document.createElement('a');link.href=url;link.download=caisse?'Caisse-DS-1.0.apk':'Inventaire-DS.apk';link.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
  }catch(e){msg(e.message)}
 };
 window.showAudit=run(async()=>{

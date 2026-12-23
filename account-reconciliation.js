@@ -151,7 +151,7 @@ function install(app,base,wrap,{error,str,identifier,day,money}){
     if(r.kind.startsWith('OPEN_')&&!posted.endsWith('-01-01'))throw error('Le report initial doit être au 1er janvier.');
     const ref=str(r.reference,80),memo=str(r.memo??'',250);if(!ref)throw error('Référence obligatoire.');
     const a=money(r.amount);
-    if(old.document_key){
+    if(old.document_key||(await db.query('SELECT 1 FROM ds_remittances WHERE payment=$1',[old.id])).rowCount){
      if(old.original_day===posted&&old.kind===r.kind&&Number(old.amount)===a&&old.reference===ref&&old.memo===memo)continue;
      throw error('Pièce numérotée. Annulez-la depuis le journal avant correction.');
     }

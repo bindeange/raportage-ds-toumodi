@@ -123,7 +123,7 @@ function printPiece(r){
  District sanitaire de Toumodi<h2>${title}</h2><b>${esc(r.reference)}</b><br>${date(r.day)}
  <p>ESPC · ${esc(current().name)}<br>${esc(funds[r.fund])}<br>${esc(r.memo)}</p>
  <p>${receipt?'Montant reçu':'Total facturé'}<br><strong>${fmt(r.amount)} FCFA</strong></p>
- ${r.counterpart?'Pièce liée · '+esc(r.counterpart):''}<p>Signature et cachet</p><br><br></html>`);
+ ${r.counterpart?'Pièce liée · '+esc(r.counterpart):''}${r.payer?'<p>Versant · '+esc(r.payer)+'<br>Collecteur · '+esc(r.collector)+'</p>':''}<p>Signature et cachet</p><br><br></html>`);
  w.document.close();
 }
 function journal(sales){
@@ -241,6 +241,10 @@ let pieceKey;
 function typeChange(){
  const k=$('kind').value,opening=k.startsWith('OPEN_'),y=$('year').value;
  const auto=['PAID','INVOICE','RECEIPT'].includes(k);
+ for(const name of ['payer','collector']){
+  const show=['PAID','RECEIPT'].includes(k);
+  $(name).required=show;$(name).closest('label').hidden=!show;
+ }
  $('ref').disabled=auto;
  $('ref').closest('label').hidden=auto;
  $('costLabel').hidden=k!=='SALE';$('cost').disabled=k!=='SALE';
@@ -270,6 +274,7 @@ $('write').onsubmit=e=>{
  const p={entity:$('target').value,fund:$('book').value,kind,day:$('date').value,reference:$('ref').value,amount:parseMoney($('amount').value),cost:kind==='SALE'&&$('cost').value!==''?parseMoney($('cost').value):null,memo:$('memo').value};
  if(!Number.isSafeInteger(p.amount)||p.amount<=0||p.cost!=null&&(!Number.isSafeInteger(p.cost)||p.cost<0))return alert('Montant entier FCFA valide requis.');
  p.key=pieceKey;
+ if(['PAID','RECEIPT'].includes(kind)){p.payer=$('payer').value;p.collector=$('collector').value}
  save('/entry',p,$('editor'),()=>{$('entity').value=p.entity;$('fund').value=p.fund;location.hash=kind==='SALE'?'ventes':['PAID','INVOICE','RECEIPT'].includes(kind)?'journal':'rapprochement'});
 };
 let manualRequest=null;
