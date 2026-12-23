@@ -13,13 +13,14 @@ module.exports=function installClinical(app,pool,databaseUrl,legacyTables){
   await pool.query(`ALTER TABLE entites ADD COLUMN IF NOT EXISTS code_dhis2 text;
    CREATE TABLE IF NOT EXISTS clinical_reports(code_dhis2 text NOT NULL,mois integer NOT NULL,annee integer NOT NULL,rows_json jsonb NOT NULL DEFAULT '[]',summary_json jsonb,status text NOT NULL DEFAULT 'BROUILLON',revision integer NOT NULL DEFAULT 1,updated_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(code_dhis2,mois,annee));
    ALTER TABLE clinical_reports ADD COLUMN IF NOT EXISTS pnls_review jsonb;
+   CREATE TABLE IF NOT EXISTS inventory_devices(id uuid PRIMARY KEY, token_hash text UNIQUE NOT NULL, entity_id bigint NOT NULL, operator_name text NOT NULL, revoked boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT now());
    CREATE TABLE IF NOT EXISTS clinical_options(id integer PRIMARY KEY DEFAULT 1,payload jsonb NOT NULL);
    CREATE TABLE IF NOT EXISTS pnls_dhis2_links(code_dhis2 text PRIMARY KEY, pnls_id text NOT NULL UNIQUE);`);
   // The legacy SQL endpoint uses a separate login that has no access to patient tables or passwords.
   const role='reporting_legacy_api',pw=crypto.createHmac('sha256',signingKey).update('legacy-db-login').digest('hex');
   await pool.query(`DO $$ BEGIN CREATE ROLE ${role} LOGIN NOINHERIT; EXCEPTION WHEN duplicate_object THEN NULL; END $$; ALTER ROLE ${role} PASSWORD '${pw}'; GRANT USAGE ON SCHEMA public TO ${role};`);
   for(const table of legacyTables){if(['entites','parametres'].includes(table))continue;if(!(await pool.query('SELECT to_regclass($1) AS name',[table])).rows[0].name)continue;await pool.query(`GRANT SELECT ON TABLE public.${table} TO ${role}`);if(['rapports','rapport_stock_details','rapport_indicateurs'].includes(table)){await pool.query(`GRANT INSERT,UPDATE,DELETE ON TABLE public.${table} TO ${role}`);const q=await pool.query('SELECT pg_get_serial_sequence($1,$2) AS seq',[table,'id']);if(q.rows[0]?.seq)await pool.query(`GRANT USAGE,SELECT ON SEQUENCE ${q.rows[0].seq} TO ${role}`);}}
-  await pool.query(`GRANT SELECT(id,nom_entite,login,role,code_structure,code_dhis2) ON entites TO ${role}; REVOKE ALL ON clinical_reports,clinical_options,pnls_dhis2_links FROM PUBLIC,${role};`);
+  await pool.query(`GRANT SELECT(id,nom_entite,login,role,code_structure,code_dhis2) ON entites TO ${role}; REVOKE ALL ON inventory_devices,clinical_reports,clinical_options,pnls_dhis2_links FROM PUBLIC,${role};`);
   const url=new URL(databaseUrl);url.username=role;url.password=pw;legacyPool=new Pool({connectionString:url.toString(),ssl:{rejectUnauthorized:false}});
  })();ready.catch(e=>console.error('Clinical initialization failed:',e.message));
  const allowed=s=>s&&s.role==='ADMIN'||s&&s.role==='USER'&&!/ICCM/i.test((s.nom_entite||'')+' '+(s.code_structure||''));
@@ -32,7 +33,23 @@ module.exports=function installClinical(app,pool,databaseUrl,legacyTables){
  const throttle=(key,limit)=>{const now=Date.now();let e=attempts.get(key);if(!e||e.until<now)e={count:0,until:now+WINDOW};e.count++;attempts.set(key,e);if(e.count>limit)throw fail('Trop de tentatives. Réessayez dans 15 minutes.',429);};
  setInterval(()=>{const now=Date.now();for(const [k,e] of attempts)if(e.until<now)attempts.delete(k);},10*60*1000).unref();
  app.post('/api/clinical/login',route(async(req,res)=>{const id=Number(req.body?.id),password=req.body?.password;throttle('ip:'+req.ip,60);const key=req.ip+':'+id;throttle(key,10);if(!Number.isInteger(id)||typeof password!=='string'||!password)throw fail('Identifiants incorrects.',401);const q=await pool.query('SELECT * FROM entites WHERE id=$1',[id]);const u=q.rows[0];let valid=allowed(u)&&u.mot_de_passe&&safeEqual(password,u.mot_de_passe);if(u?.role==='ADMIN'){const g=(await pool.query("SELECT valeur FROM parametres WHERE cle='mot_de_passe_global'")).rows[0]?.valeur;if(g)valid ||=safeEqual(password,g);}if(!valid)throw fail('Identifiants incorrects.',401);attempts.delete(key);res.json({ok:true,token:tokenFor(id),user:await actorById(id)});}));
- app.use('/api',async(req,res,next)=>{try{await ready;const token=String(req.headers.authorization||'').replace(/^Bearer /,'');const [p,sig]=token.split('.');if(!p||!safeEqual(sig,crypto.createHmac('sha256',signingKey).update(p).digest('base64url')))throw fail('Connexion requise.',401);let data;try{data=JSON.parse(Buffer.from(p,'base64url'));}catch{throw fail('Session invalide.',401);}if(data.exp<Date.now())throw fail('Session expirée.',401);const actor=await actorById(data.id);if(!allowed(actor))throw fail('Accès refusé.',403);req.clinicalActor=actor;if(!req.path.startsWith('/clinical/')&&!req.path.startsWith('/inventory/')&&req.path!=='/query'&&actor.role!=='ADMIN')throw fail('Accès réservé au district.',403);next();}catch(e){res.status(e.status||503).json({ok:false,error:e.status?e.message:'Service en cours de démarrage.'});}});
+ app.use('/api',async(req,res,next)=>{try{await ready;const token=String(req.headers.authorization||'').replace(/^Bearer /,'');if(token.startsWith('invdev_')){
+ const device=(await pool.query('SELECT id,entity_id,operator_name FROM inventory_devices WHERE token_hash=$1 AND revoked=false',[crypto.createHash('sha256').update(token).digest('hex')])).rows[0];
+ if(!device)throw fail('Autorisation de cet appareil révoquée.',401);
+ const actor=await actorById(device.entity_id);if(!allowed(actor))throw fail('Accès refusé.',403);
+ if(!(req.path.startsWith('/inventory/')&& !req.path.startsWith('/inventory/devices') && !req.path.startsWith('/inventory/apk'))&&req.path!=='/clinical/context')throw fail('Autorisation limitée à l’inventaire.',403);
+ req.clinicalActor=actor;req.inventoryDevice=device;return next();
+ }const [p,sig]=token.split('.');if(!p||!safeEqual(sig,crypto.createHmac('sha256',signingKey).update(p).digest('base64url')))throw fail('Connexion requise.',401);let data;try{data=JSON.parse(Buffer.from(p,'base64url'));}catch{throw fail('Session invalide.',401);}if(data.exp<Date.now())throw fail('Session expirée.',401);const actor=await actorById(data.id);if(!allowed(actor))throw fail('Accès refusé.',403);req.clinicalActor=actor;if(!req.path.startsWith('/clinical/')&&!req.path.startsWith('/inventory/')&&req.path!=='/query'&&actor.role!=='ADMIN')throw fail('Accès réservé au district.',403);next();}catch(e){res.status(e.status||503).json({ok:false,error:e.status?e.message:'Service en cours de démarrage.'});}});
+ app.post('/api/inventory/devices',route(async(req,res)=>{
+ const name=String(req.body?.operator_name||'').trim();if(!name||name.length>120)throw fail('Nom de l’utilisateur requis.');
+ const id=crypto.randomUUID(),token='invdev_'+crypto.randomBytes(32).toString('base64url');
+ await pool.query('INSERT INTO inventory_devices(id,token_hash,entity_id,operator_name) VALUES($1,$2,$3,$4)',[id,crypto.createHash('sha256').update(token).digest('hex'),req.clinicalActor.id,name]);
+ res.json({ok:true,device_id:id,token,user:req.clinicalActor});
+ }));
+ app.delete('/api/inventory/devices/:id',route(async(req,res)=>{
+ if(req.clinicalActor.role!=='ADMIN')throw fail('Accès réservé au district.',403);
+ await pool.query('UPDATE inventory_devices SET revoked=true WHERE id=$1',[req.params.id]);res.json({ok:true});
+ }));
  async function scope(req){const requested=String(req.body?.code_dhis2??req.query?.code_dhis2??'').trim(),a=req.clinicalActor;if(a.role!=='ADMIN'&&requested!==String(a.code_dhis2||''))throw fail('Accès limité aux patients de votre structure.',403);const q=await pool.query("SELECT id,nom_entite,role,code_structure,code_dhis2 FROM entites WHERE code_dhis2=$1 AND role='USER' AND upper(nom_entite) NOT LIKE '%ICCM%' AND upper(coalesce(code_structure,'')) NOT LIKE '%ICCM%'",[requested]);if(q.rows.length!==1)throw fail('Structure DHIS2 introuvable ou ambiguë.');return q.rows[0];}
  function period(b){const m=Number(b.mois),y=Number(b.annee);if(!Number.isInteger(m)||m<1||m>12||!Number.isInteger(y)||y<2020||y>2100)throw fail('Période invalide.');return[m,y];}
  app.post('/api/deliveries/import',route(async(req,res)=>{
@@ -961,3 +978,4 @@ function evaluateImport(rawRows,known,monthlyRows,opts,m,y,origin,{review=false}
  app.get('/api/clinical/sync/export',route(async(req,res)=>{if(req.clinicalActor.role!=='ADMIN')throw fail('Accès district requis.',403);const after=Number(req.query.offset||0);res.json({ok:true,records:(await pool.query('SELECT * FROM clinical_reports ORDER BY code_dhis2,annee,mois LIMIT 30 OFFSET $1',[after])).rows});}));
  return {ready,query:async(req,sql,params)=>{await ready;if(req.clinicalActor.role==='ADMIN')return pool.query(sql,params);if(/^\s*SELECT\s+cle\s*,\s*valeur\s+FROM\s+parametres\s*;?\s*$/i.test(sql))return pool.query("SELECT cle,valeur FROM parametres WHERE cle IN ('mois_actif','annee_active','saisie_ouverte')");return legacyPool.query(sql,params);}};
 };
+

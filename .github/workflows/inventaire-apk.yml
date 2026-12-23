@@ -17,6 +17,8 @@ jobs:
           persist-credentials: false
       - run: node android-inventaire/test.cjs
       - run: node tests/inventaire-prices.cjs
+      - run: node tests/inventaire-autosync.cjs
+      - run: node tests/inventaire-device-auth.cjs
       - run: |
           mkdir -p /tmp/invds-lan-test
           javac -d /tmp/invds-lan-test android-inventaire/LocalCount.java tests/LocalCountSmoke.java
@@ -24,9 +26,9 @@ jobs:
       - run: bash android-inventaire/build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: Inventaire-4.5-candidat-non-signe
+          name: Inventaire-4.6-candidat-non-signe
           path: |
-            Inventaire-DS-4.5-unsigned.apk
+            Inventaire-DS-4.6-unsigned.apk
             apksigner.jar
           if-no-files-found: error
   interface:
@@ -43,4 +45,5 @@ jobs:
           node tests/inventaire-collaboratif.cjs
 # Aucune publication automatique : conserver la version 4.0 immuable.
 # La version unifiée est signée et diffusée seulement après validation des essais.
+
 

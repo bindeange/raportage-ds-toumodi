@@ -1,0 +1,21 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const source=fs.readFileSync('inventaire/mobile.html','utf8').split('<script>')[1].split('</script>')[0];
+const nodes={},storage={};const element=id=>nodes[id]??={value:'',insertAdjacentHTML(){},remove(){}};
+const localStorage={getItem:k=>storage[k]??null,setItem:(k,v)=>storage[k]=v};
+const ctx={document:{getElementById:id=>element('#'+id),querySelector:id=>id==='.md'?null:element(id),querySelectorAll:()=>[]},window:{},navigator:{onLine:false},localStorage,sessionStorage:{getItem:()=>null,setItem(){}},crypto:require('node:crypto').webcrypto,alert(){},console};
+vm.createContext(ctx);vm.runInContext(source,ctx);
+(async()=>{
+ vm.runInContext(`U={n:'Alice',r:'admin'};S.users=[U];S.cat={a:{dci:'Article',unit:'Boîte',prix:100,lots:{}}};S.str=[{id:'x',nom:'Centre'}];S.districtStructureKeys=['x'];S.sess=[{id:'draft',user:'Alice',date:'2026-12-23',structureName:'Centre',lines:[{ic:'a',q:1,name:'Article',pv:100,by:'Alice'}]},{id:'ready',user:'Alice',date:'2026-12-23',structureName:'Centre',val:1,lines:[{ic:'a',q:2,name:'Article',pv:100,by:'Bob'}]}];rememberNeonAuth({token:'invdev_test',device_id:'device',user:{id:1,role:'ADMIN'}});`,ctx);
+ assert.equal(JSON.parse(storage.inv).deviceAuth.Alice.token,'invdev_test');
+ assert.ok(JSON.parse(storage.inv).audit.some(e=>e.by==='Alice'&&e.section==='sess'));
+ vm.runInContext(`neonSession=null;restoreDeviceAuth();if(neonSession.token!=='invdev_test')throw Error('Authorization not restored');`,ctx);
+ let calls=0;ctx.mockSend=async inventory=>{calls++;assert.equal(inventory.id,'ready');if(calls===1)throw Error('Network interrupted');return {ok:true}};
+ vm.runInContext(`flushAudit=async()=>{};flushPendingArticles=async()=>({created:0,errors:[]});refreshDistrictCatalogue=async()=>'';pullNeonInventories=async()=>'';sendInventoryWithToken=async s=>{await mockSend(s);s.sy=1;save()};R=()=>{};`,ctx);
+ ctx.navigator.onLine=true;
+ await vm.runInContext('automaticSync()',ctx);assert.equal(calls,1);assert.equal(vm.runInContext("S.sess.find(s=>s.id==='ready').sy",ctx),undefined);
+ await vm.runInContext('automaticSync()',ctx);assert.equal(calls,2);assert.equal(vm.runInContext("S.sess.find(s=>s.id==='ready').sy",ctx),1);
+ await vm.runInContext('automaticSync()',ctx);assert.equal(calls,2);
+ assert.equal(vm.runInContext("S.sess.find(s=>s.id==='draft').sy",ctx),undefined);
+ vm.runInContext(`S.sess[1].sy=0;U={n:'Bob'};restoreDeviceAuth()`,ctx);await vm.runInContext('automaticSync()',ctx);assert.equal(calls,2);
+ console.log('OK durable authorization, named audit, validated-only queue, network retry, no duplicate retry after acknowledgment, user isolation');
+})().catch(e=>{console.error(e);process.exitCode=1});

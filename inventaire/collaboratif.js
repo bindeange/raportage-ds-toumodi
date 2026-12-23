@@ -306,10 +306,11 @@ const InvCollab = (() => {
   if(role!=='host'||!room.rows.size||!confirm('Clôturer l’inventaire collaboratif ? Vérifiez que tous les participants ont reçu confirmation de leurs saisies. Le résultat restera sur cet appareil.'))return;
   try{const state={...host.state,closed:true,seq:host.state.seq+1};storeHost({...host,state});host.state=state;
    archive(host);closeM();refresh(snapshot(host,room.seq));
-   if(isRec(host.meta)){const id=host.id;clear();go('s',id);accountFinalizeDialog(SS());}else alert('Inventaire clôturé et archivé sur l’hôte. Aucun envoi au District.');
+   if(isRec(host.meta)){const id=host.id;clear();go('s',id);accountFinalizeDialog(SS());}else{void automaticSync();alert('Inventaire validé. Synchronisation automatique dès que le réseau est disponible.');}
   }catch{if(host?.state.closed){refresh(snapshot(host,room.seq));alert('Session clôturée, mais l’archive n’a pas pu être créée. Utilisez « Retrouver le dernier inventaire clôturé ».');}else alert('Clôture non enregistrée.');}
  }
  return {enabled,menu,chooseLot,pricePreview,chooseScanned,collaborationMenu,seed,start,resume,recoverClosed,joinDialog,scanInvite,join,showInvite,leave,render,picker,drawPicker,edit,scanProduct,finish,apply,snapshot,lotKey,clear};
 })();
 window.InvCollab=InvCollab;
+
 
