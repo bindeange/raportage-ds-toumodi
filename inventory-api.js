@@ -149,6 +149,7 @@ function installInventoryApi(app, pool) {
     `);
 
     require('./structure-accounting').installAccounting(app, pool, ready);
+    require('./inventory-scanner').installScanner(app);
 
     function admin(req, res) {
         if (req.clinicalActor?.role !== 'ADMIN') {
@@ -261,7 +262,9 @@ function installInventoryApi(app, pool) {
                        COALESCE(array_agg(b.barcode ORDER BY b.barcode)
                            FILTER (WHERE b.barcode IS NOT NULL), ARRAY[]::text[]) AS barcodes,
                        COALESCE(jsonb_agg(jsonb_build_object('code',b.barcode,'factor',b.factor::text,'label',b.label,'type',b.barcode_type,'lot_number',b.lot_number,'expiry_date',b.expiry_date::text) ORDER BY b.barcode)
-                           FILTER (WHERE b.barcode IS NOT NULL), '[]'::jsonb) AS barcode_details
+                           FILTER (WHERE b.barcode IS NOT NULL), '[]'::jsonb) AS barcode_details,
+                       COALESCE((SELECT jsonb_agg(jsonb_build_object('lot_number',l.lot_number,'expiry_date',l.expiry_date::text) ORDER BY l.lot_number)
+                                 FROM inventory_product_lots l WHERE l.product_id=p.id),'[]'::jsonb) AS lots
                 FROM inventory_products p
                 LEFT JOIN inventory_programs ip ON ip.id = p.program_id
                 LEFT JOIN medicaments m ON m.id = p.source_medicament_id
@@ -654,6 +657,39 @@ function installInventoryApi(app, pool) {
         if(!admin(req,res))return;
         try{await ready;res.set('Cache-Control','no-store').json({ok:true,events:(await pool.query('SELECT * FROM inventory_audit ORDER BY recorded_at DESC,event_id LIMIT 500')).rows})}
         catch(e){fail(res,'Historique indisponible.',500)}
+    });
+
+    // Validation depuis le bureau : même verrou que la synchronisation mobile.
+    app.post('/api/inventory/inventories/:id/validate', async(req,res)=>{
+        if(!admin(req,res))return;
+        if(req.inventoryDevice)return fail(res,'Validation réservée au bureau administrateur.',403);
+        const id=req.params.id,revision=Number(req.body?.expected_revision);
+        if(!validId(id)||!Number.isSafeInteger(revision)||revision<1||req.body?.complete!==true)return fail(res,'Version et attestation de comptage complet requises.');
+        let db;
+        try{
+            await ready;db=await pool.connect();await db.query('BEGIN');
+            await db.query('SELECT pg_advisory_xact_lock(hashtext($1))',[id]);
+            const i=(await db.query('SELECT structure,validated,sync_revision::text,inventory_date::text AS day FROM inventories WHERE id=$1 FOR UPDATE',[id])).rows[0];
+            if(!i)throw Object.assign(Error('Inventaire introuvable.'),{status:404});
+            const rev=Number(i.sync_revision);
+            if(i.validated&&(rev===revision||rev===revision+1)){
+                await db.query('COMMIT');return res.set('Cache-Control','no-store').json({ok:true,validated:true,already:true,sync_revision:i.sync_revision});
+            }
+            if(rev!==revision||i.validated)throw Object.assign(Error('Inventaire modifié depuis sa consultation. Actualisez.'),{status:409});
+            if(i.day>new Date().toISOString().slice(0,10))throw Object.assign(Error('Date d’inventaire future.'),{status:400});
+            const lines=(await db.query('SELECT program_name,quantity,unit_price_fcfa,lot,expiry_date FROM inventory_lines WHERE inventory_id=$1',[id])).rows;
+            const required=(await db.query("SELECT value FROM inventory_settings WHERE key='require_lot_expiry'")).rows[0]?.value==='true';
+            const rec=require('./account-reconciliation').recouvrable;
+            if(!lines.length||lines.some(l=>!Number.isFinite(Number(l.quantity))||Number(l.quantity)<0||Number(l.unit_price_fcfa)<0||
+                (required&&(!l.lot||!l.expiry_date))||
+                (rec(l.program_name)&&Number(l.quantity)>0&&Number(l.unit_price_fcfa)<=0)))throw Object.assign(Error('Comptage vide, lot/DLC obligatoire manquant ou prix Recouvrables absent.'),{status:400});
+            const saved=(await db.query('UPDATE inventories SET validated=true,updated_at=now(),sync_revision=sync_revision+1,sync_hash=NULL WHERE id=$1 RETURNING sync_revision::text',[id])).rows[0];
+            await db.query(`INSERT INTO inventory_audit(event_id,authorized_by,operator_name,section,object_key,action,changes)
+                VALUES($1,$2,$3,'inventory',$4,'validate',$5) ON CONFLICT(event_id) DO NOTHING`,
+                [id+':validate:'+saved.sync_revision,req.clinicalActor.id,req.clinicalActor.nom_entite||'District',id,JSON.stringify({before:{validated:false,revision},after:{validated:true,revision:saved.sync_revision}})]);
+            await db.query('COMMIT');res.set('Cache-Control','no-store').json({ok:true,validated:true,sync_revision:saved.sync_revision});
+        }catch(e){if(db)await db.query('ROLLBACK').catch(()=>{});if(!e.status)console.error('Inventory validate:',e.message);fail(res,e.status?e.message:'Validation impossible.',e.status||500)}
+        finally{db?.release()}
     });
 
     app.post('/api/inventory/inventories/sync', async (req, res) => {

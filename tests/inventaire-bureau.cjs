@@ -1,19 +1,35 @@
 const {chromium}=require('playwright-core'),assert=require('node:assert/strict'),fs=require('node:fs');
 (async()=>{
- const browser=await chromium.launch({channel:'chrome',headless:true});
+ const browser=await chromium.launch({...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{channel:'chrome'}),headless:true});
  try{
  const page=await browser.newPage({viewport:{width:1440,height:900},serviceWorkers:'block'});
  page.setDefaultTimeout(6000);
- let posted,bulkPosted;const errors=[];
+ let posted,bulkPosted,pcInventory,validation,scannerPolls=0;const errors=[];
+ page.on('dialog',async d=>d.type()==='confirm'?d.accept():d.dismiss());
  page.on('pageerror',e=>{console.error(e.message);errors.push(e.message)});
  const user={id:1,role:'ADMIN',nom_entite:'District test'},structure='Centre de test',now=new Date().toISOString();
  const row={id:'abcd',structure,agent:'Agent test',updated_at:now,inventory_date:now.slice(0,10),line_count:1,validated:true,total_value_fcfa:600};
- const product={id:'article',cip:'101',name:'Article test',unit:'Boîte',program_id:1,program_name:'PNLP',barcodes:['101'],barcode_details:[{code:'101',type:'PRODUCT'}],lignes_inventaire:1,stock_disponible:0};
+ const product={id:'article',cip:'101',name:'Article test',unit:'Boîte',unit_price_fcfa:100,lots:[{lot_number:'EXISTANT',expiry_date:'2028-12-31'}],program_id:1,program_name:'PNLP',barcodes:['101'],barcode_details:[{code:'101',type:'PRODUCT'}],lignes_inventaire:1,stock_disponible:0};
  const productCMU={id:'article-cmu',cip:'101',name:'Article CMU sans code-barres',unit:'Boîte',program_id:2,program_name:'CMU',barcodes:[],barcode_details:[],lignes_inventaire:0};
  const productAlpha={id:'article-alpha',cip:'100',name:'Alpha',unit:'Comprimé',unit_price_fcfa:20,program_id:1,program_name:'PNLP',barcodes:[],barcode_details:[],lignes_inventaire:0};
  const mock={'clinical/bootstrap':{structures:[user,{id:2,nom_entite:structure,role:'USER'}]},'clinical/login':{token:'test',user},'inventory/inventories':{inventories:[row]},'inventory/inventories/abcd':{inventory:{...row,lines:[{product_name:product.name,quantity:2,unit_price_fcfa:300}]}},'inventory/settings':{settings:{}},'inventory/programs':{programs:[{name:'PNLP',id:1,product_count:2},{name:'CMU',id:2,product_count:1},{name:'Recouvrables',id:3,product_count:0}]},'inventory/catalog':{products:[product,productCMU,productAlpha]}};
  await page.route('**/*',async r=>{
   const u=new URL(r.request().url()),path=u.pathname;
+  if(path==='/api/inventory/scanner/create')return r.fulfill({json:{ok:true,id:'scanner-test',code:'12345678901234567890123456789012',expires:Date.now()+3600000}});
+  if(path==='/api/inventory/scanner/poll')return r.fulfill({json:{ok:true,paired:true,events:scannerPolls++===0?[{seq:1,raw:'101'}]:[]}});
+  if(path==='/api/inventory/scanner/close')return r.fulfill({json:{ok:true,closed:true}});
+  if(path==='/api/inventory/mobile/catalog/sync')return r.fulfill({json:{ok:true,conflicts:[],lot_conflicts:[],products:mock['inventory/catalog'].products}});
+  if(path==='/api/inventory/inventories/sync'){
+   pcInventory=r.request().postDataJSON().inventory;
+   return r.fulfill({json:{ok:true,inventory_id:pcInventory.id,lines:pcInventory.lines.length,sync_revision:'1'}});
+  }
+  if(pcInventory&&path==='/api/inventory/inventories/'+pcInventory.id+'/validate'){
+   validation=r.request().postDataJSON();pcInventory.validated=true;
+   return r.fulfill({json:{ok:true,validated:true,sync_revision:'2'}});
+  }
+  if(pcInventory&&path==='/api/inventory/inventories/'+pcInventory.id){
+   return r.fulfill({json:{ok:true,inventory:{id:pcInventory.id,structure:pcInventory.structure,agent:pcInventory.agent,inventory_date:pcInventory.date,validated:pcInventory.validated,sync_revision:pcInventory.validated?'2':'1',lines:pcInventory.lines.map(l=>({product_name:l.productName,program_name:l.programName,lot:l.lot,expiry_date:l.expiry,quantity:l.quantity,unit:l.unit,unit_price_fcfa:l.unitPriceFcfa}))}}});
+  }
   if(path==='/api/inventory/catalog/articles/bulk'){
    bulkPosted=r.request().postDataJSON();
    for(const item of bulkPosted.items){const target=mock['inventory/catalog'].products.find(p=>p.id===item.id);Object.assign(target,{name:item.name,unit:item.unit,unit_price_fcfa:item.unit_price_fcfa})}
@@ -26,7 +42,7 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
   if(path==='/api/inventory/apk'){assert.equal(r.request().headers().authorization,'Bearer test');return r.fulfill({body:Buffer.from('apk-test'),contentType:'application/vnd.android.package-archive'});}
   if(path.startsWith('/api/'))return r.fulfill({json:{ok:true,...mock[path.slice(5)]}});
   const name=path.split('/').pop()||'index.html';
-  if(!['index.html','bureau.css','bureau.js','xlsx.min.js','mobile.html'].includes(name))return r.abort();
+  if(!['index.html','bureau.css','bureau.js','xlsx.min.js','mobile.html','bureau.webmanifest'].includes(name))return r.abort();
   return r.fulfill({path:'inventaire/'+name});
  });
  await page.goto('https://district.test/inventaire/');
@@ -41,7 +57,7 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  await click('#art-body button');await visible('#art-form');assert.equal(await page.inputValue('#f-name'),'Article test');
  for(const width of [1366,1024,1920]){
   await page.setViewportSize({width,height:880});
-  for(const key of ['bord','receptions','structures','articles','catalogue','programmes','mobile','parametres']){
+  for(const key of ['bord','receptions','saisie','structures','articles','catalogue','programmes','mobile','parametres']){
    await click('nav a[href="#'+key+'"]');await visible('#'+key);
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),key+' overflow '+width);
   }
@@ -90,6 +106,24 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  await visible('#import-preview');assert.equal(await page.locator('#import-confirm').isEnabled(),false);
  const backup=page.waitForEvent('download');await click('#import-backup');await backup;assert.equal(await page.locator('#import-confirm').isEnabled(),true);
  await click('#import-preview button[onclick="cancelImport()"]');
+ // Le PWA du bureau conserve son menu et le comptage sur PC.
+ assert.equal(await page.locator('link[rel="manifest"]').getAttribute('href'),'bureau.webmanifest');
+ await click('nav a[href="#saisie"]');await page.selectOption('#count-structure',structure);await page.selectOption('#count-program','1');await page.fill('#count-agent','Agent PC');
+ await click('#count-start button');await visible('#count-work');await page.fill('#count-code','101');await page.locator('#count-code').press('Enter');
+ assert.equal(await page.inputValue('#count-product'),'article');assert.equal(await page.inputValue('#count-unit'),'Boîte');
+ await page.selectOption('#count-known-lot','EXISTANT');assert.equal(await page.inputValue('#count-expiry'),'2028-12-31');
+ await page.fill('#count-quantity','3');await page.fill('#count-price','200');await click('#count-add');
+ await page.waitForFunction(()=>document.querySelector('#count-rows').innerText.includes('EXISTANT'));
+ // Deuxième lot par lecteur téléphone simulé ; le total doit être 3*200+2*210.
+ await click('#count-phone');await page.waitForFunction(()=>document.getElementById('count-product').value==='article');
+ await page.fill('#count-lot','NOUVEAU');await page.fill('#count-expiry','2029-06-30');await page.fill('#count-quantity','2');await page.fill('#count-price','210');await click('#count-add');
+ assert.equal(await page.locator('#count-rows tr').count(),2);
+ assert.match(await page.innerText('#count-value'),/1\s?020/);
+ await click('#phone-close');await click('#count-save');await page.waitForFunction(()=>document.querySelector('#count-sync').textContent.includes('version 1'));
+ assert.equal(pcInventory.validated,false);assert.equal(pcInventory.lines.length,2);
+ assert.equal(pcInventory.lines[0].lot,'EXISTANT');assert.equal(pcInventory.lines[1].expiry,'2029-06-30');
+ await click('#count-final');await page.waitForFunction(()=>document.querySelector('#detail-title').textContent.includes('Agent PC'));
+ assert.deepEqual(validation,{expected_revision:1,complete:true});assert.match(await page.innerText('#detail-state'),/Inventaire validé/);
  await click('footer button');await visible('#login-card');
  await page.goto('https://district.test/inventaire/mobile.html');await visible('#initGo');
  assert.deepEqual(errors,[]);console.log('Bureau 1024/1366/1920, filtres, transmission, catalogue Excel et saisie mobile vérifiés');

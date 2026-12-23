@@ -13,10 +13,12 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
    {id:'c',cip:'00123',name:'Article CMU',program_name:'CMU',unit:'Flacon',unit_price_fcfa:'50',barcode_details:[],lots:[{lot_number:'CAT-01',expiry_date:'2029-01-31'}]},
    {id:'a',cip:'00234',name:'Alpha CMU',program_name:'CMU',unit:'Comprimé',unit_price_fcfa:'0',barcode_details:[],lots:[]}
   ];
-  let transmitted;const published=[];
+  let transmitted,phoneSent;const published=[];
   const mocks={'clinical/bootstrap':{structures},'clinical/login':{token:'mock-token',user:admin},'clinical/context':{user:admin,structures:[centre]},'inventory/devices':{token:'invdev_mock',user:admin,device_id:'test-device'},'inventory/programs':{programs:[{name:'CMU'},{name:'Recouvrables'}]}};
   await page.route('**/*',async route=>{
    const req=route.request(),path=new URL(req.url()).pathname;
+   if(path==='/api/inventory/scanner/pair'){assert.equal(req.postDataJSON().code,'12345678901234567890123456789012');return route.fulfill({json:{ok:true,id:'pc',key:'sender'}})}
+   if(path==='/api/inventory/scanner/send'){phoneSent=req.postDataJSON();return route.fulfill({json:{ok:true,seq:1}})}
    if(path==='/api/inventory/mobile/catalog/sync'){
     const body=req.postDataJSON();requests.push(body);
     for(const lot of body.lots||[]){const p=products.find(x=>x.id===lot.product_id);if(p&&!p.lots.some(l=>l.lot_number===lot.lot_number))p.lots.push({lot_number:lot.lot_number,expiry_date:lot.expiry_date});}
@@ -37,6 +39,11 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
   await page.locator('#lp').fill('test-password');await click('Connexion');
   await page.locator('#ca').selectOption('0');await page.locator('#cp').fill('password');await click('Synchroniser');
   await page.locator('.md').waitFor({state:'hidden'});await page.getByText(/Dernière synchronisation/).waitFor();
+  await click('Lecteur pour ordinateur');await page.locator('#pc-invite').fill('https://district.test/inventaire/mobile.html#scanner=12345678901234567890123456789012');await click('Appairer');
+  await page.locator('#pc-manual-code').fill('SCAN-PC');await click('Envoyer le code');
+  await page.waitForFunction(()=>document.querySelector('#pc-scan-info')?.textContent.includes('Code transmis'));
+  assert.equal(phoneSent.raw,'SCAN-PC');assert.equal(phoneSent.id,'pc');assert.equal(phoneSent.key,'sender');
+  await click('Fermer');
   await click('+ Nouvel inventaire');await page.locator('#ss').selectOption({label:'CSU BINAVA'});await page.locator('#sp').selectOption('CMU');await click('Commencer l’inventaire');
   // New session is deliberately empty. Catalogue only appears in the add sheet.
   await page.getByText('Aucun article inventorié',{exact:true}).waitFor();

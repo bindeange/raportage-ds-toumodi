@@ -20,3 +20,14 @@ main{margin-left:var(--rail)}header,.line,.bar{display:flex;align-items:center;g
 .articles-table{max-height:65vh}.articles-table th:nth-child(1){width:48%}.articles-table th:nth-child(2){width:27%}.articles-table th:nth-child(3){width:25%}
 .articles-table input{width:100%;min-width:0}.articles-table td:nth-child(3){font-variant-numeric:tabular-nums}.articles-table td:first-child{overflow-wrap:anywhere}.article-cip{display:block;font-size:11px;font-weight:500;letter-spacing:0;color:var(--mu);margin-top:3px}.articles-actions{margin:14px 0 0;justify-content:space-between}.articles-actions #articles-save{min-width:125px}.article-sheet input:disabled{opacity:.7}button:disabled{cursor:not-allowed;opacity:.55}
 @media(max-width:640px){.articles-table table{min-width:480px}.articles-actions{align-items:flex-start}}
+/* Poste de comptage */
+.count-heading{margin:16px 0;padding:12px 14px;background:#edf7f5;border:1px solid #d4eae5;border-radius:12px}
+.count-heading h3{margin:0 0 5px}.count-total{text-align:right;display:grid;gap:3px;min-width:140px}.count-total strong{font-size:24px;color:#0f766e;font-variant-numeric:tabular-nums}
+.count-scan{border:1px solid var(--bd);border-radius:12px;padding:12px;margin-bottom:14px;background:#f8fafc}
+#count-scan-form{align-items:center}#count-scan-form input{flex:1;min-width:150px}#count-scan-form label{font-weight:600}
+.count-fields{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.count-fields label{min-width:0}.count-fields input,.count-fields select{width:100%;min-width:0}
+#count-line{display:grid;gap:12px}#count-association{padding:10px;background:#fff4dc;border-radius:8px}
+.count-table{margin:18px 0}#phone-panel{margin-top:12px;padding:10px;background:#e5f4ee;border-radius:8px}#phone-code{min-width:180px;flex:1;font-family:monospace}
+@media(max-width:1024px){.count-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.count-fields{grid-template-columns:1fr}.count-heading{align-items:flex-start}.count-total{text-align:left}}

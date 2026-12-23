@@ -1,5 +1,6 @@
 'use strict';
 (()=>{
+if('serviceWorker' in navigator)navigator.serviceWorker.register('/inventaire/sw.js',{scope:'/inventaire/'}).catch(()=>{});
 const $=id=>document.getElementById(id),base='/api/inventory/accounts',key='toumodi_inventory_auth';
 const today=new Date().toISOString().slice(0,10),year=Number(today.slice(0,4));
 const funds={MI:'Médicaments et intrants',CMU:'CMU',ALL:'Ensemble'};
@@ -28,7 +29,7 @@ $('sign').onsubmit=async e=>{
  e.preventDefault();
  try{
  const d=await request('/api/clinical/login',{id:Number($('account').value),password:$('pass').value});$('pass').value='';
- auth={token:d.token,user:{role:d.user.role,nom_entite:d.user.nom_entite}};sessionStorage.setItem(key,JSON.stringify(auth));await start();
+ auth={token:d.token,user:d.user};sessionStorage.setItem(key,JSON.stringify(auth));await start();
  }catch(err){$('loginError').textContent=err.message}
 };
 function controls(){
@@ -51,7 +52,7 @@ function choosePage(){
 async function load(initial=false,success=''){
  if(drafts&&!confirm('Abandonner les modifications non enregistrées ?'))return;drafts=null;
  const serial=++seq;
- $('results').hidden=true;$('export').disabled=true;$('add').disabled=true;
+ $('results').hidden=true;$('export').disabled=true;$('add').disabled=true;$('manual-count').disabled=true;
  tell('Chargement des écritures…');
  try{
  const year=$('year').value,id=initial?'':$('entity').value;
@@ -64,7 +65,9 @@ async function load(initial=false,success=''){
   $('entity').innerHTML='<option value="">Toutes les structures</option>'+options(entities);
   $('target').innerHTML='<option value="">Choisir une structure</option>'+options(entities);
  }
- controls();choosePage();$('search').value='';render();$('results').hidden=false;$('add').disabled=false;tell(success);
+ controls();if(initial&&d.admin){const params=new URLSearchParams(location.search),selectedId=params.get('entity'),selectedYear=params.get('year');
+  if(selectedId&&entities.some(e=>String(e.id)===selectedId)){if(selectedYear&&[...$('year').options].some(o=>o.value===selectedYear))$('year').value=selectedYear;$('entity').value=selectedId;return load(false,success)}
+ }choosePage();$('search').value='';render();$('results').hidden=false;$('add').disabled=false;$('manual-count').disabled=false;tell(success);
  }catch(e){if(serial===seq){data=null;tell(e.message,true)}}
 }
 const current=()=>data.entities[0];
@@ -248,6 +251,19 @@ $('write').onsubmit=e=>{
  const p={entity:$('target').value,fund:$('book').value,kind,day:$('date').value,reference:$('ref').value,amount:parseMoney($('amount').value),cost:kind==='SALE'&&$('cost').value!==''?parseMoney($('cost').value):null,memo:$('memo').value};
  if(!Number.isSafeInteger(p.amount)||p.amount<=0||p.cost!=null&&(!Number.isSafeInteger(p.cost)||p.cost<0))return alert('Montant entier FCFA valide requis.');
  save('/entry',p,$('editor'),()=>{$('entity').value=p.entity;$('fund').value=p.fund;location.hash=kind==='SALE'?'ventes':'rapprochement'});
+};
+let manualRequest=null;
+$('manual-count').onclick=()=>{
+ $('manual-form').reset();$('manual-entity').innerHTML='<option value="">Choisir une structure</option>'+options(entities);$('manual-entity').value=$('entity').value;
+ const y=$('year').value;$('manual-day').min=y+'-01-01';$('manual-day').max=y===String(year)?today:y+'-12-31';$('manual-day').value=$('manual-day').max;
+ manualRequest=crypto.randomUUID();$('manual-dialog').showModal();
+};
+$('manual-amount').onblur=()=>formatMoneyInput($('manual-amount'));
+$('manual-form').onsubmit=e=>{
+ e.preventDefault();const raw=$('manual-amount').value,p={entity:$('manual-entity').value,day:$('manual-day').value,physical:parseMoney(raw),reference:$('manual-reference').value,note:$('manual-note').value,complete:$('manual-confirm').checked,request:manualRequest};
+ if(!raw.trim()||!Number.isFinite(p.physical)||p.physical<0)return alert('Valeur physique valide requise.');
+ if(drafts)return alert('Validez ou annulez les corrections en cours.');
+ save('/reconciliation/manual',p,$('manual-dialog'),()=>{$('entity').value=p.entity;location.hash='rapprochement'});
 };
 function reverse(r){
  const reason=prompt('Annuler la pièce '+r.reference+' de '+fmt(r.amount)+' FCFA par une contre-écriture au '+date(r.day)+' ? Saisissez le motif.');

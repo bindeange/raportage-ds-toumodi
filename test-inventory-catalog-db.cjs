@@ -120,6 +120,20 @@ test('Catalogue CMU et Recouvrables : migration, import atomique et conservation
  const another={...draft,id:randomUUID(),structure:'AUTRE ESPC',lines:[{...draft.lines[0],id:randomUUID()}]};
  assert.equal((await call('/inventories/sync','POST',{inventory:another},'USER')).status,403);
  assert.equal((await call('/inventories/sync','POST',{inventory:another})).status,200);
+ // Validation depuis le PC, contrôle de version, prix et absence de doublons.
+ const pending={...draft,id:randomUUID(),date:new Date().toISOString().slice(0,10),validated:false,lines:[{...draft.lines[0],id:randomUUID(),lot:'LOT-PC',quantity:3}]};
+ const received=await call('/inventories/sync','POST',{inventory:pending});assert.equal(received.status,200,JSON.stringify(received.data));
+ const validate='/inventories/'+pending.id+'/validate';
+ assert.equal((await call(validate,'POST',{expected_revision:1,complete:true},'USER')).status,403);
+ assert.equal((await call(validate,'POST',{expected_revision:1,complete:false})).status,400);
+ assert.equal((await call(validate,'POST',{expected_revision:2,complete:true})).status,409);
+ const valid=await call(validate,'POST',{expected_revision:1,complete:true});assert.equal(valid.status,200,JSON.stringify(valid.data));assert.equal(valid.data.sync_revision,'2');
+ assert.equal((await call(validate,'POST',{expected_revision:1,complete:true})).data.already,true);
+ const checked=(await call('/inventories/'+pending.id)).data.inventory;assert.equal(checked.validated,true);assert.equal(Number(checked.lines[0].quantity),3);
+ assert.equal((await pool.query("SELECT count(*)::int AS n FROM inventory_audit WHERE object_key=$1 AND action='validate'",[pending.id])).rows[0].n,1);
+ const noPrice={...pending,id:randomUUID(),lines:[{...pending.lines[0],id:randomUUID(),unitPriceFcfa:0}]};
+ assert.equal((await call('/inventories/sync','POST',{inventory:noPrice})).status,200);
+ assert.equal((await call('/inventories/'+noPrice.id+'/validate','POST',{expected_revision:1,complete:true})).status,400);
  const pull=await call('/inventories/pull?limit=25','GET',undefined,'USER');assert.equal(pull.status,200,JSON.stringify(pull.data));
  assert.ok(pull.data.inventories.every(i=>i.structure==='ESPC test'));
  assert.equal(Number(pull.data.inventories.find(i=>i.id===draft.id).lines[0].quantity),5);

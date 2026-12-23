@@ -140,6 +140,16 @@ async function run(){
  await call(re+'/bulk',admin,edit);
  const corrected=(await call(re,admin,otherYr)).detail;
  assert.equal(corrected.rows.length,1);assert.equal(corrected.last.physical,600);assert.equal(corrected.last.source,'count');
+ // Saisie directe d'un PV manuel, avec protection contre le double envoi.
+ const manualValue={entity:'3',request:'12345678-1234-4234-8234-123456789abc',day:'2025-12-01',physical:81234.50,reference:'PV-001',note:'Comptage manuel test',complete:true};
+ await call(re+'/manual',yobUser,manualValue,403);
+ await call(re+'/manual',admin,{...manualValue,complete:false},400);
+ assert.equal((await call(re+'/manual',admin,manualValue)).saved,true);
+ assert.equal((await call(re+'/manual',admin,manualValue)).already,true);
+ await call(re+'/manual',admin,{...manualValue,physical:999},409);
+ await call(re+'/manual',admin,{...manualValue,request:'22345678-1234-4234-8234-123456789abc'},409);
+ y=await call(re,admin,yr);assert.equal(y.detail.last.physical,81234.50);assert.equal(y.detail.last.gap,-16765.50);
+ assert.equal(y.detail.rows.filter(x=>x.type==='count').length,2);
  console.log('Inventaires transmis, prix manquants, CMU, normalisation, ICCM, absence de doublons et finalisation vérifiés.');
 
  console.log('Rapprochement : écart persistant, versement avant inventaire, droits, classement, corrections atomiques et idempotence vérifiés.');
