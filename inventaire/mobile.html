@@ -144,7 +144,7 @@ const save=()=>{
 S.oms=S.oms||{store:'51D5E6E0858F994EAC2EA2BA9CF50574',user:'',token:''};S.items=S.items||{};S.cat=S.cat||{};S.bc=S.bc||{};S.str=S.str||[];S.cpt=S.cpt||[];if('neon' in S){delete S.neon;save()}S.pendingArticles=S.pendingArticles||{};S.neonInventories=S.neonInventories||[];S.codeDetails=S.codeDetails||{};S.pendingCodes=S.pendingCodes||{};S.pendingLots=S.pendingLots||{};
 let neonSession=null,neonBusy=false;
 S.deviceAuth=S.deviceAuth||{};
-let U=S.users.find(u=>u.n==sessionStorage.getItem('u')),view='h',cur=null;
+let U=S.users.find(u=>u.n==(sessionStorage.getItem('u')||localStorage.getItem('inv-active-user'))),view='h',cur=null;
 auditReady=true;
 const arg=v=>esc(JSON.stringify(String(v??'')));
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,5);
@@ -156,13 +156,13 @@ const opts=(a,v)=>a.map(x=>`<option ${x==v?'selected':''}>${esc(x)}</option>`).j
 const fab=a=>smartDock(a.map(([label,action,icon])=>dockButton(icon||'add',label,action)).join(''),true);
 const hdr=(t,back)=>`<header>${back?'<button onclick="go(\'h\')">←</button>':'<span></span>'}<b>${esc(t)}</b><span><button onclick="logout()">⏻</button></span></header>`;
 function go(v,id){view=v;if(id)cur=id;R()}
-function logout(){window.InvCollab?.clear();sessionStorage.removeItem('u');U=null;neonSession=null;R()}
+function logout(){window.InvCollab?.clear();sessionStorage.removeItem('u');localStorage.removeItem('inv-active-user');U=null;neonSession=null;R()}
 function R(){if(!U)return login();if(view==='collab'&&window.InvCollab)return InvCollab.render();({s:sessView,set:setView,p:prodView,st:strView,c:cptView}[view]||home)();if(view!='s')app.insertAdjacentHTML('beforeend',nav())}
 
 /* Connexion */
 function linksDS(){return window.InventaireAndroid?'':'<a href="/">Rapportage</a>'}
 function login(){if(!S.users.length){app.innerHTML='<div class=lg><h1>Inventaire DS</h1><p>Créez votre compte personnel sur cet appareil.</p><input id=initName maxlength=120 placeholder="Votre nom" autocomplete=name><input id=init1 type=password placeholder="8 caractères minimum"><input id=init2 type=password placeholder="Confirmer le mot de passe"><button class=b id=initGo>Créer mon compte</button>'+linksDS()+'</div>';$('#initGo').onclick=()=>{const name=$('#initName').value.trim(),pass=$('#init1').value;if(!name||pass.length<8||pass!==$('#init2').value)return alert('Vérifiez les deux mots de passe (8 caractères minimum).');S.users.push({n:name,h:sha(name+':'+pass),r:'admin'});save();login();$('#ln').value=name};return;}app.innerHTML=`<div class=lg><h1>Inventaire DS</h1><input id=ln placeholder="Utilisateur" autocapitalize=off><input id=lp type=password placeholder="Mot de passe"><button class=b onclick=doLogin()>Connexion</button><small>Compte local de cet appareil. Le compte du district sert à la synchronisation.</small>${linksDS()}</div>`}
-function doLogin(){const n=$('#ln').value.trim(),u=S.users.find(x=>x.n==n&&x.h==sha(n+':'+$('#lp').value));if(!u)return alert('Identifiants incorrects');U=u;sessionStorage.setItem('u',n);view='h';restoreDeviceAuth();R();if(neonSession)void automaticSync();else if(navigator.onLine)void districtCatalogueSync()}
+function doLogin(){const n=$('#ln').value.trim(),u=S.users.find(x=>x.n==n&&x.h==sha(n+':'+$('#lp').value));if(!u)return alert('Identifiants incorrects');U=u;sessionStorage.setItem('u',n);localStorage.setItem('inv-active-user',n);view='h';restoreDeviceAuth();R();if(neonSession)void automaticSync();else if(navigator.onLine)void districtCatalogueSync()}
 
 
 /* Transfert v4 vers application unifiée. Aucun mot de passe ni jeton inclus. */
