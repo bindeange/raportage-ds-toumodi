@@ -144,13 +144,18 @@ function install(app,base,wrap,{error,str,identifier,day,money}){
    const key=r.source+':'+r.id;if(r.source!=='new'&&seen.has(key))throw error('Ligne répétée.');seen.add(key);
    const posted=day(r.day);
    if(r.source==='ledger'){
-    const old=(await db.query(`SELECT l.*, r.id AS cancelled FROM ds_ledger l LEFT JOIN ds_ledger r ON r.reversal=l.id WHERE l.entity_id=$1 AND l.id=$2 AND l.fund='MI' FOR UPDATE OF l`,[id,identifier(r.id)])).rows[0];
+    const old=(await db.query(`SELECT l.*, l.posted::text AS original_day, r.id AS cancelled FROM ds_ledger l LEFT JOIN ds_ledger r ON r.reversal=l.id WHERE l.entity_id=$1 AND l.id=$2 AND l.fund='MI' FOR UPDATE OF l`,[id,identifier(r.id)])).rows[0];
     if(!old||old.reversal||old.cancelled||old.kind==='SALE')throw error('Écriture non modifiable.');
     if(String(old.revision)!==String(r.revision))throw error('Journal modifié. Actualisez avant de valider.',409);
     if(!kinds.has(r.kind)||r.kind.startsWith('OPEN_')!==old.kind.startsWith('OPEN_'))throw error('Nature du report initial non modifiable.');
     if(r.kind.startsWith('OPEN_')&&!posted.endsWith('-01-01'))throw error('Le report initial doit être au 1er janvier.');
     const ref=str(r.reference,80),memo=str(r.memo??'',250);if(!ref)throw error('Référence obligatoire.');
     const a=money(r.amount);
+    if(old.document_key){
+     if(old.original_day===posted&&old.kind===r.kind&&Number(old.amount)===a&&old.reference===ref&&old.memo===memo)continue;
+     throw error('Pièce numérotée. Annulez-la depuis le journal avant correction.');
+    }
+    if(/^(FAC|REC)-DS-/i.test(ref))throw error('Préfixe réservé.');
     const row=(await db.query(`UPDATE ds_ledger SET posted=$3,kind=$4,amount=$5,reference=$6,memo=$7,revision=revision+1 WHERE entity_id=$1 AND id=$2 RETURNING *`,[id,old.id,posted,r.kind,a,ref,memo])).rows[0];
     await audit(db,id,actor,'ledger:'+old.id,old,row,reason);
    }else if(['count','legacy','transmitted','new'].includes(r.source)){

@@ -112,14 +112,28 @@ function summaryTable(){
  const a=total(data.entities.map(totals));
  table(all?'Par structure':'Par programme',[all?'Structure':'Programme',...fields,...(all?['']:[])],rows,['Total',...amounts(a),...(all?['']:[])]);
 }
+function printPiece(r){
+ const receipt=r.kind==='PAYMENT';
+ const w=window.open('','_blank');
+ if(!w)return alert('Autorisez les fenêtres pour imprimer.');
+ const title=receipt?'REÇU DE VERSEMENT':r.counterpart?'FACTURE PAYÉE':'FACTURE ESPC';
+ w.document.write(`<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${esc(r.reference)}</title>
+ <style>@page{margin:0}body{margin:0 auto;padding:3mm 0;width:48mm;font:12px/1.45 Arial;color:black;text-align:center;overflow-wrap:anywhere}h2{font-size:15px}p{text-align:left;border-top:1px dashed;padding-top:2mm}strong{font-size:15px}button{padding:8px}@media print{nav{display:none}}</style>
+ <nav><button onclick="document.body.style.width='48mm'">58 mm</button><button onclick="document.body.style.width='70mm'">80 mm</button><button onclick="print()">Imprimer</button></nav>
+ District sanitaire de Toumodi<h2>${title}</h2><b>${esc(r.reference)}</b><br>${date(r.day)}
+ <p>ESPC · ${esc(current().name)}<br>${esc(funds[r.fund])}<br>${esc(r.memo)}</p>
+ <p>${receipt?'Montant reçu':'Total facturé'}<br><strong>${fmt(r.amount)} FCFA</strong></p>
+ ${r.counterpart?'Pièce liée · '+esc(r.counterpart):''}<p>Signature et cachet</p><br><br></html>`);
+ w.document.close();
+}
 function journal(sales){
  const entries=data.entries.filter(r=>choices().includes(r.fund)&&((r.kind==='SALE')===sales));
  const rows=entries.map(r=>{
   const sign=r.reversal?-1:1,v=Number(r.amount)*sign,d=['OPEN_D','ORDER','ADJUST_D'].includes(r.kind),cost=r.cost==null?null:Number(r.cost)*sign;
   const desc=(r.reversal?'Annulation · ':'')+kinds[r.kind]+(r.cancelled?' · annulée':'');
-  return [date(r.day),funds[r.fund],r.reference,desc,r.memo,...(sales?[v,cost,cost==null?null:v-cost]:[d?v:0,d?0:v]),...(data.admin?[r.reversal||r.cancelled?'':button('Annuler',()=>reverse(r))]:[])];
+  return [date(r.day),funds[r.fund],r.reference,desc,r.memo,...(sales?[v,cost,cost==null?null:v-cost]:[d?v:0,d?0:v]),...(sales?[]:[r.document_key&&!r.cancelled?button(r.kind==='ORDER'?'Facture':'Reçu',()=>printPiece(r)):'']),...(data.admin?[r.reversal||r.cancelled?'':button('Annuler',()=>reverse(r))]:[])];
  });
- table(sales?'Journal des ventes':'Journal des mouvements',['Date','Programme','Pièce','Opération','Libellé',...(sales?['#Ventes','#Coût','#Marge']:['#Débit','#Crédit']),...(data.admin?['']:[])],rows.reverse());
+ table(sales?'Journal des ventes':'Journal des mouvements',['Date','Programme','Pièce','Opération','Libellé',...(sales?['#Ventes','#Coût','#Marge']:['#Débit','#Crédit','']),...(data.admin?['']:[])],rows.reverse());
 }
 const stock=(c,s)=>s==='MI'?Number(c.mi):s==='CMU'?Number(c.cmu):Number(c.mi)+Number(c.cmu);
 function values(){
@@ -223,18 +237,23 @@ function render(){
  $('export').disabled=!exports.length;
 }
 
+let pieceKey;
 function typeChange(){
  const k=$('kind').value,opening=k.startsWith('OPEN_'),y=$('year').value;
+ const auto=['PAID','INVOICE','RECEIPT'].includes(k);
+ $('ref').disabled=auto;
+ $('ref').closest('label').hidden=auto;
  $('costLabel').hidden=k!=='SALE';$('cost').disabled=k!=='SALE';
  $('date').readOnly=opening;
  if(opening)$('date').value=y+'-01-01';
- $('effect').textContent=opening?'Report unique au démarrage du compte. Les soldes suivants sont repris automatiquement.':k==='SALE'?'Saisissez les ventes nettes. Laissez le coût vide si vous ne le connaissez pas. La vente ne modifie pas la balance.':k==='ORDER'?'Saisissez le montant de la commande comptabilisée une seule fois. Il augmente le stock théorique.':'Le versement réduit le stock théorique.';
+ $('effect').textContent=auto?'Numéro automatique. '+({PAID:'Débit et versement simultanés, solde inchangé.',INVOICE:'Débit du compte ESPC.',RECEIPT:'Crédit du compte ESPC.'})[k]:opening?'Report unique au démarrage du compte. Les soldes suivants sont repris automatiquement.':k==='SALE'?'Saisissez les ventes nettes. Laissez le coût vide si vous ne le connaissez pas. La vente ne modifie pas la balance.':k==='ORDER'?'Saisissez le montant de la commande comptabilisée une seule fois. Il augmente le stock théorique.':'Le versement réduit le stock théorique.';
 }
 $('kind').onchange=typeChange;
 $('add').onclick=()=>{
+ pieceKey=crypto.randomUUID?.()||Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('').replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/,'$1-$2-$3-$4-$5');
  $('write').reset();$('target').value=$('entity').value;
  $('book').value=$('fund').value==='CMU'?'CMU':'MI';
- $('kind').value=page==='ventes'?'SALE':'ORDER';
+ $('kind').value=page==='ventes'?'SALE':'INVOICE';
  const y=$('year').value;$('date').min=y+'-01-01';$('date').max=y===String(year)?today:y+'-12-31';$('date').value=$('date').max;
  typeChange();$('editor').showModal();
 };
@@ -242,7 +261,7 @@ async function save(path,payload,dlg,after){
  if(saving)return;saving=true;
  const b=dlg?.querySelector('button.p');if(b)b.disabled=true;
  try{
-  await request(base+path,payload);dlg?.close();if(after)after();await load(false,'Enregistrement confirmé.');
+  const result=await request(base+path,payload);dlg?.close();if(after)after();await load(false,result.numbers?'Pièces enregistrées · '+result.numbers.join(' / ')+' · Impression dans le journal.':'Enregistrement confirmé.');
  }catch(e){if(dlg)alert(e.message);else tell(e.message,true)}
  finally{saving=false;if(b)b.disabled=false}
 }
@@ -250,7 +269,8 @@ $('write').onsubmit=e=>{
  e.preventDefault();const kind=$('kind').value;
  const p={entity:$('target').value,fund:$('book').value,kind,day:$('date').value,reference:$('ref').value,amount:parseMoney($('amount').value),cost:kind==='SALE'&&$('cost').value!==''?parseMoney($('cost').value):null,memo:$('memo').value};
  if(!Number.isSafeInteger(p.amount)||p.amount<=0||p.cost!=null&&(!Number.isSafeInteger(p.cost)||p.cost<0))return alert('Montant entier FCFA valide requis.');
- save('/entry',p,$('editor'),()=>{$('entity').value=p.entity;$('fund').value=p.fund;location.hash=kind==='SALE'?'ventes':'rapprochement'});
+ p.key=pieceKey;
+ save('/entry',p,$('editor'),()=>{$('entity').value=p.entity;$('fund').value=p.fund;location.hash=kind==='SALE'?'ventes':['PAID','INVOICE','RECEIPT'].includes(kind)?'journal':'rapprochement'});
 };
 let manualRequest=null;
 $('manual-count').onclick=()=>{
@@ -266,7 +286,7 @@ $('manual-form').onsubmit=e=>{
  save('/reconciliation/manual',p,$('manual-dialog'),()=>{$('entity').value=p.entity;location.hash='rapprochement'});
 };
 function reverse(r){
- const reason=prompt('Annuler la pièce '+r.reference+' de '+fmt(r.amount)+' FCFA par une contre-écriture au '+date(r.day)+' ? Saisissez le motif.');
+ const reason=prompt('Annuler la pièce '+r.reference+(r.counterpart?' et la pièce liée '+r.counterpart:'')+' de '+fmt(r.amount)+' FCFA par une contre-écriture au '+date(r.day)+' ? Saisissez le motif.');
  if(reason?.trim())save('/reverse',{entity:current().id,entry:r.id,reason});
 }
 function value(i,prev){

@@ -10,6 +10,11 @@ CREATE TABLE IF NOT EXISTS ds_ledger (
  reference TEXT NOT NULL, memo TEXT NOT NULL DEFAULT '', actor BIGINT NOT NULL,
  reversal BIGINT UNIQUE REFERENCES ds_ledger(id), recorded TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE ds_ledger ADD COLUMN IF NOT EXISTS document_key UUID;
+CREATE UNIQUE INDEX IF NOT EXISTS ds_document_key ON ds_ledger(document_key,kind) WHERE document_key IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS ds_document_number ON ds_ledger(reference) WHERE document_key IS NOT NULL;
+CREATE SEQUENCE IF NOT EXISTS ds_invoice_number;
+CREATE SEQUENCE IF NOT EXISTS ds_receipt_number;
 CREATE INDEX IF NOT EXISTS ds_ledger_period ON ds_ledger(entity_id,posted,fund);
 CREATE UNIQUE INDEX IF NOT EXISTS ds_ledger_reference ON ds_ledger(entity_id,fund,kind,upper(reference),date_part('year',posted::timestamp)) WHERE reversal IS NULL;
 CREATE TABLE IF NOT EXISTS ds_valuations (
@@ -117,7 +122,8 @@ function installAccounting(app,pool,inventoryReady){
   const sums=(await db.query(aggregate,params)).rows;
   const result={admin,year:input.year,entities:summary(entities,sums,admin)};
   if(!id)return result;
-  result.entries=(await db.query(`SELECT l.id::text,l.fund,l.posted::text AS day,l.kind,l.amount,l.reference,l.memo,
+  result.entries=(await db.query(`SELECT l.id::text,l.fund,l.posted::text AS day,l.kind,l.amount,l.reference,l.memo,l.document_key,
+    (SELECT x.reference FROM ds_ledger x WHERE x.document_key=l.document_key AND x.kind<>l.kind) AS counterpart,
     l.reversal::text,l.recorded, r.id::text AS cancelled ${admin?',l.cost,l.actor::text':''}
     FROM ds_ledger l LEFT JOIN ds_ledger r ON r.reversal=l.id
     WHERE l.entity_id=$1 AND l.posted>=$2 AND l.posted<$3 ${admin?'':"AND l.kind<>'SALE'"}
@@ -130,9 +136,13 @@ function installAccounting(app,pool,inventoryReady){
   return result;
  }));
  app.post(base+'/entry',wrap(true,async({db,id,input:b,actor})=>{
-  const {fund,kind}=b;
+  const {fund}=b;
+  const paid=b.kind==='PAID';
+  const kind=paid||b.kind==='INVOICE'?'ORDER':b.kind==='RECEIPT'?'PAYMENT':b.kind;
+  const automatic=paid||b.kind==='INVOICE'||b.kind==='RECEIPT';
   if(!['MI','CMU'].includes(fund)||!['ORDER','PAYMENT','SALE','OPEN_D','OPEN_C','ADJUST_D','ADJUST_C'].includes(kind))throw error('Programme ou opération invalide.');
-  const posted=day(b.day),ref=str(b.reference,80),memo=str(b.memo??'',250);
+  const posted=day(b.day),ref=automatic?'auto':str(b.reference,80),memo=str(b.memo??'',250);
+  if(!automatic&&/^(FAC|REC)-DS-/i.test(ref))throw error('Préfixe réservé aux pièces automatiques.');
   if(!ref)throw error('Référence obligatoire.');
   if(kind.startsWith('OPEN_')){
    if((await db.query(`SELECT 1 FROM ds_ledger l WHERE entity_id=$1 AND fund=$2 AND kind IN ('OPEN_D','OPEN_C') AND reversal IS NULL AND NOT EXISTS(SELECT 1 FROM ds_ledger v WHERE v.reversal=l.id) LIMIT 1`,[id,fund])).rowCount)throw error('Un report initial existe déjà pour ce compte.');
@@ -140,6 +150,26 @@ function installAccounting(app,pool,inventoryReady){
    if((await db.query('SELECT 1 FROM ds_ledger WHERE entity_id=$1 AND fund=$2 AND posted<$3 LIMIT 1',[id,fund,posted])).rowCount)throw error('Les exercices antérieurs sont déjà reportés.');
   }
   if((await db.query("SELECT 1 FROM ds_ledger l WHERE entity_id=$1 AND fund=$2 AND posted>$3 AND kind IN ('OPEN_D','OPEN_C') AND reversal IS NULL AND NOT EXISTS(SELECT 1 FROM ds_ledger v WHERE v.reversal=l.id) LIMIT 1",[id,fund,posted])).rowCount)throw error('Date antérieure au report initial.');
+  if(automatic){
+   if(!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(b.key))throw error('Identifiant de pièce invalide.');
+   const amount=money(b.amount);
+   const previous=(await db.query('SELECT *,posted::text AS date FROM ds_ledger WHERE document_key=$1',[b.key])).rows;
+   const types=paid?['ORDER','PAYMENT']:[kind];
+   if(previous.length){
+    if(previous.length!==types.length||previous.some(r=>String(r.entity_id)!==String(id)||r.fund!==fund||r.date!==posted||Number(r.amount)!==amount||r.memo!==memo||!types.includes(r.kind)))throw error('Pièce déjà utilisée.',409);
+    return {numbers:previous.map(r=>r.reference)};
+   }
+   const numbers=[];
+   for(const type of types){
+    const invoice=type==='ORDER';
+    const seq=invoice?'ds_invoice_number':'ds_receipt_number';
+    const n=(await db.query('SELECT nextval($1::regclass) AS n',[seq])).rows[0].n;
+    const number=(invoice?'FAC-DS-':'REC-DS-')+String(n).padStart(7,'0');
+    await db.query('INSERT INTO ds_ledger(entity_id,fund,posted,kind,amount,reference,memo,actor,document_key) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',[id,fund,posted,type,amount,number,memo,actor.id,b.key]);
+    numbers.push(number);
+   }
+   return {numbers};
+  }
   const cost=kind==='SALE'&&b.cost!=null?money(b.cost,true):null;
   await db.query('INSERT INTO ds_ledger(entity_id,fund,posted,kind,amount,cost,reference,memo,actor) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',[id,fund,posted,kind,money(b.amount),cost,ref,memo,actor.id]);
  }));
@@ -147,7 +177,7 @@ function installAccounting(app,pool,inventoryReady){
   const reason=str(b.reason,250);if(!reason)throw error('Motif requis.');
   const r=await db.query(`INSERT INTO ds_ledger(entity_id,fund,posted,kind,amount,cost,reference,memo,actor,reversal)
    SELECT entity_id,fund,posted,kind,amount,cost,reference,$3,$4,id FROM ds_ledger
-   WHERE entity_id=$1 AND id=$2 AND reversal IS NULL`,[id,identifier(b.entry),reason,actor.id]);
+   WHERE entity_id=$1 AND (id=$2 OR document_key=(SELECT document_key FROM ds_ledger WHERE id=$2 AND entity_id=$1)) AND reversal IS NULL`,[id,identifier(b.entry),reason,actor.id]);
   if(!r.rowCount)throw error('Écriture introuvable.',404);
  }));
  app.post(base+'/value',wrap(true,async({db,id,input:b,actor})=>{
