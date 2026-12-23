@@ -29,7 +29,7 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
   return r.fulfill({path:'inventaire/'+name});
  });
  await page.goto('https://district.test/inventaire/');
- assert.equal(await page.locator('#login-card a[href="/inventaire/telecharger-apk"]').count(),1);
+ assert.equal(await page.locator('#login-card a[href="/inventaire/telecharger-apk"]').count(),0);
  const click=s=>page.locator(s).first().click(),visible=s=>page.locator(s).first().waitFor({state:'visible'});
  await page.waitForSelector('#account option:nth-child(2)',{state:'attached'});
  await page.selectOption('#account','1');await page.fill('#password','test');await click('.auth button');
@@ -98,3 +98,4 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  assert.deepEqual(errors,[]);console.log('Bureau 1024/1366/1920, filtres, transmission, catalogue Excel et saisie mobile vérifiés');
  }catch(e){console.error(e);throw e}finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
+
