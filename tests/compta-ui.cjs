@@ -14,7 +14,7 @@ const people=[{id:'9',role:'ADMIN',nom_entite:'District'},{id:'1',role:'USER',no
   page.on('dialog',async d=>{if(d.type()==='prompt'&&d.message().includes('Motif des modifications'))await d.accept('Test correction UI');else{errors.push(d.message());await d.dismiss()}});
   await page.route('**/*',async route=>{
    const r=route.request(),url=new URL(r.url()),p=url.pathname;
-   if(p==='/api/clinical/bootstrap')return route.fulfill({json:{ok:true,structures:people}});
+   if(p==='/api/clinical/bootstrap')return route.fulfill({json:{ok:true,structures:[...people,{id:'4',role:'USER',nom_entite:'ICCM Angonda'}]}});
    if(p==='/api/clinical/login')return route.fulfill({json:{ok:true,token:'test',user:actor}});
    if(routes[p]){
     assert.equal(r.headers().authorization,'Bearer test');
@@ -26,10 +26,12 @@ const people=[{id:'9',role:'ADMIN',nom_entite:'District'},{id:'1',role:'USER',no
    return route.abort();
   });
   await page.goto('https://district.test/inventaire/comptabilite.html');
+  assert.equal(await page.locator('#account option[value="4"]').count(),0);
   await page.selectOption('#account',actor.id);await page.fill('#pass','test');await page.click('#sign button');
   await page.waitForSelector('#tables table');await page.selectOption('#year','2025');
   await page.waitForFunction(()=>!document.getElementById('results').hidden);
   if(actor.role==='ADMIN'){
+   assert.equal(await page.locator('#entity option[value="4"]').count(),0);
    await page.selectOption('#entity','1');await page.waitForSelector('#recon-edit');
    await page.click('#recon-edit');await page.waitForSelector('#recon-save');await page.click('#recon-cancel');
    await page.click('a[href="#valeurs"]');await page.waitForSelector('#tables button');await page.click('#tables button');

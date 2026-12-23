@@ -68,10 +68,9 @@ WITH inventories_for_entity AS (
  COALESCE(sum(l.quantity*l.unit_price_fcfa),0) physical,
  count(l.id)::int lines,count(l.id) FILTER(WHERE l.quantity>0 AND l.unit_price_fcfa=0)::int no_price,
  string_agg(DISTINCT NULLIF(l.program_name,''),', ') programs
- FROM inventories i JOIN entites e ON e.id=$1 AND e.nom_entite=i.structure
+ FROM inventories i JOIN entites e ON e.id=$1 AND ${reconciliation.accountingEntity('e')} AND ${reconciliation.inventoryEntity('i','e')}
  LEFT JOIN inventory_lines l ON l.inventory_id=i.id
  WHERE i.inventory_date>=$2::date AND i.inventory_date<$3::date AND ($4::uuid IS NULL OR i.id=$4)
- AND NOT EXISTS (SELECT 1 FROM entites dup WHERE dup.role='USER' AND dup.nom_entite=e.nom_entite AND dup.id<>e.id)
  GROUP BY i.id
 )
 SELECT i.id::text,i.inventory_date::text AS day,i.agent,i.validated,i.updated_at::text AS modified,
@@ -100,8 +99,8 @@ function installAccounting(app,pool,inventoryReady){
    db=await pool.connect();
    await db.query(write?'BEGIN':'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
    if(write)await db.query('SELECT pg_advisory_xact_lock($1::bigint)',[id]);
-   const entities=(await db.query("SELECT id::text,nom_entite AS name FROM entites WHERE role='USER' AND ($1::bigint IS NULL OR id=$1) ORDER BY nom_entite,id",[id])).rows;
-   if(id&&!entities.length)throw error('Structure introuvable.',404);
+   const entities=(await db.query(`SELECT id::text,nom_entite AS name FROM entites e WHERE ${reconciliation.accountingEntity('e')} AND ($1::bigint IS NULL OR id=$1) ORDER BY nom_entite,id`,[id])).rows;
+   if(id&&!entities.length)throw error('Compte comptable introuvable. Les ICCM ne disposent pas d’un compte indépendant ; consultez la structure de rattachement.',404);
    const result=await fn({db,admin,actor,id,entities,input});
    await db.query('COMMIT');res.json({ok:true,...result});
   }catch(e){

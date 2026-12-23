@@ -22,7 +22,7 @@ function exit(){sessionStorage.removeItem(key);location.replace(location.pathnam
 $('logout').onclick=exit;
 async function signIn(){
  $('login-card').hidden=false;
- try{const b=await request('/api/clinical/bootstrap');$('account').innerHTML='<option value="">Choisir un compte</option>'+options(b.structures.map(x=>({id:x.id,name:x.nom_entite})))}catch(e){$('loginError').textContent=e.message}
+ try{const b=await request('/api/clinical/bootstrap');$('account').innerHTML='<option value="">Choisir un compte</option>'+options(b.structures.filter(x=>!/(^|[^a-z0-9])iccm([^a-z0-9]|$)/i.test(x.nom_entite||'')).map(x=>({id:x.id,name:x.nom_entite})))}catch(e){$('loginError').textContent=e.message}
 }
 $('sign').onsubmit=async e=>{
  e.preventDefault();
@@ -122,9 +122,10 @@ const stock=(c,s)=>s==='MI'?Number(c.mi):s==='CMU'?Number(c.cmu):Number(c.mi)+Nu
 function values(){
  const f=$('fund').value,history=data.history.filter(h=>f==='ALL'||h.scope===f);
  table('Inventaires transmis',['Date','Agent','Programmes saisis','#Stock physique','#Solde MI','#Solde CMU','Contrôle',''],data.counts.map(i=>{
- const reconciled=recon.detail?.rows.some(r=>r.type==='count'&&r.source==='count'&&r.inventory_id===i.id);
+ const linked=recon.detail?.rows.find(r=>r.type==='count'&&r.inventory_id===i.id);
+ const reconciled=linked?.source==='count';
  const prev=data.history.find(h=>h.inventory_id===i.id);
- const note=reconciled?'Rapprochement validé':!i.validated?'Non validé':!i.lines?'Vide':i.no_price?i.no_price+' sans prix':!prev?'À valoriser':prev.source_modified!==i.modified||+prev.balance_mi!==+i.mi||+prev.balance_cmu!==+i.cmu?'À revoir':'Enregistré';
+ const note=reconciled?'Rapprochement validé':!i.validated?'Non validé':!i.lines?'Vide':i.no_price?i.no_price+' sans prix':linked?.source==='transmitted'?'Transmis · visible au rapprochement':!prev?'À valoriser':prev.source_modified!==i.modified||+prev.balance_mi!==+i.mi||+prev.balance_cmu!==+i.cmu?'À revoir':'Enregistré';
  return [date(i.day),i.agent,i.programs||'Non renseigné',Number(i.physical),Number(i.mi),Number(i.cmu),note,!reconciled&&i.validated&&i.lines&&!i.no_price?button(prev?'Réexaminer':'Valoriser',()=>value(i,prev)):''];
  }));
  table('Historique des valorisations',['Inventaire','Agent','Périmètre','#Stock physique','#Stock théorique','#Écart','Enregistré le','Observation'],history.map(h=>[date(h.day),h.agent,funds[h.scope],+h.physical,+h.theoretical,Math.round((h.physical-h.theoretical)*100)/100,new Date(h.recorded).toLocaleString('fr-FR',{timeZone:'Africa/Abidjan'}),h.note]));
@@ -171,14 +172,14 @@ function renderRecon(){
  if(page==='classement'||all){ranking();$('export').disabled=!exports.length;return}
  const d=recon.detail;if(!d){$('title').textContent='Suivi stock et écarts';$('hint').textContent='Aucune donnée.';return}
  $('title').textContent='Suivi stock et écarts · Recouvrables';
- $('hint').textContent='Le solde théorique ne repart jamais du physique. Les écarts sont constatés aux inventaires et restent visibles jusqu’au prochain rapprochement. Les versements du jour précèdent la valorisation. Montants en FCFA.';
+ $('hint').textContent='Le solde théorique ne repart jamais du physique. Les écarts sont constatés aux inventaires et restent visibles jusqu’au prochain rapprochement. Les inventaires Recouvrables validés et tarifés sont affichés dès leur transmission. Les versements du jour déjà enregistrés précèdent la valorisation. Montants en FCFA.';
  reconMetrics(d);
  const rows=drafts||d.rows,query=$('search').value.toLowerCase().trim(),display=rows.filter(r=>drafts||!query||[r.day,r.kind,r.reference,r.note].some(v=>String(v||'').toLowerCase().includes(query)));
  const section=document.createElement('section');
  const actions=data.admin?'<div class="bar recon-actions">'+(drafts?'<button id="recon-new">+ Inventaire manuel</button><button id="recon-save" class="p">Enregistrer et valider toutes les lignes</button><button id="recon-cancel">Annuler</button>':'<button class="p" id="recon-edit">Modifier toutes les lignes</button>')+'</div>':'';
  const val=(r,k)=>r[k]??'';
  const input=(r,k,kind='text')=>'<input data-i="'+rows.indexOf(r)+'" data-field="'+k+'" type="'+kind+'" '+(k==='amount'||k==='physical'?'inputmode="decimal" class="num-edit"':'')+' value="'+esc(k==='amount'||k==='physical'?val(r,k)===''?'':fmt(val(r,k)):val(r,k))+'" aria-label="'+esc(({day:'Date',amount:'Montant FCFA',physical:'Stock physique',reference:'Référence',note:'Observation',memo:'Libellé'})[k]||k)+'">';
- const op=r=> r.type==='count'?'Inventaire physique':(r.reversal?'Annulation · ':'')+(kinds[r.kind]||r.kind)+(r.cancelled?' · annulée':'');
+ const op=r=> r.type==='count'?(r.source==='transmitted'?'Inventaire physique transmis':'Inventaire physique'):(r.reversal?'Annulation · ':'')+(kinds[r.kind]||r.kind)+(r.cancelled?' · annulée':'');
  const tr=r=>{
   const edit=!!drafts&&editable(r),isCount=r.type==='count',e=r.gap;
   const opts=Object.keys(kinds).filter(k=>k!=='SALE'&&(r.kind?.startsWith('OPEN_')?k.startsWith('OPEN_'):!k.startsWith('OPEN_')));
