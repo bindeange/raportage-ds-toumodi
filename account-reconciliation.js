@@ -97,6 +97,9 @@ async function readLedger(db,id,end){
  l.reversal::text,l.revision::text,r.id::text AS cancelled FROM ds_ledger l LEFT JOIN ds_ledger r ON r.reversal=l.id
  WHERE l.fund='MI' AND l.kind<>'SALE' AND ($1::bigint IS NULL OR l.entity_id=$1) AND l.posted<$2::date`,[id,end])).rows;
 }
+async function readTimeline(db,id,entities,start,end){
+ return timeline(entities,await readLedger(db,id,end),(await db.query(countSql,[id,end])).rows,start,end);
+}
 async function quotes(db,id,d,entities){
  const rows=(await db.query(`SELECT entity_id::text,sum(${effectSQL}) AS balance,count(*)::int AS entries FROM ds_ledger
   WHERE fund='MI' AND kind<>'SALE' AND ($1::bigint IS NULL OR entity_id=$1) AND posted<=$2::date GROUP BY entity_id`,[id,d])).rows;
@@ -110,7 +113,7 @@ function install(app,base,wrap,{error,str,identifier,day,money}){
  app.get(base+'/reconciliation',wrap(false,async({db,id,admin,entities,input})=>{
   if(!/^20\d{2}$/.test(input.year))throw error('Exercice invalide.');
   const start=input.year+'-01-01',end=(Number(input.year)+1)+'-01-01';
-  const a=timeline(entities,await readLedger(db,id,end),(await db.query(countSql,[id,end])).rows,start,end);
+  const a=await readTimeline(db,id,entities,start,end);
   const ranks=a.map(e=>({id:e.id,name:e.name,day:e.last?.day??null,theoretical:e.last?.theoretical??null,physical:e.last?.physical??null,
    gap:e.last?.hasBalance?e.last.gap:null,variation:e.last?.hasBalance?e.last.variation:null,current:e.balance,hasBalance:e.hasBalance}));
   ranks.sort((a,b)=>(a.gap==null)-(b.gap==null)||(a.gap??0)-(b.gap??0)||a.name.localeCompare(b.name,'fr'));
@@ -219,4 +222,4 @@ function install(app,base,wrap,{error,str,identifier,day,money}){
   return {finalized:true,physical:p,theoretical,gap:round(p-theoretical),day:i.day};
  }));
 }
-module.exports={schema,install,timeline,recouvrable,accountingEntity,inventoryEntity};
+module.exports={schema,install,timeline,readTimeline,recouvrable,accountingEntity,inventoryEntity};
