@@ -84,7 +84,7 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  assert.equal(await page.locator('.apk-qr a').getAttribute('href'),'https://raportage-ds-toumodi.onrender.com/inventaire/#mobile');
  assert.match(await page.locator('.apk-qr').innerText(),/compte administrateur/);
  const apkDownload=page.waitForEvent('download');await click('[onclick="downloadApk()"]');
- assert.equal((await apkDownload).suggestedFilename(),'Inventaire-DS.apk');
+ assert.equal((await apkDownload).suggestedFilename(),'Inventaire-DS-4.8.apk');
  assert.match(await page.locator('#mobile').innerText(),/Synchroniser avec le District/);
  const wait=page.waitForEvent('download');await click('[onclick="mobileExport()"]');const file=await wait;
  const x=require('../inventaire/xlsx.min.js'),book=x.read(fs.readFileSync(await file.path()),{type:'buffer'});
