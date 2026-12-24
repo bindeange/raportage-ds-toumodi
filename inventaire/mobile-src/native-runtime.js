@@ -27,9 +27,9 @@ const NativeRuntime=(()=>{
    if(s.sy&&!s.accountPending)continue;
    const structure=s.structureName||s.districtName||state.str.find(x=>x.id===s.str)?.nom;if(!structure){s.nativeStatus='REVIEW';s.syncError='Choisissez la structure de cet inventaire pour permettre son envoi.';continue;}
    s.districtId ||= crypto.randomUUID();
-   const lines=s.lines.map(l=>({id:l.districtId ||= crypto.randomUUID(),productName:l.name||state.cat[l.ic]?.dci||l.ic,productId:l.productId||state.cat[l.ic]?.districtId||undefined,barcode:l.code||state.cat[l.ic]?.cip||l.ic,quantity:+l.q,lot:l.lot||'',expiry:l.exp||'',unit:l.u||'',programName:l.p||s.prog||'',unitPriceFcfa:Number(l.pv||0),modified_by:l.by||s.user||U.n}));
+   const lines=s.lines.map(l=>({id:l.districtId ||= crypto.randomUUID(),productName:l.name||state.cat[l.ic]?.dci||l.ic,productId:state.pendingArticles[l.ic]?state.cat[l.ic]?.districtId:(l.productId&&state.cat[l.ic]?.districtId===l.productId&&state.catalogProductIds?.includes(l.productId)?l.productId:undefined),barcode:l.code||state.cat[l.ic]?.cip||l.ic,quantity:+l.q,lot:l.lot||'',expiry:l.exp||'',unit:l.u||'',programName:l.p||s.prog||'',unitPriceFcfa:Number(l.pv||0),modified_by:l.by||s.user||U.n}));
    if(lines.some(l=>!Number.isFinite(l.quantity)||l.quantity<0))continue;
-   const inventory={id:s.districtId,structure,agent:s.user||U.n,date:s.date,validated:true,lines,...(s.syncRevision!=null?{expected_revision:s.syncRevision}:{})};
+   const inventory={id:s.districtId,structure,agent:s.user||U.n,date:s.date,validated:true,lines,expected_revision:s.syncRevision??null};
    const f=s.accountFinalization,entity=state.str.find(x=>x.id===s.str)?.districtId,authorization=getAuth(U.n),canFinalize=authorization?.user?.role==='ADMIN'&&f&&entity&&f.expected!=null;
    const fingerprint=(typeof bridge.contentFingerprint==='function'?text=>bridge.contentFingerprint(text):sha)(JSON.stringify(canonical({finalizer:canFinalize?authorization.user.id:null,inventory:{...inventory,expected_revision:undefined,lines:lines.map(({productId,...line})=>line)},finalization:s.accountFinalization||null})));
    if(s.nativeQueuedFingerprint===fingerprint)continue;

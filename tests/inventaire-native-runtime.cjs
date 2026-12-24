@@ -14,7 +14,7 @@ const ctx={window:{InventaireAndroid:bridge},InventaireAndroid:bridge,navigator:
 vm.createContext(ctx);vm.runInContext(source,ctx);
 assert.equal(vm.runInContext('NativeRuntime.recovery()',ctx),'');assert.equal(storage.inv,undefined);assert.equal(credentials.Alice.token,'invdev_fictif');assert(!JSON.stringify(native).includes('invdev_fictif'));assert(!storage['inv-v4-recovery'].includes('invdev_fictif'));
 assert.equal(native.sess[0].lines[0].pv,120.5);assert.equal(native.sess[0].lines[1].q,0);assert.equal(jobs.length,1);assert.equal(jobs[0].key,'ready');
-const id=jobs[0].inventory.id,fingerprint=jobs[0].fingerprint;
+const id=jobs[0].inventory.id,fingerprint=jobs[0].fingerprint;assert.equal(jobs[0].inventory.expected_revision,null);
 vm.runInContext('save();save()',ctx);assert.equal(jobs.length,1);assert.equal(jobs[0].inventory.id,id);
 jobs[0]={...jobs[0],status:'RECEIVED',receivedAt:1000,progress:{inventory:{inventory_id:id,sync_revision:1},receivedAt:1000}};
 vm.runInContext('NativeRuntime.applyResults();save()',ctx);assert.equal(vm.runInContext('S.sess[0].sy',ctx),1);assert.equal(jobs[0].fingerprint,fingerprint);
