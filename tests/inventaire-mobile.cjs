@@ -53,6 +53,20 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
   assert.deepEqual(await page.locator('#picker-list .picker-row b').allTextContents(),['Alpha CMU','Article CMU']);
   assert.equal(await page.locator('#picker-list').getByText('Produit recouvrable').count(),0);
   await page.locator('#picker-query').fill('00123');assert.equal(await page.locator('.picker-row').count(),1);
+  // Android adjustResize and WebView overlay keyboards leave results tappable.
+  for(const height of [460,360]){
+   await page.setViewportSize({width:390,height});await page.locator('#picker-query').focus();
+   await page.waitForTimeout(60);
+   const box=await page.locator('.picker-row').boundingBox();
+   assert.ok(box.y>=0&&box.y+box.height<=height,JSON.stringify({height,box}));
+   assert.ok((await page.locator('#picker-list').boundingBox()).height>=60);
+  }
+  await page.setViewportSize({width:390,height:844});
+  await page.evaluate(()=>{Object.defineProperty(window.visualViewport,'height',{configurable:true,value:360});window.visualViewport.dispatchEvent(new Event('resize'))});
+  const overlayResult=await page.locator('.picker-row').boundingBox();
+  assert.ok(overlayResult.y+overlayResult.height<=360,JSON.stringify(overlayResult));
+  await page.evaluate(()=>{delete window.visualViewport.height;window.visualViewport.dispatchEvent(new Event('resize'))});
+
   await page.locator('.picker-row').filter({hasText:'Article CMU'}).click();
   assert.match(await page.locator('.article-summary').innerText(),/50 FCFA/);
   assert.match(await page.locator('.lot-list').innerText(),/CAT-01/);

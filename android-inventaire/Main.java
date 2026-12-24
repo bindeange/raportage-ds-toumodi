@@ -52,7 +52,9 @@ public final class Main extends Activity {
  Camera scannerCamera;
  final ExecutorService decoding=Executors.newSingleThreadExecutor();
  final AtomicBoolean decodingFrame=new AtomicBoolean(false);
- final EnumMap<DecodeHintType,Object> hints=new EnumMap<>(DecodeHintType.class);
+ final ScanDecoder scannerDecoder=new ScanDecoder();
+ final android.os.Handler scanHandler=new android.os.Handler();
+ final Runnable refocus=new Runnable(){public void run(){Camera c=scannerCamera;if(c==null)return;try{Camera.Parameters p=c.getParameters();if(Camera.Parameters.FOCUS_MODE_AUTO.equals(p.getFocusMode()))c.autoFocus((ok,cam)->{});}catch(RuntimeException ignored){}scanHandler.postDelayed(this,1800);}};
  static final int MAX_HTML=2_000_000;
  @Override protected void onPause(){super.onPause();if(scannerDialog!=null)scannerDialog.dismiss();}
  @Override protected void onDestroy(){if(scannerDialog!=null)scannerDialog.dismiss();decoding.shutdownNow();lanStop();lanClient.shutdownNow();super.onDestroy();}
@@ -78,39 +80,13 @@ public final class Main extends Activity {
   try{byte[] page=cache.readFully();if(validPage(page))return new ByteArrayInputStream(page);}catch(IOException ignored){}
   return getAssets().open("index.html");
  }
- void endScanner(){Camera c=scannerCamera;scannerCamera=null;if(c!=null){try{c.setPreviewCallback(null);c.stopPreview();}catch(RuntimeException ignored){}c.release();}decodingFrame.set(false);}
- String decodedText(Result result){
-  String value=result.getText();
-  // ZXing transmet le séparateur FNC1 sous forme de GS (ASCII 29).
-  // Conserver l'identifiant de symbologie afin de distinguer GS1 et DataMatrix propriétaire.
-  Map<ResultMetadataType,Object> meta=result.getResultMetadata();
-  Object sym=meta==null?null:meta.get(ResultMetadataType.SYMBOLOGY_IDENTIFIER);
-  if(result.getBarcodeFormat()==BarcodeFormat.DATA_MATRIX&&"]d2".equals(sym)&&!value.startsWith("]d2"))return "]d2"+value;
-  return value;
- }
- String readLuminance(MultiFormatReader reader,LuminanceSource source){
-  for(int pass=0;pass<4;pass++){
-   LuminanceSource image=pass%2==1?source.invert():source;
-   try{return decodedText(reader.decodeWithState(new BinaryBitmap(pass<2?new HybridBinarizer(image):new com.google.zxing.common.GlobalHistogramBinarizer(image))));}
-   catch(ReaderException ignored){}finally{reader.reset();}
-  }return null;
- }
- String decodeFrame(byte[] data,int width,int height){
-  MultiFormatReader reader=new MultiFormatReader();reader.setHints(hints);
-  LuminanceSource source=new PlanarYUVLuminanceSource(data,width,height,0,0,width,height,false);
-  String value=readLuminance(reader,source);if(value!=null)return value;
-  // Un petit DataMatrix gagne en contraste lorsque le fond de l'image est exclu.
-  int side=Math.min(width,height)*2/3;
-  value=readLuminance(reader,source.crop((width-side)/2,(height-side)/2,side,side));if(value!=null)return value;
-  byte[] rotated=new byte[width*height];for(int y=0;y<height;y++)for(int x=0;x<width;x++)rotated[x*height+height-y-1]=data[y*width+x];
-  return readLuminance(reader,new PlanarYUVLuminanceSource(rotated,height,width,0,0,height,width,false));
- }
+ void endScanner(){scanHandler.removeCallbacks(refocus);Camera c=scannerCamera;scannerCamera=null;if(c!=null){try{c.setPreviewCallback(null);c.stopPreview();}catch(RuntimeException ignored){}c.release();}decodingFrame.set(false);}
  void scannerFrame(byte[] data,Camera cam){
   if(data==null||cam!=scannerCamera||!decodingFrame.compareAndSet(false,true))return;
   Camera.Size size;try{size=cam.getParameters().getPreviewSize();}catch(RuntimeException e){decodingFrame.set(false);return;}
   if(data.length<size.width*size.height){decodingFrame.set(false);return;}
   byte[] copy=data.clone();final Dialog current=scannerDialog;
-  try{decoding.execute(()->{String result=null;try{result=decodeFrame(copy,size.width,size.height);}catch(RuntimeException ignored){}finally{decodingFrame.set(false);}
+  try{decoding.execute(()->{String result=null;try{result=scannerDecoder.decode(copy,size.width,size.height);}catch(RuntimeException ignored){}finally{decodingFrame.set(false);}
    final String value=result;if(value!=null&&!value.isEmpty())runOnUiThread(()->{if(scannerDialog!=current||current==null)return;current.dismiss();web.evaluateJavascript("window.nativeBarcodeResult("+org.json.JSONObject.quote(value)+")",null);});
   });}catch(RejectedExecutionException e){decodingFrame.set(false);}
  }
@@ -119,10 +95,16 @@ public final class Main extends Activity {
   if(checkSelfPermission(android.Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{android.Manifest.permission.CAMERA},4);return;}
   Dialog d=new Dialog(this,android.R.style.Theme_Material_Light_NoActionBar_Fullscreen);scannerDialog=d;
   LinearLayout layout=new LinearLayout(this);layout.setOrientation(LinearLayout.VERTICAL);layout.setBackgroundColor(0xff0f172a);
-  TextView instruction=new TextView(this);instruction.setText("Cadrez le code-barres, le DataMatrix ou le QR code");instruction.setTextColor(0xffffffff);instruction.setGravity(Gravity.CENTER);instruction.setPadding(10,20,10,20);layout.addView(instruction);
-  SurfaceView surface=new SurfaceView(this);layout.addView(surface,new LinearLayout.LayoutParams(-1,0,1));
+  TextView instruction=new TextView(this);instruction.setText("Placez le DataMatrix au centre, puis ajustez le zoom. Touchez le code pour la netteté.");instruction.setTextColor(0xffffffff);instruction.setGravity(Gravity.CENTER);instruction.setPadding(10,20,10,20);layout.addView(instruction);
+  FrameLayout preview=new FrameLayout(this);layout.addView(preview,new LinearLayout.LayoutParams(-1,0,1));
+  SurfaceView surface=new SurfaceView(this);preview.addView(surface,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
+  View guide=new View(this){final android.graphics.Paint pen=new android.graphics.Paint();protected void onDraw(android.graphics.Canvas canvas){super.onDraw(canvas);float side=Math.min(getWidth(),getHeight())*.65f,left=(getWidth()-side)/2,top=(getHeight()-side)/2;pen.setColor(0xff5eead4);pen.setStyle(android.graphics.Paint.Style.STROKE);pen.setStrokeWidth(3);canvas.drawRect(left,top,left+side,top+side,pen);}};
+  preview.addView(guide,new FrameLayout.LayoutParams(-1,-1));
+  TextView zoomLabel=new TextView(this);zoomLabel.setText("Zoom : glissez pour agrandir le code");zoomLabel.setTextColor(0xffffffff);layout.addView(zoomLabel);
+  SeekBar zoom=new SeekBar(this);zoom.setEnabled(false);layout.addView(zoom,new LinearLayout.LayoutParams(-1,-2));
+  zoom.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar v){}public void onStopTrackingTouch(SeekBar v){}public void onProgressChanged(SeekBar v,int value,boolean user){if(!user||scannerCamera==null)return;try{Camera.Parameters p=scannerCamera.getParameters();if(p.isZoomSupported()){p.setZoom(Math.min(value,p.getMaxZoom()));scannerCamera.setParameters(p);}}catch(RuntimeException ignored){}}});
   Button light=new Button(this);light.setText("Lampe / éclairage");layout.addView(light,new LinearLayout.LayoutParams(-1,-2));light.setOnClickListener(v->{try{if(scannerCamera==null)return;Camera.Parameters p=scannerCamera.getParameters();List<String> available=p.getSupportedFlashModes();if(available!=null&&available.contains(Camera.Parameters.FLASH_MODE_TORCH)){p.setFlashMode(Camera.Parameters.FLASH_MODE_TORCH.equals(p.getFlashMode())?Camera.Parameters.FLASH_MODE_OFF:Camera.Parameters.FLASH_MODE_TORCH);scannerCamera.setParameters(p);}}catch(RuntimeException ignored){}});
-  surface.setOnTouchListener((v,event)->{if(event.getAction()==MotionEvent.ACTION_UP&&scannerCamera!=null)try{scannerCamera.autoFocus((success,c)->{});}catch(RuntimeException ignored){}return true;});
+  guide.setOnTouchListener((v,event)->{if(event.getAction()==MotionEvent.ACTION_UP&&scannerCamera!=null)try{Camera.Parameters p=scannerCamera.getParameters();List<String> modes=p.getSupportedFocusModes();if(modes!=null&&modes.contains(Camera.Parameters.FOCUS_MODE_AUTO)){p.setFocusMode(Camera.Parameters.FOCUS_MODE_AUTO);scannerCamera.setParameters(p);}scannerCamera.autoFocus((success,c)->{});}catch(RuntimeException ignored){}return true;});
   Button cancel=new Button(this);cancel.setText("Annuler / Saisir manuellement");layout.addView(cancel,new LinearLayout.LayoutParams(-1,-2));cancel.setOnClickListener(v->d.dismiss());
   d.setContentView(layout);d.setOnDismissListener(dialog->{if(scannerDialog==d){scannerDialog=null;endScanner();}});
   surface.getHolder().addCallback(new SurfaceHolder.Callback(){
@@ -132,7 +114,13 @@ public final class Main extends Activity {
      if(sizes!=null)for(Camera.Size candidate:sizes){int pixels=candidate.width*candidate.height;if(pixels<=1920*1080&&(best==null||pixels>best.width*best.height))best=candidate;}
      if(best!=null)params.setPreviewSize(best.width,best.height);
      List<String> modes=params.getSupportedFocusModes();if(modes!=null&&modes.contains(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE))params.setFocusMode(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE);
-     scannerCamera.setParameters(params);scannerCamera.setDisplayOrientation(90);scannerCamera.setPreviewDisplay(holder);scannerCamera.setPreviewCallback((bytes,cam)->scannerFrame(bytes,cam));scannerCamera.startPreview();
+     else if(modes!=null&&modes.contains(Camera.Parameters.FOCUS_MODE_AUTO))params.setFocusMode(Camera.Parameters.FOCUS_MODE_AUTO);
+     scannerCamera.setParameters(params);
+     if(params.isZoomSupported()){zoom.setMax(params.getMaxZoom());zoom.setProgress(params.getZoom());zoom.setEnabled(true);}
+     // Preserve sensor proportions: stretching the preview makes a square matrix hard to frame.
+     Camera.Size actual=scannerCamera.getParameters().getPreviewSize();
+     preview.post(()->{if(scannerDialog!=d)return;int w=preview.getWidth(),h=preview.getHeight();float ratio=actual.height/(float)actual.width;int sw=w,sh=Math.round(w/ratio);if(sh>h){sh=h;sw=Math.round(h*ratio);}surface.setLayoutParams(new FrameLayout.LayoutParams(sw,sh,Gravity.CENTER));});
+     scannerCamera.setDisplayOrientation(90);scannerCamera.setPreviewDisplay(holder);scannerCamera.setPreviewCallback((bytes,cam)->scannerFrame(bytes,cam));scannerCamera.startPreview();scanHandler.postDelayed(refocus,700);
     }catch(IOException|RuntimeException e){note("Caméra indisponible : saisissez le code manuellement.");d.dismiss();}
    }
    public void surfaceChanged(SurfaceHolder holder,int format,int w,int h){}
@@ -143,7 +131,7 @@ public final class Main extends Activity {
  void note(String msg){Toast.makeText(this,msg,Toast.LENGTH_LONG).show();}
  public void onCreate(Bundle state){
   super.onCreate(state);
-  hints.put(DecodeHintType.TRY_HARDER,Boolean.TRUE);hints.put(DecodeHintType.POSSIBLE_FORMATS,Arrays.asList(BarcodeFormat.DATA_MATRIX,BarcodeFormat.QR_CODE,BarcodeFormat.EAN_13,BarcodeFormat.EAN_8,BarcodeFormat.UPC_A,BarcodeFormat.UPC_E,BarcodeFormat.CODE_128,BarcodeFormat.CODE_39,BarcodeFormat.ITF));
+  getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
   web=new WebView(this);setContentView(web);
   WebSettings s=web.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);
   s.setAllowFileAccess(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);

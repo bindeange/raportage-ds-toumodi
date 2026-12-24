@@ -27,6 +27,8 @@ console.log('Connexion locale, contrôles de synchronisation et Excel vérifiés
 
 // DataMatrix GS1 : FNC1 initial et séparateurs, ordre variable, GTIN, DLC et lots.
 const parse=vm.runInContext('parseScan',ctx);
+const packageCode=parse('(01)08902319060763(10)EPB6BN5009(17)280430(21)64AVL01873173');
+assert.equal(packageCode.lot,'EPB6BN5009');assert.equal(packageCode.exp,'2028-04-30');assert.equal(packageCode.code,'08902319060763');
 const base='0345312000011';const validGtin=base+String((10-[...base].reduce((sum,n,i)=>sum+Number(n)*(i%2===0?3:1),0)%10)%10);
 const GS=String.fromCharCode(29),head='01'+validGtin;
 const gs1a=parse(']d2'+GS+head+'1728022910LOT-A'+GS+'21SERIAL1');

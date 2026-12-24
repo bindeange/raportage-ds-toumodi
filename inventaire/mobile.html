@@ -13,7 +13,8 @@ label{font-size:13px;color:#5b6b68}.lg{max-width:340px;margin:12vh auto;padding:
 .fab button{width:58px;height:58px;border-radius:50%;border:0;background:#0f766e;color:#fff;font-size:26px;box-shadow:0 3px 8px #0005}
 .fab button:first-child{background:#ea580c}
 .md{position:fixed;inset:0;background:#000a;z-index:10;display:flex;align-items:flex-end;justify-content:center}
-.bx{background:#fff;width:100%;max-width:520px;max-height:92vh;overflow:auto;padding:16px;border-radius:16px 16px 0 0}
+.md{bottom:auto;top:0;height:100vh;height:100dvh}
+.bx{background:#fff;width:100%;max-width:520px;max-height:calc(100% - 12px);overflow:auto;padding:16px;border-radius:16px 16px 0 0}
 video{width:100%;border-radius:10px;background:#000}.g{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .ex{color:#b91c1c}.nr{color:#b45309}.ln{display:flex;justify-content:space-between;gap:8px}
 nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#fff;border-top:1px solid #cbd5d1;z-index:7}
@@ -68,8 +69,12 @@ nav button{flex:1;border:0;background:none;padding:6px 2px;font-size:11px;color:
 .sheet-title{display:flex;align-items:start;justify-content:space-between;gap:10px;margin:0 0 13px}.sheet-title h3{font-size:20px;margin:0;line-height:1.2;color:var(--inv-dark);overflow-wrap:anywhere}.sheet-title button{font:22px system-ui;color:#53645d;background:#f0f4f1;border:0;border-radius:10px;width:38px;height:38px;flex:none}
 .sheet-title p{font-size:13px;color:var(--inv-muted);margin:5px 0 0}.sheet-fields label{font-weight:600}
 .picker-search{margin:0}.picker-filter{display:grid;grid-template-columns:1fr 1fr;gap:5px;background:#eef4ef;padding:4px;border-radius:11px;margin:10px 0}.picker-filter button{background:transparent;border:0;padding:10px 4px;border-radius:8px;color:var(--inv-muted);font:600 13px system-ui}.picker-filter button.active{background:#fff;color:var(--inv-accent);box-shadow:0 1px 3px #0001}
-.picker-list{min-height:90px;max-height:48vh;overflow:auto;overscroll-behavior:contain}
+.picker-list{min-height:70px;max-height:48vh;overflow:auto;overscroll-behavior:contain}
 .picker-row{width:100%;padding:12px 2px;background:#fff;border:0;border-bottom:1px solid var(--inv-border);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;text-align:left;font:inherit;color:inherit;align-items:center}.picker-row b{display:block;font-size:15px;overflow-wrap:anywhere}.picker-row small{display:block;font-size:12px;margin-top:4px}.picker-row .price{white-space:nowrap;font-size:13px;color:var(--inv-accent);font-weight:700;text-align:right}.picker-row .price small{color:var(--inv-muted);font-weight:400}
+.article-picker{height:690px;max-height:calc(100% - 12px);overflow:hidden}
+.article-picker>.sheet-title,.article-picker>.picker-search,.article-picker>.picker-filter,.article-picker>#picker-count,.article-picker>.picker-footer,.article-picker>.notice{flex-shrink:0}
+.article-picker>.picker-list{flex:1;min-height:60px;max-height:none;touch-action:pan-y}
+@media(max-height:560px){.article-picker{padding:10px 14px}.article-picker .sheet-title{margin-bottom:6px}.article-picker .sheet-title h3{font-size:17px}.article-picker .sheet-title p{display:none}.article-picker .picker-filter{margin:5px 0}.article-picker .picker-filter button{padding:6px}.article-picker .picker-footer{padding-top:5px}.article-picker .picker-footer .b{min-height:36px;padding:7px}}
 .picker-footer{padding-top:10px}.picker-footer .b{margin:0}
 .article-summary{padding:13px;border-radius:12px;background:#ecf6f0;margin-bottom:14px;color:var(--inv-dark)}.article-summary small{display:block;font-size:12px;color:var(--inv-muted);margin-bottom:4px}.article-summary .price-row{display:flex;justify-content:space-between;align-items:center;gap:9px}.article-summary .price-row b{font-size:20px}.article-summary .price-row span{font-size:13px;font-weight:600}
 .article-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0 14px}.article-actions button,.outline-action{background:#fff;border:1px solid #b9d4ca;color:var(--inv-accent);border-radius:9px;padding:10px;font:600 13px system-ui;cursor:pointer}
@@ -148,7 +153,12 @@ let U=S.users.find(u=>u.n==(sessionStorage.getItem('u')||localStorage.getItem('i
 auditReady=true;
 const arg=v=>esc(JSON.stringify(String(v??'')));
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,5);
-function modal(h){smartClose();const m=document.createElement('div');m.className='md';m.innerHTML='<div class=bx role=dialog aria-modal=true>'+h+'</div>';document.body.appendChild(m)}
+function modal(h){smartClose();const m=document.createElement('div');m.className='md';m.innerHTML='<div class=bx role=dialog aria-modal=true>'+h+'</div>';document.body.appendChild(m);fitModalViewport()}
+function fitModalViewport(){
+ const viewport=window.visualViewport;if(!viewport)return;
+ document.querySelectorAll('.md').forEach(m=>{m.style.top=viewport.offsetTop+'px';m.style.height=viewport.height+'px'});
+}
+if(window.visualViewport){window.visualViewport.addEventListener('resize',fitModalViewport);window.visualViewport.addEventListener('scroll',fitModalViewport)}
 function stockSheet(h){closeM();modal(h);$('.md .bx').classList.add('stock-sheet')}
 const sheetHeader=(title,subtitle='',back='closeM()')=>`<div class=sheet-title><div><h3>${esc(title)}</h3>${subtitle?'<p>'+esc(subtitle)+'</p>':''}</div><button type=button aria-label=Fermer onclick="${back}">×</button></div>`;
 const closeM=()=>document.querySelectorAll('.md').forEach(e=>e.remove());
@@ -417,6 +427,7 @@ function openArticlePicker(scanData=null){
  const s=SS();if(!s?.strict||s.val)return;
  articlePicker={query:'',filter:'all',limit:60,scan:scanData};
  stockSheet(sheetHeader('Ajouter un article',s.prog)+`${scanData?.unknown?'<div class=notice>Code inconnu : '+esc(scanData.code)+'. Choisissez la DCI correspondante.</div>':''}<input id=picker-query class=picker-search placeholder="Rechercher par DCI ou CIP" aria-label="Rechercher par DCI ou CIP" oninput="pickerSearch()"><div class=picker-filter><button id=picker-all class=active onclick="pickerFilter('all')">Tous les articles</button><button id=picker-todo onclick="pickerFilter('todo')">À compter</button></div><small id=picker-count></small><div class=picker-list id=picker-list></div>${canCreateArticle()?'<div class=picker-footer><button class="b alt" onclick="createInventoryArticle()">+ Créer un article</button></div>':''}`);
+ $('.md .bx').classList.add('article-picker');
  renderArticlePicker();
 }
 function pickerSearch(){articlePicker.query=$('#picker-query').value;articlePicker.limit=60;renderArticlePicker()}
