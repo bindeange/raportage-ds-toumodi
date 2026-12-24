@@ -51,7 +51,7 @@ async function run(){
  assert.equal(+check.counts[0].mi,1100);
  const mine=await call('',user,{year:'2025'});
  assert.equal(mine.entities.length,1);assert.equal(mine.entities[0].funds.MI.balance,1120);
- assert(!mine.entries.some(x=>x.kind==='SALE'));assert(!mine.history&&!mine.counts&&!('sales' in mine.entities[0].funds.MI));
+ assert(mine.entries.some(x=>x.reference==='BC-1'));assert(mine.entries.every(x=>!('memo' in x)&&!('actor' in x)&&!('payer' in x)));assert(!mine.entries.some(x=>x.kind==='SALE'));assert(!mine.history&&!mine.counts&&!('sales' in mine.entities[0].funds.MI));
  assert.equal((await call('',other,{year:'2025'})).entries.length,0);
  assert.equal((await call('',admin,{year:'2026',entity:'1'})).entities[0].funds.MI.opening,1120);
  assert.equal((await call('',admin,{year:'2025'})).entities.length,5);
