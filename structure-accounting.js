@@ -138,6 +138,7 @@ function installAccounting(app,pool,inventoryReady){
     FROM ds_ledger l LEFT JOIN ds_ledger r ON r.reversal=l.id
     WHERE l.entity_id=$1 AND l.posted>=$2 AND l.posted<$3 ${admin?'':"AND l.kind<>'SALE'"}
     ORDER BY l.posted,l.id`,params)).rows;
+  if(!admin)result.entries=result.entries.map(({id,fund,day,kind,amount,reference,reversal,cancelled})=>({id,fund,day,kind,amount,reference,reversal,cancelled}));
   if(admin){
    result.counts=(await db.query(counts,[...params,null])).rows;
    result.history=(await db.query(`SELECT id::text,inventory_id::text,inventory_day::text AS day,agent,scope,physical,theoretical,

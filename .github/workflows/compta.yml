@@ -27,12 +27,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: node --check inventory-api.js && node --check structure-accounting.js && node --check account-reconciliation.js && node --check inventory-finance.js && node --check inventaire/finance.js
+      - run: node --check inventory-api.js && node --check structure-accounting.js && node --check account-reconciliation.js && node --check inventory-finance.js && node --check inventaire/finance.js && node --check inventaire/compta.js
       - run: npm install --prefix "$RUNNER_TEMP/check" --ignore-scripts --no-fund --no-audit pg@8.16.3 playwright-core@1.55.1
       - run: NODE_PATH="$RUNNER_TEMP/check/node_modules" node tests/compta.cjs
       - run: NODE_PATH="$RUNNER_TEMP/check/node_modules" node tests/compta-ui.cjs
       - run: NODE_PATH="$RUNNER_TEMP/check/node_modules" node tests/compta-dashboard.cjs
       - run: NODE_PATH="$RUNNER_TEMP/check/node_modules" node tests/compta-dashboard-ui.cjs
+      - run: NODE_PATH="$RUNNER_TEMP/check/node_modules" node tests/compta-pwa-ui.cjs
   render:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: compta
@@ -43,7 +44,7 @@ jobs:
         run: |
           base=https://raportage-ds-toumodi.onrender.com
           for n in {1..16}; do
-            if curl --max-time 15 -fsSL "$base/inventaire/comptabilite.html" -o compte && grep -q 'compta.js' compte && curl -fsSL --max-time 12 "$base/inventaire/" -o desk && grep -q 'finance-heading' desk && curl -fsSL --max-time 12 "$base/inventaire/finance.js" -o finance && grep -q 'loadInventoryFinance' finance && curl -fsSL --max-time 12 "$base/" -o home && grep -q 'showStructureAccounts' home; then
+            if curl --max-time 15 -fsSL "$base/inventaire/comptabilite.html" -o compte && grep -q 'compta.webmanifest' compte && grep -q 'espc-stock-value' compte && curl -fsSL --max-time 12 "$base/inventaire/compta.webmanifest" -o manifest && grep -q 'comptabilite-espc' manifest && curl -fsSL --max-time 12 "$base/inventaire/compta.js" -o comptajs && grep -q 'toumodi_espc_compta_structure' comptajs && curl -fsSL --max-time 12 "$base/inventaire/" -o desk && grep -q 'finance-heading' desk && curl -fsSL --max-time 12 "$base/inventaire/finance.js" -o finance && grep -q 'loadInventoryFinance' finance && curl -fsSL --max-time 12 "$base/" -o home && grep -q 'showStructureAccounts' home; then
               status=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 "$base/api/inventory/accounts?year=2025")
               test "$status" = "401" || test "$status" = "403"
               status=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 "$base/api/inventory/accounts/dashboard?district=toumodi&from=2025-01-01&to=2025-01-31")

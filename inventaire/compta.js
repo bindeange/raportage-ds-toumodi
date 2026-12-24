@@ -2,6 +2,8 @@
 (()=>{
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/inventaire/sw.js',{scope:'/inventaire/'}).catch(()=>{});
 const $=id=>document.getElementById(id),base='/api/inventory/accounts',key='toumodi_inventory_auth';
+const bindingKey='toumodi_espc_compta_structure',espcLaunch=new URLSearchParams(location.search).get('espc')==='1';
+const standalone=matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
 const today=new Date().toISOString().slice(0,10),year=Number(today.slice(0,4));
 const funds={MI:'Médicaments et intrants',CMU:'CMU',ALL:'Ensemble'};
 const kinds={ORDER:'Commande / achat',PAYMENT:'Versement',SALE:'Vente',OPEN_D:'Solde initial débiteur',OPEN_C:'Solde initial créditeur',ADJUST_D:'Régularisation · débit',ADJUST_C:'Régularisation · crédit'};
@@ -9,32 +11,79 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const fmt=v=>v==null?'Non calculée':Number(v).toLocaleString('fr-FR',{maximumFractionDigits:2}),date=d=>d.slice(0,10).split('-').reverse().join('/');
 const options=list=>list.map(v=>'<option value="'+esc(v.id)+'">'+esc(v.name)+'</option>').join('');
 let auth,data,recon,entities=[],seq=0,page='rapprochement',exports=[],selected=null,saving=false,drafts=null;
-try{auth=JSON.parse(sessionStorage.getItem(key))}catch{}
+let bound=null,accounts=[],installPrompt=null,epoch=0,unlocking=false,quote=null;
+try{const b=JSON.parse(localStorage.getItem(bindingKey));if(b&&/^[1-9][0-9]*$/.test(String(b.id))&&typeof b.name==='string')bound={id:String(b.id),name:b.name}}catch{}
+try{const a=JSON.parse(sessionStorage.getItem(key));if(a?.user?.role==='ADMIN'&&!bound&&!espcLaunch&&!standalone)auth=a;else if(a?.user?.role==='USER')sessionStorage.removeItem(key)}catch{}
 $('year').innerHTML=Array.from({length:year-1999},(_,i)=>'<option>'+(year-i)+'</option>').join('');
 const tell=(s='',bad=false)=>{$('notice').textContent=s;$('notice').hidden=!s;$('notice').className=bad?'bad':''};
 async function request(path,payload){
+ const identity=auth,version=epoch;
  const res=await fetch(path,{method:payload?'POST':'GET',headers:{'Content-Type':'application/json',...(auth?{Authorization:'Bearer '+auth.token}:{})},body:payload?JSON.stringify(payload):undefined,cache:'no-store'});
  const d=await res.json().catch(()=>({}));
+ if(version!==epoch||identity!==auth)throw Error('Session fermée. Saisissez votre mot de passe.');
  if(res.status===401&&auth)exit();
  if(!res.ok||!d.ok)throw Error(d.error||'Réponse du serveur indisponible.');
  return d;
 }
-function exit(){sessionStorage.removeItem(key);location.replace(location.pathname)}
+function exit(){
+ if(auth?.user?.role==='ADMIN')sessionStorage.removeItem(key);
+ epoch++;seq++;auth=null;data=null;recon=null;quote=null;entities=[];exports=[];drafts=null;selected=null;unlocking=false;
+ for(const id of ['tables','metrics','who','title','hint','preview','countName','espc-stock-updated'])$(id).replaceChildren();
+ for(const id of ['entity','target','manual-entity'])$(id).replaceChildren();
+ for(const dialog of document.querySelectorAll('dialog')){dialog.close();dialog.querySelector('form')?.reset()}
+ $('espc-stock-value').textContent='—';$('espc-stock').hidden=true;$('results').hidden=true;$('export').disabled=true;
+ $('pass').value='';$('app').hidden=true;$('loginError').textContent='';tell();signIn();
+}
 $('logout').onclick=exit;
+function remember(account){
+ bound={id:String(account.id),name:account.name};localStorage.setItem(bindingKey,JSON.stringify(bound));showBinding();
+}
+function showBinding(){
+ $('bound-structure').hidden=!bound;$('bound-structure').textContent=bound?.name||'';
+ $('account-label').hidden=!!bound;$('change-structure').hidden=!bound;
+ if(bound)$('account').innerHTML=options([bound]);
+ installControls();
+}
+function installControls(){
+ const account=bound||accounts.find(a=>String(a.id)===$('account').value&&a.role==='USER');
+ $('espc-install').hidden=!account||standalone;
+ $('install-compta-open').hidden=!account||standalone||!auth||auth.user.role!=='USER';
+ $('install-compta').textContent=account?'Installer · '+account.name:'Installer la comptabilité';
+}
+async function installCompta(){
+ try{
+  const account=bound||accounts.find(a=>String(a.id)===$('account').value&&a.role==='USER');
+  if(!account)throw Error('Choisissez d’abord votre structure.');
+  remember(account);
+  if(installPrompt){const prompt=installPrompt;installPrompt=null;await prompt.prompt();await prompt.userChoice}
+  else{const help='Sur Android : menu du navigateur → Installer l’application ou Ajouter à l’écran d’accueil. Sur iPhone : Partager → Sur l’écran d’accueil.';$('install-help').textContent=help;if(auth)tell(help)}
+ }catch(e){$('loginError').textContent=e.message;if(auth)tell(e.message,true)}
+}
+$('install-compta').onclick=$('install-compta-open').onclick=installCompta;
+$('account').onchange=installControls;
+$('change-structure').onclick=()=>{localStorage.removeItem(bindingKey);bound=null;epoch++;$('pass').value='';signIn()};
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;installControls()});
+window.addEventListener('appinstalled',()=>{installPrompt=null;$('espc-install').hidden=true;$('install-compta-open').hidden=true});
 async function signIn(){
  $('login-card').hidden=false;
- try{const b=await request('/api/clinical/bootstrap');$('account').innerHTML='<option value="">Choisir un compte</option>'+options(b.structures.filter(x=>!/(^|[^a-z0-9])iccm([^a-z0-9]|$)/i.test(x.nom_entite||'')).map(x=>({id:x.id,name:x.nom_entite})))}catch(e){$('loginError').textContent=e.message}
+ showBinding();if(bound)return;
+ try{const b=await request('/api/clinical/bootstrap');accounts=b.structures.filter(x=>['USER','ADMIN'].includes(x.role)&&(!espcLaunch||x.role==='USER')&&!/(^|[^a-z0-9])iccm([^a-z0-9]|$)/i.test(x.nom_entite||'')).map(x=>({id:String(x.id),name:x.nom_entite,role:x.role}));$('account').innerHTML='<option value="">Choisir une structure ou le district</option>'+options(accounts);installControls()}catch(e){$('loginError').textContent=e.message}
 }
 $('sign').onsubmit=async e=>{
  e.preventDefault();
+ if(unlocking)return;unlocking=true;$('loginError').textContent='';
  try{
- const d=await request('/api/clinical/login',{id:Number($('account').value),password:$('pass').value});$('pass').value='';
- auth={token:d.token,user:d.user};sessionStorage.setItem(key,JSON.stringify(auth));await start();
- }catch(err){$('loginError').textContent=err.message}
+ const chosen=bound?.id||$('account').value;
+ const d=await request('/api/clinical/login',{id:Number(chosen),password:$('pass').value});$('pass').value='';
+ if(!d.token||String(d.user?.id)!==String(chosen)||!['USER','ADMIN'].includes(d.user.role)||(bound||espcLaunch)&&d.user.role!=='USER')throw Error('Ce compte ne correspond pas à la structure choisie.');
+ if(d.user.role==='USER')remember({id:d.user.id,name:d.user.nom_entite});
+ auth={token:d.token,user:d.user};if(d.user.role==='ADMIN')sessionStorage.setItem(key,JSON.stringify(auth));await start();
+ }catch(err){$('pass').value='';$('loginError').textContent=err.message}finally{unlocking=false}
 };
 function controls(){
- $('heading').textContent=data.admin?'Comptabilité des structures':'Ma balance';
+ $('heading').textContent=data.admin?'Comptabilité des structures':'Comptabilité · '+current().name;
  document.querySelectorAll('[data-admin]').forEach(el=>el.hidden=!data.admin);
+ $('espc-nav').hidden=data.admin;$('espc-stock').hidden=data.admin;installControls();
  $('who').textContent=auth.user.nom_entite||'';
  $('app').hidden=false;$('login-card').hidden=true;
 }
@@ -46,20 +95,27 @@ async function start(){
 }
 function choosePage(){
  const key=location.hash.slice(1);
- page=(data?.admin?['rapprochement','classement','balance','journal','ventes','valeurs']:['rapprochement']).includes(key)?key:'rapprochement';
+ page=(data?.admin?['rapprochement','classement','balance','journal','ventes','valeurs']:['compte','rapprochement']).includes(key)?key:data?.admin?'rapprochement':'compte';
  document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('active',a.hash==='#'+page));
 }
 async function load(initial=false,success=''){
  if(drafts&&!confirm('Abandonner les modifications non enregistrées ?'))return;drafts=null;
  const serial=++seq;
+ const user=auth?.user?.role==='USER';
+ if(user){$('espc-stock-value').textContent='Actualisation…';$('espc-stock-updated').textContent=''}
  $('results').hidden=true;$('export').disabled=true;$('add').disabled=true;$('manual-count').disabled=true;
  tell('Chargement des écritures…');
  try{
- const year=$('year').value,id=initial?'':$('entity').value;
+ const year=$('year').value,id=user||initial?'':$('entity').value;
  const query='?year='+year+(id?'&entity='+encodeURIComponent(id):'');
- const [d,rr]=await Promise.all([request(base+query),request(base+'/reconciliation'+query)]);
+ const [d,rr,q]=await Promise.all([request(base+query),request(base+'/reconciliation'+query),user?request(base+'/reconciliation/quote?day='+new Date().toISOString().slice(0,10)):null]);
  if(serial!==seq)return;
  data=d;recon=rr;
+ if(user){
+  if(d.admin||d.entities.length!==1||String(d.entities[0].id)!==String(auth.user.id)||q.quotes.length!==1||String(q.quotes[0].id)!==String(auth.user.id))throw Error('Réponse comptable incompatible avec votre compte.');
+  quote=q.quotes[0];$('espc-stock-value').textContent=quote.balance==null?'Non renseigné':fmt(quote.balance)+' FCFA';
+  $('espc-stock-updated').textContent='Au '+date(quote.day)+' · actualisé à '+new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})+' · actualisation automatique toutes les 45 secondes.';
+ }
  if(!id){
   entities=d.entities;
   $('entity').innerHTML='<option value="">Toutes les structures</option>'+options(entities);
@@ -68,7 +124,7 @@ async function load(initial=false,success=''){
  controls();if(initial&&d.admin){const params=new URLSearchParams(location.search),selectedId=params.get('entity'),selectedYear=params.get('year');
   if(selectedId&&entities.some(e=>String(e.id)===selectedId)){if(selectedYear&&[...$('year').options].some(o=>o.value===selectedYear))$('year').value=selectedYear;$('entity').value=selectedId;return load(false,success)}
  }choosePage();$('search').value='';render();$('results').hidden=false;$('add').disabled=false;$('manual-count').disabled=false;tell(success);
- }catch(e){if(serial===seq){data=null;tell(e.message,true)}}
+ }catch(e){if(serial===seq){data=null;recon=null;quote=null;exports=[];$('tables').replaceChildren();$('metrics').replaceChildren();if(user){$('espc-stock-value').textContent='—';$('espc-stock-updated').textContent='Actualisation impossible. Vérifiez votre connexion.'}tell(e.message,true)}}
 }
 const current=()=>data.entities[0];
 const adminAll=()=>data.admin&&!$('entity').value;
@@ -222,6 +278,8 @@ function renderRecon(){
 }
 function render(){
  if(!data)return;
+ if(!data.admin&&page==='compte'){renderOwnAccount();return}
+ $('tables').classList.remove('espc-account');
  $('fundLabel').hidden=!data.admin||['rapprochement','classement'].includes(page);
  if(['rapprochement','classement'].includes(page)){renderRecon();return}
  $('search').disabled=false;$('entity').disabled=false;$('year').disabled=false;
@@ -234,6 +292,17 @@ function render(){
   $('hint').textContent='Choisissez une structure pour consulter ses données détaillées.';summaryTable();
  }else if(page==='valeurs')values();
  else{if(page!=='journal')summaryTable();if(!all&&page!=='balance')journal(page==='ventes')}
+ $('export').disabled=!exports.length;
+}
+function renderOwnAccount(){
+ $('tables').classList.add('espc-account');
+ $('fundLabel').hidden=true;$('search').disabled=false;$('year').disabled=false;
+ $('title').textContent='Mes commandes et versements · '+data.year;
+ $('hint').textContent='Références et montants de votre structure uniquement. Les annulations sont conservées avec le signe inverse. Montants en FCFA.';
+ $('tables').replaceChildren();exports=[];cards(totals(current()));
+ const rows=kind=>data.entries.filter(r=>r.kind===kind).slice().reverse().map(r=>[date(r.day),funds[r.fund],r.reference,(r.reversal?-1:1)*Number(r.amount),r.reversal?'Annulation':r.cancelled?'Annulée':'Enregistré']);
+ const cols=['Date','Programme','Référence','#Montant FCFA','État'];
+ table('Mes commandes',cols,rows('ORDER'));table('Mes versements',cols,rows('PAYMENT'));
  $('export').disabled=!exports.length;
 }
 
@@ -321,6 +390,13 @@ $('export').onclick=()=>{
 $('fund').onchange=render;$('search').oninput=render;
 $('entity').onchange=$('year').onchange=$('reload').onclick=()=>load();
 window.addEventListener('hashchange',()=>{if(drafts){drafts=null;tell('Modifications non enregistrées abandonnées.')}choosePage();$('search').value='';if(page==='classement'&&$('entity').value){$('entity').value='';load()}else render()});
-window.addEventListener('pageshow',e=>{if(e.persisted&&sessionStorage.getItem(key)!==JSON.stringify(auth))location.reload()});
+window.addEventListener('pageshow',e=>{if(e.persisted&&auth&&(auth.user.role==='USER'||sessionStorage.getItem(key)!==JSON.stringify(auth)))exit()});
+// Les comptes ESPC ne conservent aucun jeton après fermeture ou passage en arrière-plan.
+const lockIfNeeded=()=>{if(auth?.user?.role==='USER'||unlocking)exit()};
+window.addEventListener('pagehide',lockIfNeeded);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)lockIfNeeded()});
+window.addEventListener('online',()=>{if(auth?.user?.role==='USER'&&!document.hidden&&!saving)load()});
+window.addEventListener('offline',()=>{if(auth?.user?.role==='USER')$('espc-stock-updated').textContent='Hors ligne · montant de la dernière actualisation, à vérifier au retour de la connexion.'});
+setInterval(()=>{if(auth?.user?.role==='USER'&&!document.hidden&&!saving&&!unlocking)load()},45000);
 if(auth?.token)start();else signIn();
 })();

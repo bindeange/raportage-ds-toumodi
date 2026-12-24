@@ -5,7 +5,7 @@ const register=(p,f)=>routes[p]=f;
 require('../structure-accounting').installAccounting({get:register,post:register},pool,Promise.resolve());
 const people=[{id:'9',role:'ADMIN',nom_entite:'District'},{id:'1',role:'USER',nom_entite:'Centre A'},{id:'2',role:'USER',nom_entite:'Centre B'}];
 (async()=>{
- const browser=await chromium.launch({channel:'chrome'});const errors=[];
+ const browser=await chromium.launch({...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{channel:'chrome'})});const errors=[];
  try{
  for(const actor of people){
   const page=await browser.newPage({viewport:{width:1366,height:870}});
@@ -27,7 +27,7 @@ const people=[{id:'9',role:'ADMIN',nom_entite:'District'},{id:'1',role:'USER',no
   });
   await page.goto('https://district.test/inventaire/comptabilite.html');
   assert.equal(await page.locator('#account option[value="4"]').count(),0);
-  await page.selectOption('#account',actor.id);await page.fill('#pass','test');await page.click('#sign button');
+  await page.selectOption('#account',actor.id);await page.fill('#pass','test');await page.click('#sign button.p');
   await page.waitForSelector('#tables table');await page.selectOption('#year','2025');
   await page.waitForFunction(()=>!document.getElementById('results').hidden);
   if(actor.role==='ADMIN'){
@@ -45,6 +45,12 @@ const people=[{id:'9',role:'ADMIN',nom_entite:'District'},{id:'1',role:'USER',no
    const pending=page.waitForEvent('download');await page.click('#export');const file=await pending;assert.ok(fs.statSync(await file.path()).size>500);
   }else{
    assert.equal(await page.locator('[data-admin]:visible').count(),0);
+   await page.waitForFunction(()=>document.querySelector('#title').textContent.startsWith('Mes commandes'));
+   const accountRows=await page.innerText('#tables');
+   assert.ok(accountRows.includes(actor.id==='1'?'BC-1':'B-1'));
+   assert.ok(!accountRows.includes(actor.id==='1'?'B-1':'BC-1'));
+   assert.equal(await page.locator('#espc-stock').isVisible(),true);
+   await page.click('a[href="#rapprochement"]');
    await page.waitForFunction(()=>document.querySelector('#title').textContent.startsWith('Suivi stock'));
    const rows=await page.innerText('#tables');
    assert.ok(rows.includes('Inventaire physique'));assert.ok(!rows.includes('VENTE-TEST'));assert.ok(!rows.includes('BC-1'));
