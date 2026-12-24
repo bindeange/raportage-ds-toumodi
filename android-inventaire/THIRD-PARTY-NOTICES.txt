@@ -1,0 +1,13 @@
+Inventaire DS 5.0 — bibliothèques embarquées
+
+AndroidX Activity, CameraX, Room et WorkManager : projet Android Open Source, licence Apache 2.0.
+https://developer.android.com/jetpack/androidx
+
+ZXing Core : auteurs du projet ZXing, licence Apache 2.0. Le texte intégral est inclus dans ZXing-LICENSE.txt et les mentions dans ZXing-NOTICE.txt.
+https://github.com/zxing/zxing
+
+ML Kit Barcode Scanning : Google. Consulter les conditions du SDK ML Kit et les licences de ses composants.
+https://developers.google.com/ml-kit/terms
+https://developers.google.com/ml-kit/vision/barcode-scanning
+
+Le modèle de lecture est embarqué pour fonctionner sans connexion. L’application ne transmet pas les images de la caméra au serveur du District. Le mode de diagnostic conserve uniquement les résultats de lecture et les durées des essais sur cet appareil.

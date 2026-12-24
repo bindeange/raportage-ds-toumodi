@@ -2,3 +2,8 @@ node_modules/
 *.log
 .env
 .DS_Store
+.gradle/
+**/build/
+local.properties
+/Inventaire-DS-*.apk
+apksigner.jar

@@ -1,0 +1,23 @@
+'use strict';
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const source=fs.readFileSync('inventaire/mobile.html','utf8').split('<script>')[1].split('</script>')[0];
+let native=null,jobs=[],reject=false;const credentials={},storage={},nodes={};
+const reply=value=>JSON.stringify({ok:true,value}),bridge={
+ runtimeVersion:()=> '5.0',loadState:()=>reply(native?JSON.stringify(native):''),storageHealth:()=>reply({backupAt:1,schema:1,recovery:false}),secret:()=>reply(''),setSecret:()=>reply(true),
+ commitState(raw,rawJobs){if(reject)return JSON.stringify({ok:false,error:'disk full'});const data=JSON.parse(raw);for(const [owner,a] of Object.entries(data.deviceAuth||{}))if(a.token){credentials[owner]={...a};delete a.token}if(data.oms)delete data.oms.token;native=data;for(const job of JSON.parse(rawJobs)){const old=jobs.find(j=>j.key===job.key);if(!old||old.fingerprint!==job.fingerprint){jobs=jobs.filter(j=>j.key!==job.key).concat({...job,status:'QUEUED',attempts:0,progress:{}})}}return reply({ok:true})},
+ getDeviceAuth:owner=>reply(credentials[owner]?JSON.stringify(credentials[owner]):''),putDeviceAuth:(owner,raw)=>{credentials[owner]=JSON.parse(raw);return reply(true)},nativeJobs:owner=>reply(JSON.stringify(jobs.filter(j=>j.owner===owner)))
+};
+const element=id=>nodes[id]??={value:'',insertAdjacentHTML(){},remove(){}};
+const legacy={users:[{n:'Alice',r:'admin',h:'local'}],sess:[{id:'ready',user:'Alice',structureName:'Centre',str:'x',prog:'CMU',date:'2025-01-01',val:1,lines:[{id:'a',ic:'p',name:'Produit',lot:'LOT1',q:2.5,pv:120.5},{id:'b',ic:'p',name:'Produit',lot:'LOT2',q:0,pv:0}]},{id:'draft',user:'Alice',lines:[]}],cat:{p:{districtId:'00000000-0000-4000-8000-000000000001',cip:'001',dci:'Produit',prog:'CMU',prix:120.5,unit:'Boîte',lots:{}}},bc:{'001':'p'},str:[{id:'x',districtId:'1',nom:'Centre'}],deviceAuth:{Alice:{token:'invdev_fictif',user:{id:1,role:'ADMIN'}}},oms:{token:'',store:''}};
+storage.inv=JSON.stringify(legacy);storage['inv-active-user']='Alice';
+const ctx={window:{InventaireAndroid:bridge},InventaireAndroid:bridge,navigator:{onLine:false},document:{getElementById:id=>element('#'+id),querySelector:id=>id==='.md'?null:element(id),querySelectorAll:()=>[]},localStorage:{getItem:k=>storage[k]??null,setItem:(k,v)=>storage[k]=v,removeItem:k=>delete storage[k]},sessionStorage:{getItem:()=>null,setItem(){}},crypto:require('node:crypto').webcrypto,console,alert(){},confirm:()=>true};
+vm.createContext(ctx);vm.runInContext(source,ctx);
+assert.equal(vm.runInContext('NativeRuntime.recovery()',ctx),'');assert.equal(storage.inv,undefined);assert.equal(credentials.Alice.token,'invdev_fictif');assert(!JSON.stringify(native).includes('invdev_fictif'));assert(!storage['inv-v4-recovery'].includes('invdev_fictif'));
+assert.equal(native.sess[0].lines[0].pv,120.5);assert.equal(native.sess[0].lines[1].q,0);assert.equal(jobs.length,1);assert.equal(jobs[0].key,'ready');
+const id=jobs[0].inventory.id,fingerprint=jobs[0].fingerprint;
+vm.runInContext('save();save()',ctx);assert.equal(jobs.length,1);assert.equal(jobs[0].inventory.id,id);
+jobs[0]={...jobs[0],status:'RECEIVED',receivedAt:1000,progress:{inventory:{inventory_id:id,sync_revision:1},receivedAt:1000}};
+vm.runInContext('NativeRuntime.applyResults();save()',ctx);assert.equal(vm.runInContext('S.sess[0].sy',ctx),1);assert.equal(jobs[0].fingerprint,fingerprint);
+reject=true;assert.throws(()=>vm.runInContext('S.sess[0].lines[0].q=9;save()',ctx),/disk full/);assert.equal(native.sess[0].lines[0].q,2.5);
+reject=false;vm.runInContext("S.sess=Array.from({length:250},(_,i)=>({id:'batch-'+i,user:'Alice',structureName:'Centre',str:'x',prog:'CMU',date:'2025-01-01',val:1,lines:[{id:'line-'+i,ic:'p',name:'Produit',lot:'L'+i,q:1,pv:100}]}));save()",ctx);assert.equal(jobs.filter(j=>j.key.startsWith('batch-')).length,250);
+console.log('Android runtime : migration vérifiée, secrets séparés, deux lots, zéro, file hors ligne, identifiants stables, accusé serveur et échec atomique validés.');

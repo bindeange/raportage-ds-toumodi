@@ -1,0 +1,14 @@
+[
+  "native-runtime.js",
+  "core.js",
+  "migration.js",
+  "inventory.js",
+  "gs1.js",
+  "counting.js",
+  "scanner.js",
+  "sync.js",
+  "msupply.js",
+  "catalogue.js",
+  "professional.js",
+  "settings.js"
+]

@@ -1,0 +1,4 @@
+-keepattributes *Annotation*
+-keep class ci.toumodi.inventaireds.AndroidBridge { *; }
+-keep class ci.toumodi.inventaireds.LocalDatabase* { *; }
+-keep class ci.toumodi.inventaireds.SyncWorker { public <init>(android.content.Context,androidx.work.WorkerParameters); }

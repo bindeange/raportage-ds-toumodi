@@ -7,6 +7,15 @@ import java.util.*;
 /** Shared, Android-independent decoder for camera luminance frames. */
 public final class ScanDecoder {
  private final MultiFormatReader reader=new MultiFormatReader();
+ public String decodeFocused(byte[] data,int width,int height){
+  if(width<1||height<1||(long)width*height>data.length)return null;
+  com.google.zxing.datamatrix.DataMatrixReader matrix=new com.google.zxing.datamatrix.DataMatrixReader();
+  LuminanceSource source=new PlanarYUVLuminanceSource(data,width,height,0,0,width,height,false);
+  for(int percent:new int[]{65,100}){
+   int side=Math.max(1,Math.min(width,height)*percent/100);LuminanceSource area=percent==100?source:source.crop((width-side)/2,(height-side)/2,side,side);
+   for(int pass=0;pass<2;pass++)try{return text(matrix.decode(new BinaryBitmap(new HybridBinarizer(pass==0?area:area.invert()))));}catch(ReaderException ignored){}finally{matrix.reset();}
+  }return null;
+ }
  public ScanDecoder(){
   Map<DecodeHintType,Object> hints=new EnumMap<>(DecodeHintType.class);
   hints.put(DecodeHintType.TRY_HARDER,Boolean.TRUE);

@@ -1,10 +1,10 @@
 name: Inventaire Android
 on:
   push:
-    branches: [main, inventaire-unifie-4-1, inventaire-smart-4-4]
-    paths: ['.github/workflows/inventaire-apk.yml', 'android-inventaire/**', 'inventaire/mobile.html', 'inventaire/collaboratif.js', 'tests/inventaire-*.cjs', 'tests/LocalCountSmoke.java']
+    branches: [main, inventaire-unifie-4-1, inventaire-smart-4-4, inventaire-professionnel-5-0]
+    paths: ['.github/workflows/inventaire-apk.yml', 'android-inventaire/**', 'inventaire/mobile.html', 'inventaire/collaboratif.js', 'tests/inventaire-*.cjs', 'tests/LocalCountSmoke.java', 'build.gradle', 'settings.gradle', 'gradle.properties', 'gradle/**', 'gradlew', 'scripts/build-mobile.cjs']
   pull_request:
-    paths: ['.github/workflows/inventaire-apk.yml', 'android-inventaire/**', 'inventaire/mobile.html', 'inventaire/collaboratif.js', 'tests/inventaire-*.cjs', 'tests/LocalCountSmoke.java']
+    paths: ['.github/workflows/inventaire-apk.yml', 'android-inventaire/**', 'inventaire/mobile.html', 'inventaire/collaboratif.js', 'tests/inventaire-*.cjs', 'tests/LocalCountSmoke.java', 'build.gradle', 'settings.gradle', 'gradle.properties', 'gradle/**', 'gradlew', 'scripts/build-mobile.cjs']
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,25 +15,28 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - run: node scripts/build-mobile.cjs --check
       - run: node android-inventaire/test.cjs
       - run: node tests/inventaire-prices.cjs
       - run: node tests/inventaire-autosync.cjs
       - run: node tests/inventaire-device-auth.cjs
       - run: |
           mkdir -p /tmp/invds-lan-test
-          javac -d /tmp/invds-lan-test android-inventaire/LocalCount.java tests/LocalCountSmoke.java
+          javac -d /tmp/invds-lan-test android-inventaire/src/main/java/ci/toumodi/inventaireds/LocalCount.java tests/LocalCountSmoke.java
           java -cp /tmp/invds-lan-test ci.toumodi.inventaireds.LocalCountSmoke
       - run: |
           curl -fsSL https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar -o /tmp/zxing.jar
           mkdir -p /tmp/invds-scan-test
-          javac -cp /tmp/zxing.jar -d /tmp/invds-scan-test android-inventaire/ScanDecoder.java tests/ScanDecoderSmoke.java
+          javac -cp /tmp/zxing.jar -d /tmp/invds-scan-test android-inventaire/src/main/java/ci/toumodi/inventaireds/ScanDecoder.java tests/ScanDecoderSmoke.java
           java -cp /tmp/invds-scan-test:/tmp/zxing.jar ci.toumodi.inventaireds.ScanDecoderSmoke
+      - run: node tests/inventaire-native-runtime.cjs
+      - run: ./gradlew --no-daemon :android-inventaire:testDebugUnitTest
       - run: bash android-inventaire/build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: Inventaire-4.8-candidat-non-signe
+          name: Inventaire-5.0-candidat-non-signe
           path: |
-            Inventaire-DS-4.8-unsigned.apk
+            Inventaire-DS-5.0-unsigned.apk
             apksigner.jar
           if-no-files-found: error
   interface:
