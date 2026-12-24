@@ -13,18 +13,16 @@ function summarize(accounts,from){
  const structures=accounts.map(e=>{
   const payments=round(e.rows.filter(r=>r.type==='ledger'&&r.kind==='PAYMENT').reduce((v,r)=>v+Number(r.amount)*(r.reversal?-1:1),0));
   const physical=e.last?.physical??null,day=e.last?.day??null,gap=e.last?.gap??null;
-  // Le comptage est une base propre à chaque ESPC. La différence de soldes
-  // reprend uniquement les mouvements postérieurs, même avant le filtre Du.
-  // Les opérations du jour du comptage sont déjà incluses dans sa théorie.
-  const physical_updated=physical==null?null:round(physical+e.balance-e.last.theoretical);
-  return {id:e.id,name:e.name,day,physical,physical_updated,theoretical:e.hasBalance?e.balance:null,payments,
-   gap,gap_day:gap==null?null:day,debt:gap==null?null:Math.max(0,-gap),credit:gap==null?null:Math.max(0,gap),
+  // Stock théorique = dernier comptage ajusté des mouvements postérieurs, après
+  // imputation prioritaire des versements sur la dette. due = stock + dette.
+  return {id:e.id,name:e.name,day,physical,theoretical:e.stock,due:e.hasBalance?e.balance:null,payments,
+   gap,gap_day:gap==null?null:day,debt:e.debt==null?null:Math.max(0,e.debt),credit:e.debt==null?null:Math.max(0,-e.debt),
    older:!!day&&day<from};
  });
  const sum=(key)=>{const a=structures.filter(r=>r[key]!=null);return a.length?round(a.reduce((v,r)=>v+r[key],0)):null};
- return {structures,totals:{physical:sum('physical'),physical_updated:sum('physical_updated'),theoretical:sum('theoretical'),payments:sum('payments')??0,
+ return {structures,totals:{physical:sum('physical'),due:sum('due'),theoretical:sum('theoretical'),payments:sum('payments')??0,
   debt:sum('debt'),credit:sum('credit')},coverage:{expected:structures.length,
-  physical:structures.filter(r=>r.physical!=null).length,physical_updated:structures.filter(r=>r.physical_updated!=null).length,theoretical:structures.filter(r=>r.theoretical!=null).length,
+  physical:structures.filter(r=>r.physical!=null).length,due:structures.filter(r=>r.due!=null).length,theoretical:structures.filter(r=>r.theoretical!=null).length,
   reconciled:structures.filter(r=>r.gap!=null).length,older:structures.filter(r=>r.older).length}};
 }
 function install(app,base,wrap,{error,str,identifier,day}){

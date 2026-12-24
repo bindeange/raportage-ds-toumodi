@@ -1,6 +1,8 @@
 'use strict';
 // Journal de suivi du solde financier Recouvrables (MI). Source des soldes : ds_ledger.
-// Les inventaires ne réinitialisent jamais le solde. Les corrections sont auditées.
+// Le solde dû reste le cumul des écritures. À chaque inventaire, le stock théorique
+// reprend le physique et l'écart cumulé (solde − physique) devient la dette.
+// Invariant : solde dû = stock théorique + dette (dette négative = avoir).
 const schema=`
 -- Normaliser uniquement la casse, les accents et séparateurs des noms historiques.
 CREATE OR REPLACE FUNCTION ds_account_key(value text) RETURNS text LANGUAGE SQL IMMUTABLE AS $key$
@@ -60,20 +62,36 @@ function timeline(entities,ledger,counts,start,end){
  for(const l of ledger)maps.get(String(l.entity_id))?.events.push({...l,type:'ledger'});
  for(const c of counts)maps.get(String(c.entity_id))?.events.push({...c,type:'count'});
  return [...maps.values()].map(e=>{
-  let balance=0,last=null,opening=0,entries=0;const rows=[];
+  let balance=0,last=null,opening=0,entries=0,stock=0,debt=0;const rows=[];
+  // Une écriture annulée et son annulation ne doivent laisser aucune trace dans la ventilation.
+  const voided=new Set(e.events.filter(x=>x.type==='ledger'&&x.reversal).map(x=>String(x.reversal)));
+  // Commandes : d'abord l'avoir, puis le stock. Versements : d'abord la dette, puis le stock ; le surplus devient un avoir.
+  const allocate=x=>{
+   if(x.reversal||voided.has(String(x.id)))return;
+   const a=numeric(x.amount);
+   if(debit.has(x.kind)){
+    const onCredit=Math.min(a,Math.max(-debt,0));
+    debt=round(debt+onCredit);stock=round(stock+a-onCredit);
+   }
+   else if(credit.has(x.kind)){
+    const onDebt=Math.min(a,Math.max(debt,0)),onStock=Math.min(round(a-onDebt),Math.max(stock,0));
+    stock=round(stock-onStock);debt=round(debt-(a-onStock));
+   }
+  };
   e.events.sort((a,b)=>a.day.localeCompare(b.day)||(a.type!==b.type?(a.type==='ledger'?-1:1):(a.type==='count'?(String(a.observed||'').localeCompare(String(b.observed||''))||String(a.id).localeCompare(String(b.id),undefined,{numeric:true})):Number(a.id)-Number(b.id))));
   for(const x of e.events){
    if(x.day>=end)continue;
-   if(x.type==='ledger'){balance+=eventEffect(x);entries++;if(!Number.isSafeInteger(balance))throw Error('Solde cumulé hors limites.');
+   if(x.type==='ledger'){balance+=eventEffect(x);entries++;allocate(x);if(!Number.isSafeInteger(balance))throw Error('Solde cumulé hors limites.');
     if(x.day<start){opening=balance;continue}
-    rows.push({...x,amount:numeric(x.amount),theoretical:balance,physical:null,gap:last?.gap??null,gapDay:last?.day??null,variation:null});
+    rows.push({...x,amount:numeric(x.amount),theoretical:balance,stock,debt,physical:null,gap:last?.gap??null,gapDay:last?.day??null,variation:null});
    }else{
     const physical=numeric(x.physical),gap=entries?round(physical-balance):null,variation=last?.gap!=null&&gap!=null?round(gap-last.gap):null;
-    const r={...x,physical,theoretical:balance,gap,gapDay:x.day,variation,hasBalance:entries>0};
+    stock=physical;debt=entries?round(balance-physical):0;
+    const r={...x,physical,theoretical:balance,stock,debt:entries?debt:null,gap,gapDay:x.day,variation,hasBalance:entries>0};
     last=r;if(x.day>=start)rows.push(r);
    }
   }
-  return {id:e.id,name:e.name,opening,balance,hasBalance:entries>0,rows,last};
+  return {id:e.id,name:e.name,opening,balance,stock:entries||last?stock:null,debt:entries?debt:null,hasBalance:entries>0,rows,last};
  });
 }
 const countSql=`
@@ -109,7 +127,12 @@ async function quotes(db,id,d,entities){
 function install(app,base,wrap,{error,str,identifier,day,money}){
  const physical=v=>{if(typeof v!=='number'||!Number.isFinite(v)||v<0||v>999999999999||Math.abs(v*100-Math.round(v*100))>0.0001)throw error('Montant physique valide requis (2 décimales au maximum).');return round(v)};
  const audit=async(db,id,actor,target,before,after,reason)=>db.query('INSERT INTO ds_recon_audit(entity_id,actor,target,before_data,after_data,reason) VALUES($1,$2,$3,$4,$5,$6)',[id,actor.id,target,before?JSON.stringify(before):null,JSON.stringify(after),reason]);
- app.get(base+'/reconciliation/quote',wrap(false,async({db,id,entities,input})=>({quotes:await quotes(db,id,day(input.day),entities)})));
+ app.get(base+'/reconciliation/quote',wrap(false,async({db,id,entities,input})=>{
+  const d=day(input.day),end=new Date(Date.parse(d+'T00:00:00Z')+86400000).toISOString().slice(0,10);
+  const split=new Map((await readTimeline(db,id,entities,'2000-01-01',end)).map(e=>[String(e.id),e]));
+  // balance reste le solde dû (contrôlé à la finalisation APK) ; stock et debt le ventilent.
+  return {quotes:(await quotes(db,id,d,entities)).map(q=>({...q,stock:split.get(String(q.id))?.stock??null,debt:split.get(String(q.id))?.debt??null}))};
+ }));
  app.get(base+'/reconciliation',wrap(false,async({db,id,admin,entities,input})=>{
   if(!/^20\d{2}$/.test(input.year))throw error('Exercice invalide.');
   const start=input.year+'-01-01',end=(Number(input.year)+1)+'-01-01';
@@ -119,7 +142,7 @@ function install(app,base,wrap,{error,str,identifier,day,money}){
   ranks.sort((a,b)=>(a.gap==null)-(b.gap==null)||(a.gap??0)-(b.gap??0)||a.name.localeCompare(b.name,'fr'));
   const detail=id?a[0]:null;
   // La structure ne reçoit ni identifiant de pièce modifiable, ni notes privées ni métadonnées de correction.
-  if(!admin&&detail){const safe=r=>({type:r.type,day:r.day,kind:r.kind,amount:r.amount,theoretical:r.theoretical,physical:r.physical,gap:r.gap,gapDay:r.gapDay,variation:r.variation,reversal:!!r.reversal,hasBalance:r.hasBalance});detail.rows=detail.rows.map(safe);detail.last=detail.last?safe(detail.last):null}
+  if(!admin&&detail){const safe=r=>({type:r.type,day:r.day,kind:r.kind,amount:r.amount,theoretical:r.theoretical,stock:r.stock,debt:r.debt,physical:r.physical,gap:r.gap,gapDay:r.gapDay,variation:r.variation,reversal:!!r.reversal,hasBalance:r.hasBalance});detail.rows=detail.rows.map(safe);detail.last=detail.last?safe(detail.last):null}
   return {admin,year:input.year,ranking:ranks,detail};
  }));
  // Saisie directe d'un PV manuel : aucun mouvement financier n'est créé.
