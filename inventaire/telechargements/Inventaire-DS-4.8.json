@@ -1,0 +1,10 @@
+{
+  "version": "4.8",
+  "versionCode": 12,
+  "package": "ci.toumodi.inventaireds.unified",
+  "sha256": "bd012f95ea51645c908d3850f958a44734103069e3aafd11563b1eaaa0a25f9a",
+  "signer_certificate_sha256": "0bd143f48393c104f9a9c7b7c14a5135afc41d025875cdd5844da2554ceb14f1",
+  "source_commit": "335440185c6f00376d4873e983723db92554d106",
+  "published": "2026-12-24",
+  "size": 430983
+}
