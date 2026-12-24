@@ -22,13 +22,13 @@ window.login=run(async()=>{const id=Number($('account').value),password=$('passw
  if(!r.ok||!d.token)throw Error(d.error||'Connexion refusée.');
  if(d.user?.role!=='ADMIN')throw Error('Cette page est réservée au District admin.');
  auth={token:d.token,user:d.user};sessionStorage.setItem(AUTH_KEY,JSON.stringify(auth));$('password').value='';await show()});
-window.logout=(silent)=>{closePhone(true);countDraft=null;countLoadedOwner='';clearCountLine();$('count-rows').textContent='';$('count-title').textContent='';$('count-value').textContent='';$('count-work').hidden=true;$('count-start').hidden=false;cancelImport();resetArticleEditor();tick++;auth=null;all=[];inventories=[];products=[];programs=[];for(const id of ['metrics','chart','recent','alerts','team','inv-body','detail-body','art-body','prog-body','who','syncstate'])$(id).textContent='';$('art-form').hidden=true;clearInv();sessionStorage.removeItem(AUTH_KEY);$('admin').hidden=true;$('login-card').hidden=false;if(silent!==true)msg('Déconnecté.')};
+window.logout=(silent)=>{window.clearInventoryFinance?.();closePhone(true);countDraft=null;countLoadedOwner='';clearCountLine();$('count-rows').textContent='';$('count-title').textContent='';$('count-value').textContent='';$('count-work').hidden=true;$('count-start').hidden=false;cancelImport();resetArticleEditor();tick++;auth=null;all=[];inventories=[];products=[];programs=[];for(const id of ['metrics','chart','recent','alerts','team','inv-body','detail-body','art-body','prog-body','who','syncstate'])$(id).textContent='';$('art-form').hidden=true;clearInv();sessionStorage.removeItem(AUTH_KEY);$('admin').hidden=true;$('login-card').hidden=false;if(silent!==true)msg('Déconnecté.')};
 async function show(){if(auth?.user?.role==='ADMIN'&&auth.user.id==null){sessionStorage.removeItem(AUTH_KEY);auth=null}
  if(auth?.user?.role!=='ADMIN'){$('admin').hidden=true;$('login-card').hidden=false;return}
  $('login-card').hidden=true;$('admin').hidden=false;$('who').textContent=auth.user.nom_entite||'';await refresh()}
 window.refresh=run(async()=>{$('syncstate').textContent='Synchronisation Neon en cours…';
  const seq=++tick;await loadAccounts();if(seq!==tick)return;const [s,p,c,h]=await Promise.all([api('/settings'),api('/programs'),api('/catalog'),api('/inventories')]);if(seq!==tick)return;all=h.inventories;
- programs=p.programs;products=c.products;prepareCount();renderSettings(s.settings||{});renderPrograms();renderProducts();renderArticlePrograms();overview();await loadInventories();
+ programs=p.programs;products=c.products;prepareCount();renderSettings(s.settings||{});renderPrograms();renderProducts();renderArticlePrograms();overview();window.loadInventoryFinance?.();await loadInventories();
  $('syncstate').textContent=`${programs.length} programme(s) · ${products.length} article(s) · synchronisé sur Neon à ${new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})}`});
 
 /* 3 · Paramètres */

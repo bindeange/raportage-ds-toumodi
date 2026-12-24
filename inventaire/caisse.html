@@ -70,7 +70,7 @@ async function load(){
   add(card,'small','Compte '+r.actor+' · '+new Date(r.recorded).toLocaleString('fr-FR'));
   if(r.memo)add(card,'p',r.memo);
   for(const t of r.transfers){
-   add(card,'p',state[t.stage]+' · '+t.sender+' → '+t.recipient+' · '+t.reference);
+   add(card,'p',state[t.stage]+' · '+t.sender+' → '+t.recipient+' · '+t.reference+(t.day?' · '+t.day:'')+(t.stage===2?' · '+({SUPPLIER:'Fournisseur',BANK:'Banque'}[t.destination]||'Destination à qualifier'):''));
    add(card,'small',new Date(t.recorded).toLocaleString('fr-FR')+' · Compte '+t.actor);
   }
   if(r.reference.startsWith('REC-DS-')&&r.payer)button(card,'Imprimer le reçu',()=>printReceipt(r,structure));
@@ -79,9 +79,13 @@ async function load(){
    if(!sender)return;
    const recipient=prompt(i?'Banque ou fournisseur et nom du bénéficiaire':'Nom du caissier du district');
    if(!recipient)return;
+   const destination=i?String(prompt('Destination : FOURNISSEUR ou BANQUE')||'').trim().toUpperCase():'DISTRICT';
+   if(i&&!['FOURNISSEUR','BANQUE'].includes(destination))return;
+   const day=prompt('Date effective de la remise (AAAA-MM-JJ)',today);
+   if(!day)return;
    const reference=prompt('Référence du bordereau');
    if(!reference||!confirm('Remise intégrale de '+money(r.amount)+' de '+sender+' à '+recipient+' ?'))return;
-   await api(base+'/remit',{entity,payment:r.id,stage:i+1,sender,recipient,reference});await load();
+   await api(base+'/remit',{entity,payment:r.id,stage:i+1,sender,recipient,reference,day,destination:i?(destination==='FOURNISSEUR'?'SUPPLIER':'BANK'):'DISTRICT'});await load();
   });
  }
  state.forEach((s,i)=>add(el('totals'),'p',s+' · '+money(totals[i])));

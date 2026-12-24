@@ -1,6 +1,7 @@
 'use strict';
 // Le rôle et l'identifiant viennent du middleware de session du rapportage.
 const reconciliation=require('./account-reconciliation');
+const finance=require('./inventory-finance');
 const schema=`
 CREATE TABLE IF NOT EXISTS ds_ledger (
  id BIGSERIAL PRIMARY KEY, entity_id BIGINT NOT NULL, fund TEXT NOT NULL CHECK(fund IN ('MI','CMU')),
@@ -35,7 +36,7 @@ CREATE TABLE IF NOT EXISTS ds_valuations (
 );
 CREATE INDEX IF NOT EXISTS ds_valuations_entity ON ds_valuations(entity_id,inventory_day);
 REVOKE ALL ON ds_ledger,ds_valuations FROM PUBLIC;
-`+reconciliation.schema;
+`+reconciliation.schema+finance.schema;
 const error=(message,status=400)=>Object.assign(new Error(message),{status});
 const str=(v,n)=>{if(typeof v!=='string'||v.trim().length>n)throw error('Texte absent ou trop long.');return v.trim()};
 const identifier=v=>{if(!/^[1-9][0-9]{0,15}$/.test(String(v)))throw error('Identifiant incorrect.');return String(v)};
@@ -124,6 +125,7 @@ function installAccounting(app,pool,inventoryReady){
   }finally{db?.release()}
  };
  reconciliation.install(app,base,wrap,{error,str,identifier,day,money});
+ finance.install(app,base,wrap,{error,str,identifier,day});
  app.get(base,wrap(false,async({db,id,admin,entities,input})=>{
   if(!/^20\d{2}$/.test(input.year))throw error('Exercice invalide.');
   const start=input.year+'-01-01',end=(Number(input.year)+1)+'-01-01',params=[id,start,end];
@@ -147,7 +149,7 @@ function installAccounting(app,pool,inventoryReady){
   if(!admin)throw error('Accès district requis.',403);
   if(!id||!/^20[0-9]{2}$/.test(input.year))throw error('Sélectionnez une structure et un exercice.');
   const receipts=(await db.query(`SELECT l.id::text,l.reference,l.posted::text AS day,l.amount,l.fund,l.memo,l.payer,l.collector,l.actor::text,l.recorded,
-   coalesce((SELECT json_agg(json_build_object('stage',m.stage,'sender',m.sender,'recipient',m.recipient,'reference',m.reference,'actor',m.actor::text,'recorded',m.recorded) ORDER BY m.stage)
+   coalesce((SELECT json_agg(json_build_object('stage',m.stage,'sender',m.sender,'recipient',m.recipient,'reference',m.reference,'actor',m.actor::text,'recorded',m.recorded,'day',m.posted,'destination',m.destination) ORDER BY m.stage)
    FROM ds_remittances m WHERE m.payment=l.id),'[]') AS transfers
    FROM ds_ledger l WHERE entity_id=$1 AND kind='PAYMENT' AND reversal IS NULL
    AND posted>=make_date($2,1,1) AND posted<make_date($2+1,1,1)
@@ -159,13 +161,18 @@ function installAccounting(app,pool,inventoryReady){
   const payment=identifier(b.payment),stage=b.stage;
   const sender=str(b.sender,100),recipient=str(b.recipient,100),reference=str(b.reference,100);
   if(![1,2].includes(stage)||!sender||!recipient||!reference)throw error('Remettant, bénéficiaire et bordereau requis.');
+  const posted=b.day==null?null:day(b.day),destination=stage===1?'DISTRICT':b.destination??'UNSPECIFIED';
+  if(!['DISTRICT','BANK','SUPPLIER','UNSPECIFIED'].includes(destination)||stage===2&&destination==='DISTRICT')throw error('Destination de la remise incorrecte.');
   const p=(await db.query(`SELECT l.collector,(SELECT recipient FROM ds_remittances WHERE payment=l.id AND stage=1) AS district
     FROM ds_ledger l WHERE l.id=$1 AND entity_id=$2 AND kind='PAYMENT' AND reversal IS NULL
     AND NOT EXISTS(SELECT 1 FROM ds_ledger x WHERE x.reversal=l.id) FOR UPDATE`,[payment,id])).rows[0];
   if(!p||stage===2&&!p.district)throw error('Versement indisponible ou remise au district manquante.');
   const expected=stage===1?p.collector:p.district;
   if(expected&&expected!==sender)throw error('Le remettant doit être le détenteur des fonds.');
-  await db.query('INSERT INTO ds_remittances(payment,stage,sender,recipient,reference,actor) VALUES($1,$2,$3,$4,$5,$6)',[payment,stage,sender,recipient,reference,actor.id]);
+  const paymentDay=(await db.query('SELECT posted::text AS day FROM ds_ledger WHERE id=$1',[payment])).rows[0].day;
+  const prior=(await db.query('SELECT posted::text AS day FROM ds_remittances WHERE payment=$1 AND stage=1',[payment])).rows[0];
+  if(posted&&(posted<paymentDay||stage===2&&prior?.day&&posted<prior.day))throw error('La remise ne peut pas précéder l’encaissement ou la remise au district.');
+  await db.query('INSERT INTO ds_remittances(payment,stage,sender,recipient,reference,actor,posted,destination) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[payment,stage,sender,recipient,reference,actor.id,posted,destination]);
  }));
  app.post(base+'/entry',wrap(true,async({db,id,input:b,actor})=>{
   const {fund}=b;
