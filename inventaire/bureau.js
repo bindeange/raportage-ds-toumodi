@@ -672,7 +672,7 @@ window.downloadApk=async(caisse=false)=>{
   if(auth?.user?.role!=='ADMIN')throw Error('Connexion administrateur requise.');
   const response=await fetch(caisse?'/api/inventory/apk?caisse=1':'/api/inventory/apk',{headers:{Authorization:'Bearer '+auth.token},cache:'no-store'});
   if(!response.ok)throw Error('Téléchargement non autorisé ou indisponible.');
-  const url=URL.createObjectURL(await response.blob()),link=document.createElement('a');link.href=url;link.download=caisse?'Caisse-DS-1.0.apk':'Inventaire-DS-4.8.apk';link.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
+  const url=URL.createObjectURL(await response.blob()),link=document.createElement('a');link.href=url;link.download=caisse?'Caisse-DS-1.0.apk':'Inventaire-DS-5.0.apk';link.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
  }catch(e){msg(e.message)}
 };
 window.showAudit=run(async()=>{

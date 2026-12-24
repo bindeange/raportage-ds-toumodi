@@ -22,6 +22,7 @@ public final class AndroidBridge {
  @JavascriptInterface public String nativeJobs(String owner){return response(()->activity.stateStore.jobs(owner));}
  @JavascriptInterface public String retryJob(String owner,String id){return response(()->{activity.stateStore.retry(owner,id);return true;});}
  @JavascriptInterface public String getDeviceAuth(String owner){return response(()->activity.secretStore.get("device:"+owner));}
+ @JavascriptInterface public String forgetDeviceAuth(String owner){return response(()->{activity.secretStore.remove("device:"+owner);return true;});}
  @JavascriptInterface public String putDeviceAuth(String owner,String value){return response(()->{JSONObject auth=new JSONObject(value);if(auth.optString("token").isEmpty()||auth.optJSONObject("user")==null)throw new IllegalArgumentException("Autorisation invalide.");activity.secretStore.put("device:"+owner,value);activity.stateStore.authorized(owner);return true;});}
  @JavascriptInterface public String secret(String name){return response(()->{if(!"oms".equals(name))throw new IllegalArgumentException("Clé non autorisée.");return activity.secretStore.get(name);});}
  @JavascriptInterface public String setSecret(String name,String value){return response(()->{if(!"oms".equals(name))throw new IllegalArgumentException("Clé non autorisée.");if(value.isEmpty())activity.secretStore.remove(name);else activity.secretStore.put(name,value);return true;});}

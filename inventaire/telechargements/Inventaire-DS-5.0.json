@@ -1,0 +1,10 @@
+{
+  "version": "5.0",
+  "versionCode": 13,
+  "package": "ci.toumodi.inventaireds.unified",
+  "sha256": "8fc159e7221da1e7edd78bcd46c97f2e64dc79d0b3f10dc9d375fa97f49bace2",
+  "size": 11375023,
+  "signer_certificate_sha256": "0bd143f48393c104f9a9c7b7c14a5135afc41d025875cdd5844da2554ceb14f1",
+  "published": "2026-12-24",
+  "source_tree": "3a373da27b137cfc11e5b771e0dd1a86f04ca9e8"
+}
