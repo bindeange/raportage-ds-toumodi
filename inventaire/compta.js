@@ -160,6 +160,26 @@ function table(name,cols,rows,summary){
  exports.push({name,rows:[labels,...filtered,...(summary&&!q?[summary]:[])].map(r=>keep.map(i=>typeof r[i]==='object'?'':r[i]))});
 }
 function openEntity(id){$('entity').value=id;load()}
+async function subAccounts(change={}){
+ const entity=$('entity').value;$('sub-error').textContent='';
+ try{
+  const {subs}=await request(base+'/sub-accounts',{entity,...change});
+  $('sub-list').replaceChildren(...subs.map(s=>{
+   const p=document.createElement('p'),input=document.createElement('input'),save=document.createElement('button');
+   input.value=s.name;input.maxLength=60;input.setAttribute('aria-label','Nom du sous-compte');
+   save.type='button';save.textContent='Renommer';save.onclick=()=>subAccounts({sub:s.id,name:input.value});
+   p.append(input,' ',save);return p;
+  }));
+  if(change.name&&!change.sub)$('sub-new').value='';
+ }catch(e){$('sub-error').textContent=e.message}
+}
+$('sub-accounts').onclick=()=>{
+ if(!$('entity').value)return alert('Choisissez d’abord une structure.');
+ $('sub-title').textContent='Sous-comptes — '+$('entity').selectedOptions[0].textContent;
+ $('sub-list').replaceChildren();$('sub-dialog').showModal();subAccounts();
+};
+$('sub-add').onclick=()=>subAccounts({name:$('sub-new').value});
+$('sub-close').onclick=()=>$('sub-dialog').close();
 function summaryTable(){
  const sales=page==='ventes',all=adminAll();
  const fields=sales?['#Achats','#Ventes / CA','#Coût des ventes','#Marge brute']:['#Ouverture','#Commandes','#Versements','#Solde dû'];
