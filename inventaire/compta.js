@@ -281,6 +281,7 @@ function ranking(){
  $('tables').querySelectorAll('tbody tr').forEach(tr=>{const cells=tr.querySelectorAll('td');if(cells.length===10){const raw=cells[5].textContent.replace(/[\s\u202f]/g,'').replace(',','.');cells[5].classList.add(tone(raw==='—'?null:Number(raw)));cells[7].classList.add(tone(raw==='—'?null:Number(raw)))}});
 }
 function sourceOf(r){return r.type==='ledger'?'ledger':r.source}
+function counted(r){return r.extra?{...r,physical:r.physical-r.extra}:{...r}}
 function editable(r){return r.type==='count'||(!r.reversal&&!r.cancelled)}
 function renderRecon(){
  const all=adminAll();
@@ -303,18 +304,18 @@ function renderRecon(){
  };
  section.innerHTML=actions+(drafts?'<p class="mu">Les montants théoriques et écarts seront recalculés par le serveur après validation. Une correction ne modifie pas les quantités d’origine de l’inventaire.</p>':chart(d.rows))+'<div class="tw recon-table"><table><thead><tr><th>Date</th><th>Opération</th><th class="n">Montant opération</th><th class="n">Stock théorique</th><th class="n">Dette cumulée</th><th class="n">Stock physique</th><th class="n">Écart cumulé</th><th class="n">Variation</th>'+(data.admin?'<th>Observation</th>':'')+'</tr></thead><tbody>'+display.map(tr).join('')+(display.length?'':'<tr><td colspan="9">Aucune opération sur cet exercice.</td></tr>')+'</tbody></table></div>';
  $('tables').append(section);
- const ebutton=$('recon-edit');if(ebutton)ebutton.onclick=()=>{drafts=d.rows.map(r=>({...r}));renderRecon()};
+ const ebutton=$('recon-edit');if(ebutton)ebutton.onclick=()=>{drafts=d.rows.map(counted);renderRecon()};
  const cb=$('recon-cancel');if(cb)cb.onclick=()=>{drafts=null;renderRecon()};
  const add=$('recon-new');if(add)add.onclick=()=>{drafts.push({id:'new-'+drafts.length,source:'new',type:'count',day:$('year').value===String(year)?today:$('year').value+'-12-31',physical:'',note:''});renderRecon()};
  section.querySelectorAll('[data-field]').forEach(el=>{el.addEventListener('input',()=>{const r=drafts[+el.dataset.i],k=el.dataset.field;r[k]=['amount','physical'].includes(k)?parseMoney(el.value):el.value});if(el.classList.contains('num-edit'))el.addEventListener('blur',()=>formatMoneyInput(el))});
  const saveBtn=$('recon-save');if(saveBtn)saveBtn.onclick=async()=>{
-  if(saving)return;const edited=drafts.filter((r,i)=>r.source==='new'||JSON.stringify(r)!==JSON.stringify(d.rows[i]));
+  if(saving)return;const edited=drafts.filter((r,i)=>r.source==='new'||JSON.stringify(r)!==JSON.stringify(counted(d.rows[i])));
   if(!edited.length){drafts=null;renderRecon();return}
   if(edited.some(r=>!r.day||r.type==='count'&&(!Number.isFinite(r.physical)||r.physical<0)||r.type==='ledger'&&(!Number.isSafeInteger(r.amount)||r.amount<=0)))return tell('Corrigez les dates ou montants avant validation.',true);
   const reason=prompt('Motif des modifications groupées (journal d’audit) :');if(!reason?.trim())return;
   saving=true;saveBtn.disabled=true;
   try{await request(base+'/reconciliation/bulk',{entity:d.id,reason,rows:edited.map(r=>({...r,source:sourceOf(r)}))});drafts=null;await load(false,'Toutes les corrections ont été validées. Solde et écarts recalculés.')}
-  catch(e){tell(e.message,true)}finally{saving=false;saveBtn.disabled=false}
+  catch(e){alert('Enregistrement refusé : '+e.message);tell(e.message,true)}finally{saving=false;saveBtn.disabled=false}
  };
  exports.push({name:'Suivi Recouvrables',rows:[['Date','Opération','Montant','Stock théorique','Dette cumulée','Total dû','Physique','Écart','Variation'],...d.rows.map(r=>[r.day,op(r),r.amount??null,r.stock,r.debt,r.theoretical,r.physical,r.gap,r.variation])]});
  $('export').disabled=!!drafts;
