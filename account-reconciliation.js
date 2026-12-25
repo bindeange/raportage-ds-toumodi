@@ -12,6 +12,8 @@ ALTER TABLE ds_ledger ADD COLUMN IF NOT EXISTS revision BIGINT NOT NULL DEFAULT 
 ALTER TABLE ds_ledger DROP CONSTRAINT IF EXISTS ds_ledger_kind_check;
 CREATE TABLE IF NOT EXISTS ds_sub_accounts(id bigserial PRIMARY KEY, entity_id bigint NOT NULL, name text NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS ds_sub_accounts_name ON ds_sub_accounts(entity_id,lower(name));
+CREATE TABLE IF NOT EXISTS ds_sub_split(entity_id bigint NOT NULL, day date NOT NULL, extra numeric NOT NULL DEFAULT 0, memo text, shares jsonb NOT NULL, PRIMARY KEY(entity_id,day));
+CREATE TABLE IF NOT EXISTS ds_sub_payer(entry_id bigint PRIMARY KEY, sub_id bigint NOT NULL);
 ALTER TABLE ds_ledger ADD CONSTRAINT ds_ledger_kind_check CHECK(kind IN ('ORDER','PAYMENT','SALE','OPEN_D','OPEN_C','ADJUST_D','ADJUST_C','RETURN'));
 CREATE TABLE IF NOT EXISTS ds_recon_counts (
  id BIGSERIAL PRIMARY KEY, entity_id BIGINT NOT NULL, inventory_id UUID UNIQUE,
@@ -64,7 +66,7 @@ function timeline(entities,ledger,counts,start,end){
  for(const l of ledger)maps.get(String(l.entity_id))?.events.push({...l,type:'ledger'});
  for(const c of counts)maps.get(String(c.entity_id))?.events.push({...c,type:'count'});
  return [...maps.values()].map(e=>{
-  let balance=0,last=null,opening=0,entries=0,stock=0,debt=0;const rows=[];
+  let balance=0,last=null,opening=0,entries=0,stock=0,debt=0,shares=null;const rows=[];
   // Une écriture annulée et son annulation ne doivent laisser aucune trace dans la ventilation.
   const voided=new Set(e.events.filter(x=>x.type==='ledger'&&x.reversal).map(x=>String(x.reversal)));
   // Commandes : d'abord l'avoir, puis le stock. Versements : d'abord la dette, puis le stock ; le surplus devient un avoir.
@@ -81,7 +83,15 @@ function timeline(entities,ledger,counts,start,end){
     stock=round(stock-back);debt=round(debt-(a-back));
    }
    else if(credit.has(x.kind)){
-    const onDebt=Math.min(a,Math.max(debt,0)),onStock=Math.min(round(a-onDebt),Math.max(stock,0));
+    let onDebt=Math.min(a,Math.max(debt,0));
+    if(shares){
+     // Après répartition : un versement ne touche que la part du payeur (sinon la dette non répartie).
+     const payer=e.payers?.[x.id];
+     const part=payer!=null?shares[payer]||0:round(debt-Object.values(shares).reduce((s,v)=>s+v,0));
+     onDebt=Math.min(onDebt,Math.max(part,0));
+     if(payer!=null&&onDebt)shares[payer]=round(part-onDebt);
+    }
+    const onStock=Math.min(round(a-onDebt),Math.max(stock,0));
     stock=round(stock-onStock);debt=round(debt-(a-onStock));
    }
   };
@@ -92,13 +102,15 @@ function timeline(entities,ledger,counts,start,end){
     if(x.day<start){opening=balance;continue}
     rows.push({...x,amount:numeric(x.amount),theoretical:balance,stock,debt,physical:null,gap:last?.gap??null,gapDay:last?.day??null,variation:null});
    }else{
-    const physical=numeric(x.physical),gap=entries?round(physical-balance):null,variation=last?.gap!=null&&gap!=null?round(gap-last.gap):null;
+    const split=e.splits?.[x.day],extra=split?numeric(split.extra):0;
+    shares=split?{...split.shares}:null;
+    const physical=round(numeric(x.physical)+extra),gap=entries?round(physical-balance):null,variation=last?.gap!=null&&gap!=null?round(gap-last.gap):null;
     stock=physical;debt=entries?round(balance-physical):0;
-    const r={...x,physical,theoretical:balance,stock,debt:entries?debt:null,gap,gapDay:x.day,variation,hasBalance:entries>0};
+    const r={...x,extra,physical,theoretical:balance,stock,debt:entries?debt:null,gap,gapDay:x.day,variation,hasBalance:entries>0};
     last=r;if(x.day>=start)rows.push(r);
    }
   }
-  return {id:e.id,name:e.name,opening,balance,stock:entries||last?stock:null,debt:entries?debt:null,hasBalance:entries>0,rows,last};
+  return {id:e.id,name:e.name,opening,balance,stock:entries||last?stock:null,debt:entries?debt:null,hasBalance:entries>0,rows,last,shares};
  });
 }
 const countSql=`
@@ -123,6 +135,9 @@ async function readLedger(db,id,end){
  WHERE l.fund='MI' AND l.kind<>'SALE' AND ($1::bigint IS NULL OR l.entity_id=$1) AND l.posted<$2::date`,[id,end])).rows;
 }
 async function readTimeline(db,id,entities,start,end){
+ const splits=(await db.query('SELECT entity_id::text,day::text,extra,memo,shares FROM ds_sub_split WHERE $1::bigint IS NULL OR entity_id=$1',[id])).rows;
+ const payers=Object.fromEntries((await db.query('SELECT entry_id::text,sub_id::text FROM ds_sub_payer')).rows.map(r=>[r.entry_id,r.sub_id]));
+ entities=entities.map(e=>({...e,payers,splits:Object.fromEntries(splits.filter(s=>s.entity_id===String(e.id)).map(s=>[s.day,s]))}));
  return timeline(entities,await readLedger(db,id,end),(await db.query(countSql,[id,end])).rows,start,end);
 }
 async function quotes(db,id,d,entities){
@@ -165,6 +180,37 @@ function install(app,base,wrap,{error,str,identifier,day,money}){
    else await db.query('INSERT INTO ds_sub_accounts(entity_id,name) VALUES($1,$2)',[id,name]);
   }
   return {subs:(await db.query('SELECT id::text,name FROM ds_sub_accounts WHERE entity_id=$1 ORDER BY id',[id])).rows};
+ }));
+ // Répartition de la dette du dernier inventaire entre les sous-comptes.
+ app.post(base+'/sub-split',wrap(true,async({db,admin,id,entities,input})=>{
+  const fail=(m,status=400)=>Object.assign(Error(m),{status});
+  if(!admin)throw fail('Réservé au district.',403);
+  const read=async()=>(await readTimeline(db,id,entities,'2000-01-01','2100-01-01'))[0];
+  const subs=(await db.query('SELECT id::text,name FROM ds_sub_accounts WHERE entity_id=$1 ORDER BY id',[id])).rows;
+  let t=await read();
+  if(input.shares){
+   if(!t.last||t.debt==null)throw fail('Faites d’abord un inventaire.');
+   const extra=Number(input.extra||0),memo=String(input.memo||'').trim().slice(0,200);
+   if(!Number.isFinite(extra)||extra<0)throw fail('Majoration invalide.');
+   if(extra&&!memo)throw fail('Ajoutez une observation pour la majoration.');
+   const shares={};
+   for(const s of subs){const v=Number(input.shares[s.id]||0);if(!Number.isFinite(v)||v<0)throw fail('Part invalide.');shares[s.id]=v;}
+   await db.query('INSERT INTO ds_sub_split VALUES($1,$2,$3,$4,$5) ON CONFLICT(entity_id,day) DO UPDATE SET extra=$3,memo=$4,shares=$5',[id,t.last.day,extra,memo,JSON.stringify(shares)]);
+   for(const [entry,payer] of Object.entries(input.payers||{})){
+    if(!/^\d+$/.test(entry)||!(await db.query("SELECT 1 FROM ds_ledger WHERE id=$1 AND entity_id=$2 AND kind='PAYMENT'",[entry,id])).rowCount)throw fail('Versement introuvable.');
+    if(!payer)await db.query('DELETE FROM ds_sub_payer WHERE entry_id=$1',[entry]);
+    else if(shares[payer]!=null)await db.query('INSERT INTO ds_sub_payer VALUES($1,$2) ON CONFLICT(entry_id) DO UPDATE SET sub_id=$2',[entry,payer]);
+   }
+   t=await read();
+   const due=Math.max(0,Number(t.last.debt||0)),sum=Object.values(shares).reduce((a,b)=>a+b,0);
+   // L'erreur annule la transaction : rien n'est enregistré.
+   if(Math.abs(sum-due)>0.01)throw fail('La somme des parts doit être égale à la dette de l’inventaire : '+due+' FCFA.');
+  }
+  const saved=t.last?(await db.query('SELECT extra,memo,shares FROM ds_sub_split WHERE entity_id=$1 AND day=$2',[id,t.last.day])).rows[0]:null;
+  const payers=Object.fromEntries((await db.query('SELECT entry_id::text,sub_id::text FROM ds_sub_payer')).rows.map(r=>[r.entry_id,r.sub_id]));
+  return {day:t.last?.day??null,inventoryDebt:t.last?.debt??null,extra:Number(saved?.extra||0),memo:saved?.memo||'',debt:t.debt,stock:t.stock,
+   subs:subs.map(s=>({...s,part:Number(saved?.shares?.[s.id]||0),current:t.shares?.[s.id]??0})),
+   payments:t.rows.filter(r=>r.kind==='PAYMENT'&&!r.cancelled&&!r.reversal&&t.last&&r.day>t.last.day).map(r=>({id:r.id,day:r.day,amount:r.amount,sub:payers[r.id]||''}))};
  }));
  app.post(base+'/reconciliation/manual',wrap(true,async({db,id,actor,input:b})=>{
   if(!uuid(b.request)||b.complete!==true)throw error('Référence de demande et comptage complet attesté requis.');
