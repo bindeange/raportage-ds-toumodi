@@ -6,7 +6,7 @@ const bindingKey='toumodi_espc_compta_structure',espcLaunch=new URLSearchParams(
 const standalone=matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
 const today=new Date().toISOString().slice(0,10),year=Number(today.slice(0,4));
 const funds={MI:'Médicaments et intrants',CMU:'CMU',ALL:'Ensemble'};
-const kinds={ORDER:'Commande / achat',PAYMENT:'Versement',SALE:'Vente',OPEN_D:'Solde initial débiteur',OPEN_C:'Solde initial créditeur',ADJUST_D:'Régularisation · débit',ADJUST_C:'Régularisation · crédit'};
+const kinds={ORDER:'Commande / achat',PAYMENT:'Versement',SALE:'Vente',OPEN_D:'Solde initial débiteur',OPEN_C:'Solde initial créditeur',ADJUST_D:'Régularisation · débit',ADJUST_C:'Régularisation · crédit',RETURN:'Déstockage (retour de produits)'};
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=v=>v==null?'Non calculée':Number(v).toLocaleString('fr-FR',{maximumFractionDigits:2}),date=d=>d.slice(0,10).split('-').reverse().join('/');
 const options=list=>list.map(v=>'<option value="'+esc(v.id)+'">'+esc(v.name)+'</option>').join('');
