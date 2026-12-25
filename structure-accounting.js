@@ -48,7 +48,7 @@ function money(n,zero=false){
  if(!Number.isSafeInteger(n)||n<(zero?0:1)||n>999999999999)throw error('Saisissez un montant entier en FCFA.');
  return n;
 }
-const effect="(CASE WHEN reversal IS NULL THEN 1 ELSE -1 END)*(CASE WHEN kind IN ('ORDER','OPEN_D','ADJUST_D') THEN amount WHEN kind IN ('PAYMENT','OPEN_C','ADJUST_C') THEN -amount ELSE 0 END)";
+const effect="(CASE WHEN reversal IS NULL THEN 1 ELSE -1 END)*(CASE WHEN kind IN ('ORDER','OPEN_D','ADJUST_D') THEN amount WHEN kind IN ('PAYMENT','OPEN_C','ADJUST_C','RETURN') THEN -amount ELSE 0 END)";
 const aggregate=`
 WITH a AS (SELECT entity_id,fund,posted,kind,amount, cost, ${effect} AS effect,CASE WHEN reversal IS NULL THEN 1 ELSE -1 END AS sign
  FROM ds_ledger WHERE ($1::bigint IS NULL OR entity_id=$1) AND posted<$3::date)
@@ -180,7 +180,7 @@ function installAccounting(app,pool,inventoryReady){
   const paid=b.kind==='PAID';
   const kind=paid||b.kind==='INVOICE'?'ORDER':b.kind==='RECEIPT'?'PAYMENT':b.kind;
   const automatic=paid||b.kind==='INVOICE'||b.kind==='RECEIPT';
-  if(!['MI','CMU'].includes(fund)||!['ORDER','PAYMENT','SALE','OPEN_D','OPEN_C','ADJUST_D','ADJUST_C'].includes(kind))throw error('Programme ou opération invalide.');
+  if(!['MI','CMU'].includes(fund)||!['ORDER','PAYMENT','SALE','OPEN_D','OPEN_C','ADJUST_D','ADJUST_C','RETURN'].includes(kind))throw error('Programme ou opération invalide.');
   const posted=day(b.day),ref=automatic?'auto':str(b.reference,80),memo=str(b.memo??'',250);
   if(!automatic&&/^(FAC|REC)-DS-/i.test(ref))throw error('Préfixe réservé aux pièces automatiques.');
   if(!ref)throw error('Référence obligatoire.');

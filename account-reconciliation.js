@@ -10,7 +10,7 @@ CREATE OR REPLACE FUNCTION ds_account_key(value text) RETURNS text LANGUAGE SQL 
 $key$;
 ALTER TABLE ds_ledger ADD COLUMN IF NOT EXISTS revision BIGINT NOT NULL DEFAULT 1;
 ALTER TABLE ds_ledger DROP CONSTRAINT IF EXISTS ds_ledger_kind_check;
-ALTER TABLE ds_ledger ADD CONSTRAINT ds_ledger_kind_check CHECK(kind IN ('ORDER','PAYMENT','SALE','OPEN_D','OPEN_C','ADJUST_D','ADJUST_C'));
+ALTER TABLE ds_ledger ADD CONSTRAINT ds_ledger_kind_check CHECK(kind IN ('ORDER','PAYMENT','SALE','OPEN_D','OPEN_C','ADJUST_D','ADJUST_C','RETURN'));
 CREATE TABLE IF NOT EXISTS ds_recon_counts (
  id BIGSERIAL PRIMARY KEY, entity_id BIGINT NOT NULL, inventory_id UUID UNIQUE,
  day DATE NOT NULL, physical NUMERIC(24,2) NOT NULL CHECK(physical>=0),
@@ -29,12 +29,12 @@ CREATE TABLE IF NOT EXISTS ds_recon_audit (
 );
 REVOKE ALL ON ds_recon_counts,ds_recon_audit FROM PUBLIC;
 `;
-const debit=new Set(['ORDER','OPEN_D','ADJUST_D']),credit=new Set(['PAYMENT','OPEN_C','ADJUST_C']);
+const debit=new Set(['ORDER','OPEN_D','ADJUST_D']),credit=new Set(['PAYMENT','OPEN_C','ADJUST_C','RETURN']);
 const kinds=new Set([...debit,...credit]);
 const numeric=v=>Number(v);
 const round=v=>Math.round((v+Number.EPSILON)*100)/100;
 const eventEffect=r=>(r.reversal?-1:1)*(debit.has(r.kind)?numeric(r.amount):credit.has(r.kind)?-numeric(r.amount):0);
-const effectSQL="(CASE WHEN reversal IS NULL THEN 1 ELSE -1 END)*(CASE WHEN kind IN ('ORDER','OPEN_D','ADJUST_D') THEN amount WHEN kind IN ('PAYMENT','OPEN_C','ADJUST_C') THEN -amount ELSE 0 END)";
+const effectSQL="(CASE WHEN reversal IS NULL THEN 1 ELSE -1 END)*(CASE WHEN kind IN ('ORDER','OPEN_D','ADJUST_D') THEN amount WHEN kind IN ('PAYMENT','OPEN_C','ADJUST_C','RETURN') THEN -amount ELSE 0 END)";
 const uuid=v=>typeof v==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(v);
 const recouvrablePattern='^(mi|recouvrables?|medicaments?essentiels?(et)?recouvrables?|medicaments?essentiels?|medicamentsetintrants|recouvrables?(et)?medicaments?essentiels?)$';
 function recouvrable(p){return new RegExp(recouvrablePattern).test(String(p||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,''))}
@@ -72,6 +72,11 @@ function timeline(entities,ledger,counts,start,end){
    if(debit.has(x.kind)){
     const onCredit=Math.min(a,Math.max(-debt,0));
     debt=round(debt+onCredit);stock=round(stock+a-onCredit);
+   }
+   else if(x.kind==='RETURN'){
+    // Retour de produits : seul le stock baisse ; au-delà du stock, le reste devient un avoir.
+    const back=Math.min(a,Math.max(stock,0));
+    stock=round(stock-back);debt=round(debt-(a-back));
    }
    else if(credit.has(x.kind)){
     const onDebt=Math.min(a,Math.max(debt,0)),onStock=Math.min(round(a-onDebt),Math.max(stock,0));
