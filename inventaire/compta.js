@@ -171,12 +171,35 @@ async function subAccounts(change={}){
    p.append(input,' ',save);return p;
   }));
   if(change.name&&!change.sub)$('sub-new').value='';
+  await subSplit();
  }catch(e){$('sub-error').textContent=e.message}
+}
+async function subSplit(change){
+ const d=await request(base+'/sub-split',{entity:$('entity').value,...change}),box=$('sub-split');
+ box.replaceChildren();
+ const el=(tag,text)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;return n};
+ const field=(label,value,type='number')=>{const l=el('label',label+' '),i=el('input');i.type=type;if(type==='number')i.min='0';i.value=value;l.append(i);const p=el('p');p.append(l);box.append(p);return i};
+ if(!d.day)return box.append(el('p','Aucun inventaire : la répartition se fera après le premier.'));
+ if(!d.subs.length)return;
+ box.append(el('h3','Inventaire du '+date(d.day)));
+ const extra=field('Majoration (stock des autres gestionnaires)',d.extra),memo=field('Observation',d.memo,'text');
+ box.append(el('p','Dette à répartir : '+fmt(Math.max(0,d.inventoryDebt||0))+' FCFA'));
+ const parts=d.subs.map(s=>[s.id,field(s.name+' — part (reste dû : '+fmt(s.current)+')',s.part)]);
+ const payers=d.payments.map(p=>{
+  const l=el('label','Versement du '+date(p.day)+' : '+fmt(p.amount)+' — payé par '),sel=el('select');
+  sel.append(new Option('Non précisé',''),...d.subs.map(s=>new Option(s.name,s.id)));sel.value=p.sub;l.append(sel);const q=el('p');q.append(l);box.append(q);return [p.id,sel];
+ });
+ box.append(el('p','Stock commun : '+fmt(d.stock)+' · Dette totale : '+fmt(d.debt)+' FCFA'));
+ const save=el('button','Enregistrer la répartition');save.type='button';
+ save.onclick=async()=>{$('sub-error').textContent='';
+  try{await subSplit({extra:extra.value,memo:memo.value,shares:Object.fromEntries(parts.map(([k,i])=>[k,i.value])),payers:Object.fromEntries(payers.map(([k,s])=>[k,s.value]))});load()}
+  catch(e){$('sub-error').textContent=e.message}};
+ box.append(save);
 }
 $('sub-accounts').onclick=()=>{
  if(!$('entity').value)return alert('Choisissez d’abord une structure.');
  $('sub-title').textContent='Sous-comptes — '+$('entity').selectedOptions[0].textContent;
- $('sub-list').replaceChildren();$('sub-dialog').showModal();subAccounts();
+ $('sub-list').replaceChildren();$('sub-split').replaceChildren();$('sub-dialog').showModal();subAccounts();
 };
 $('sub-add').onclick=()=>subAccounts({name:$('sub-new').value});
 $('sub-close').onclick=()=>$('sub-dialog').close();
