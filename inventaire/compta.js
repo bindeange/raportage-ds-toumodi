@@ -113,8 +113,8 @@ async function load(initial=false,success=''){
  data=d;recon=rr;
  if(user){
   if(d.admin||d.entities.length!==1||String(d.entities[0].id)!==String(auth.user.id)||q.quotes.length!==1||String(q.quotes[0].id)!==String(auth.user.id))throw Error('Réponse comptable incompatible avec votre compte.');
-  quote=q.quotes[0];$('espc-stock-value').textContent=quote.balance==null?'Non renseigné':fmt(quote.balance)+' FCFA';
-  $('espc-stock-updated').textContent='Au '+date(quote.day)+' · actualisé à '+new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})+' · actualisation automatique toutes les 45 secondes.';
+  quote=q.quotes[0];$('espc-stock-value').textContent=quote.stock==null?'Non renseigné':fmt(quote.stock)+' FCFA';
+  $('espc-stock-updated').textContent=(quote.debt>0?'Dette : '+fmt(quote.debt)+' FCFA · ':quote.debt<0?'Avoir : '+fmt(-quote.debt)+' FCFA · ':'')+'Au '+date(quote.day)+' · actualisé à '+new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})+' · actualisation automatique toutes les 45 secondes.';
  }
  if(!id){
   entities=d.entities;
@@ -137,7 +137,7 @@ const total=items=>{
 const totals=e=>total(choices().map(f=>e.funds[f]));
 function cards(a){
  const list=page==='ventes'?[['Chiffre d’affaires',a.sales,'Ventes enregistrées'],['Achats',a.orders,'Commandes débitées'],['Marge brute',a.margin,a.missing?a.missing+' vente(s) sans coût':'Ventes moins coût des sorties'],['Coût des ventes',a.missing?null:a.costs,'Produits vendus']]:
- [['Commandes',a.orders,'Débits de l’exercice'],['Versements',a.payments,'Crédits de l’exercice'],['Stock théorique',a.balance,'Solde à la fin de la période'],['Solde d’ouverture',a.opening,'Report antérieur inclus']];
+ [['Commandes',a.orders,'Débits de l’exercice'],['Versements',a.payments,'Crédits de l’exercice'],['Solde dû',a.balance,'Solde à la fin de la période'],['Solde d’ouverture',a.opening,'Report antérieur inclus']];
  $('metrics').innerHTML=list.map(([name,v,sub],i)=>'<div class="metric" style="--tone:'+['#4484c7','#02a682','#82e7cf','#9461be'][i]+'"><span>'+name+'</span><strong>'+fmt(v)+'</strong><em>'+(v==null?'':'FCFA · ')+esc(sub)+'</em></div>').join('');
 }
 function button(text,fn){return {text,fn}}
@@ -162,7 +162,7 @@ function table(name,cols,rows,summary){
 function openEntity(id){$('entity').value=id;load()}
 function summaryTable(){
  const sales=page==='ventes',all=adminAll();
- const fields=sales?['#Achats','#Ventes / CA','#Coût des ventes','#Marge brute']:['#Ouverture','#Commandes','#Versements','#Stock théorique'];
+ const fields=sales?['#Achats','#Ventes / CA','#Coût des ventes','#Marge brute']:['#Ouverture','#Commandes','#Versements','#Solde dû'];
  const amounts=a=>sales?[a.orders,a.sales,a.missing?null:a.costs,a.margin]:[a.opening,a.orders,a.payments,a.balance];
  const rows=all?data.entities.map(e=>[e.name,...amounts(totals(e)),button('Ouvrir',()=>openEntity(e.id))]):choices().map(f=>[funds[f],...amounts(current().funds[f])]);
  const a=total(data.entities.map(totals));
@@ -222,18 +222,18 @@ function chart(rows){
  const ticks=Array.from({length:5},(_,i)=>lo+(hi-lo)*i/4);
  const selected=a.map((r,i)=>({r,i})).filter(({i})=>a.length<=6||i===0||i===a.length-1||i%Math.ceil(a.length/5)===0);
  const dots=(k,c)=>a.map((r,i)=>'<circle cx="'+x(i)+'" cy="'+y(r[k])+'" r="4" fill="'+c+'"><title>'+esc(date(r.day)+' · '+fmt(r[k])+' FCFA')+'</title></circle>').join('');
- return '<div class="recon-chart"><h3>Évolution du stock aux inventaires</h3><div class="legend"><span class="theory">Théorique</span><span class="actual">Physique</span></div><svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Courbes du stock théorique et physique aux dates des inventaires" xmlns="http://www.w3.org/2000/svg">'+ticks.map(v=>'<line x1="'+x0+'" x2="'+x1+'" y1="'+y(v)+'" y2="'+y(v)+'" stroke="#dce5ec"/><text x="'+(x0-8)+'" y="'+(y(v)+4)+'" text-anchor="end">'+esc(fmt(Math.round(v)))+'</text>').join('')+'<polyline points="'+path('theoretical')+'" stroke="#255ab8" fill="none" stroke-width="3"/><polyline points="'+path('physical')+'" stroke="#07946a" fill="none" stroke-width="3"/>'+dots('theoretical','#255ab8')+dots('physical','#07946a')+selected.map(({r,i})=>'<text x="'+x(i)+'" y="201" text-anchor="middle">'+date(r.day)+'</text>').join('')+'</svg><div class="gap-series">'+a.slice(-8).map(r=>'<span class="'+tone(r.gap)+'">'+esc(date(r.day))+' : '+esc(signed(r.gap))+' F</span>').join('')+'</div></div>';
+ return '<div class="recon-chart"><h3>Évolution du stock aux inventaires</h3><div class="legend"><span class="theory">Total dû</span><span class="actual">Physique</span></div><svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Courbes du stock théorique et physique aux dates des inventaires" xmlns="http://www.w3.org/2000/svg">'+ticks.map(v=>'<line x1="'+x0+'" x2="'+x1+'" y1="'+y(v)+'" y2="'+y(v)+'" stroke="#dce5ec"/><text x="'+(x0-8)+'" y="'+(y(v)+4)+'" text-anchor="end">'+esc(fmt(Math.round(v)))+'</text>').join('')+'<polyline points="'+path('theoretical')+'" stroke="#255ab8" fill="none" stroke-width="3"/><polyline points="'+path('physical')+'" stroke="#07946a" fill="none" stroke-width="3"/>'+dots('theoretical','#255ab8')+dots('physical','#07946a')+selected.map(({r,i})=>'<text x="'+x(i)+'" y="201" text-anchor="middle">'+date(r.day)+'</text>').join('')+'</svg><div class="gap-series">'+a.slice(-8).map(r=>'<span class="'+tone(r.gap)+'">'+esc(date(r.day))+' : '+esc(signed(r.gap))+' F</span>').join('')+'</div></div>';
 }
 function reconMetrics(detail){
  const last=detail?.last;
- const list=[['Solde théorique actuel',detail?.hasBalance===false?null:detail?.balance,'Livraisons − versements ± régularisations'],['Dernier stock physique',last?.physical,last?date(last.day):'Aucun inventaire'],['Écart cumulé constaté',last?.hasBalance===false?null:last?.gap,last?date(last.day):'Non évalué'],['Variation du dernier écart',last?.hasBalance===false?null:last?.variation,'Depuis l’inventaire précédent']];
- $('metrics').innerHTML=list.map(([name,v,sub],i)=>'<div class="metric" style="--tone:'+['#4484c7','#02a682','#9461be','#64748b'][i]+'"><span>'+name+'</span><strong class="'+(i===2?tone(v):'')+'">'+(v==null?'—':i>=2?signed(v):fmt(v))+'</strong><em>'+esc(sub)+'</em></div>').join('');
+ const list=[['Stock théorique',detail?.stock,'Repart du physique à chaque inventaire'],['Dernier stock physique',last?.physical,last?date(last.day):'Aucun inventaire'],['Dette cumulée',detail?.debt,detail?.debt<0?'Négatif = avoir de la structure':'Après imputation des versements'],['Total dû',detail?.hasBalance===false?null:detail?.balance,'Stock théorique + dette']];
+ $('metrics').innerHTML=list.map(([name,v,sub],i)=>'<div class="metric" style="--tone:'+['#4484c7','#02a682','#9461be','#64748b'][i]+'"><span>'+name+'</span><strong class="'+(i===2&&v>0?'deficit':'')+'">'+(v==null?'—':fmt(v))+'</strong><em>'+esc(sub)+'</em></div>').join('');
 }
 function ranking(){
  $('metrics').innerHTML='';$('title').textContent='Classement des structures · Recouvrables';
  $('hint').textContent='Manquants les plus élevés en premier, d’après le dernier inventaire comparé. Les structures sans comparaison sont séparées. Les excédents nécessitent aussi un contrôle.';
  const rows=recon.ranking.map((r,i)=>[r.gap==null?'—':String(i+1),r.name,r.day?date(r.day):'Non inventorié',r.theoretical,r.physical,r.gap,r.variation,status(r.gap),(r.hasBalance===false?null:r.current),button('Ouvrir',()=>{$('entity').value=r.id;location.hash='rapprochement';load()})]);
- table('Classement',['Rang','Structure','Dernier inventaire','#Théorique au comptage','#Physique','#Écart cumulé','#Variation','Situation','#Solde théorique actuel',''],rows);
+ table('Classement',['Rang','Structure','Dernier inventaire','#Solde dû au comptage','#Physique','#Écart cumulé','#Variation','Situation','#Total dû actuel',''],rows);
  // Marquer les cellules d’écart sans modifier l’export numérique.
  $('tables').querySelectorAll('tbody tr').forEach(tr=>{const cells=tr.querySelectorAll('td');if(cells.length===10){const raw=cells[5].textContent.replace(/[\s\u202f]/g,'').replace(',','.');cells[5].classList.add(tone(raw==='—'?null:Number(raw)));cells[7].classList.add(tone(raw==='—'?null:Number(raw)))}});
 }
@@ -245,7 +245,7 @@ function renderRecon(){
  if(page==='classement'||all){ranking();$('export').disabled=!exports.length;return}
  const d=recon.detail;if(!d){$('title').textContent='Suivi stock et écarts';$('hint').textContent='Aucune donnée.';return}
  $('title').textContent='Suivi stock et écarts · Recouvrables';
- $('hint').textContent='Le solde théorique ne repart jamais du physique. Les écarts sont constatés aux inventaires et restent visibles jusqu’au prochain rapprochement. Les inventaires Recouvrables validés et tarifés sont affichés dès leur transmission. Les versements du jour déjà enregistrés précèdent la valorisation. Montants en FCFA.';
+ $('hint').textContent='À chaque inventaire, le stock théorique reprend le physique et l’écart cumulé devient la dette. Les versements diminuent d’abord la dette, puis le stock. Les commandes consomment d’abord l’avoir. Les inventaires Recouvrables validés et tarifés sont affichés dès leur transmission. Les versements du jour déjà enregistrés précèdent la valorisation. Montants en FCFA.';
  reconMetrics(d);
  const rows=drafts||d.rows,query=$('search').value.toLowerCase().trim(),display=rows.filter(r=>drafts||!query||[r.day,r.kind,r.reference,r.note].some(v=>String(v||'').toLowerCase().includes(query)));
  const section=document.createElement('section');
@@ -256,9 +256,9 @@ function renderRecon(){
  const tr=r=>{
   const edit=!!drafts&&editable(r),isCount=r.type==='count',e=r.gap;
   const opts=Object.keys(kinds).filter(k=>k!=='SALE'&&(r.kind?.startsWith('OPEN_')?k.startsWith('OPEN_'):!k.startsWith('OPEN_')));
-  return '<tr class="'+(isCount?'recon-count':'')+'"><td>'+(edit?input(r,'day','date'):date(r.day))+'</td><td>'+(edit&&!isCount?'<select data-i="'+rows.indexOf(r)+'" data-field="kind">'+opts.map(k=>'<option value="'+k+'" '+(k===r.kind?'selected':'')+'>'+esc(kinds[k])+'</option>').join('')+'</select>':esc(op(r)))+(data.admin&&!isCount?(edit?input(r,'reference'):'<small>'+esc(r.reference||'')+'</small>'):'')+'</td><td class="n">'+(isCount?'—':edit?input(r,'amount'):fmt((r.reversal?-1:1)*r.amount))+'</td><td class="n">'+(r.theoretical==null?'—':fmt(r.theoretical))+'</td><td class="n">'+(isCount?(edit?input(r,'physical'):fmt(r.physical)):'—')+'</td><td class="n '+tone(e)+'">'+(r.hasBalance===false?'Non évalué':signed(e))+(r.gapDay&&!isCount?'<small>Au '+date(r.gapDay)+'</small>':'')+'</td><td class="n">'+(isCount?signed(r.variation):'—')+'</td>'+(data.admin?'<td>'+(edit?input(r,isCount?'note':'memo'):esc(r.note||r.memo||''))+'</td>':'')+'</tr>';
+  return '<tr class="'+(isCount?'recon-count':'')+'"><td>'+(edit?input(r,'day','date'):date(r.day))+'</td><td>'+(edit&&!isCount?'<select data-i="'+rows.indexOf(r)+'" data-field="kind">'+opts.map(k=>'<option value="'+k+'" '+(k===r.kind?'selected':'')+'>'+esc(kinds[k])+'</option>').join('')+'</select>':esc(op(r)))+(data.admin&&!isCount?(edit?input(r,'reference'):'<small>'+esc(r.reference||'')+'</small>'):'')+'</td><td class="n">'+(isCount?'—':edit?input(r,'amount'):fmt((r.reversal?-1:1)*r.amount))+'</td><td class="n">'+(r.stock==null?'—':fmt(r.stock))+'</td><td class="n">'+(r.debt==null?'—':fmt(r.debt))+'</td><td class="n">'+(isCount?(edit?input(r,'physical'):fmt(r.physical)):'—')+'</td><td class="n '+tone(e)+'">'+(r.hasBalance===false?'Non évalué':signed(e))+(r.gapDay&&!isCount?'<small>Au '+date(r.gapDay)+'</small>':'')+'</td><td class="n">'+(isCount?signed(r.variation):'—')+'</td>'+(data.admin?'<td>'+(edit?input(r,isCount?'note':'memo'):esc(r.note||r.memo||''))+'</td>':'')+'</tr>';
  };
- section.innerHTML=actions+(drafts?'<p class="mu">Les montants théoriques et écarts seront recalculés par le serveur après validation. Une correction ne modifie pas les quantités d’origine de l’inventaire.</p>':chart(d.rows))+'<div class="tw recon-table"><table><thead><tr><th>Date</th><th>Opération</th><th class="n">Montant opération</th><th class="n">Stock théorique</th><th class="n">Stock physique</th><th class="n">Écart cumulé</th><th class="n">Variation</th>'+(data.admin?'<th>Observation</th>':'')+'</tr></thead><tbody>'+display.map(tr).join('')+(display.length?'':'<tr><td colspan="8">Aucune opération sur cet exercice.</td></tr>')+'</tbody></table></div>';
+ section.innerHTML=actions+(drafts?'<p class="mu">Les montants théoriques et écarts seront recalculés par le serveur après validation. Une correction ne modifie pas les quantités d’origine de l’inventaire.</p>':chart(d.rows))+'<div class="tw recon-table"><table><thead><tr><th>Date</th><th>Opération</th><th class="n">Montant opération</th><th class="n">Stock théorique</th><th class="n">Dette cumulée</th><th class="n">Stock physique</th><th class="n">Écart cumulé</th><th class="n">Variation</th>'+(data.admin?'<th>Observation</th>':'')+'</tr></thead><tbody>'+display.map(tr).join('')+(display.length?'':'<tr><td colspan="9">Aucune opération sur cet exercice.</td></tr>')+'</tbody></table></div>';
  $('tables').append(section);
  const ebutton=$('recon-edit');if(ebutton)ebutton.onclick=()=>{drafts=d.rows.map(r=>({...r}));renderRecon()};
  const cb=$('recon-cancel');if(cb)cb.onclick=()=>{drafts=null;renderRecon()};
@@ -273,7 +273,7 @@ function renderRecon(){
   try{await request(base+'/reconciliation/bulk',{entity:d.id,reason,rows:edited.map(r=>({...r,source:sourceOf(r)}))});drafts=null;await load(false,'Toutes les corrections ont été validées. Solde et écarts recalculés.')}
   catch(e){tell(e.message,true)}finally{saving=false;saveBtn.disabled=false}
  };
- exports.push({name:'Suivi Recouvrables',rows:[['Date','Opération','Montant','Théorique','Physique','Écart','Variation'],...d.rows.map(r=>[r.day,op(r),r.amount??null,r.theoretical,r.physical,r.gap,r.variation])]});
+ exports.push({name:'Suivi Recouvrables',rows:[['Date','Opération','Montant','Stock théorique','Dette cumulée','Total dû','Physique','Écart','Variation'],...d.rows.map(r=>[r.day,op(r),r.amount??null,r.stock,r.debt,r.theoretical,r.physical,r.gap,r.variation])]});
  $('export').disabled=!!drafts;
 }
 function render(){
@@ -284,7 +284,7 @@ function render(){
  if(['rapprochement','classement'].includes(page)){renderRecon();return}
  $('search').disabled=false;$('entity').disabled=false;$('year').disabled=false;
  const all=adminAll();
- const content={balance:['Balance annuelle','Stock théorique = solde d’ouverture + commandes − versements. Un solde négatif indique un crédit.'],journal:['Commandes et versements','Les annulations restent visibles avec le signe inverse.'],ventes:['Ventes et marge brute','Le chiffre d’affaires cumule les ventes saisies. La marge exige le coût de chaque vente.'],valeurs:['Valorisation des inventaires','Les comptages complets sont présentés avec les deux soldes à la date du comptage. Le filtre programme porte sur l’historique. Écart = physique − théorique.']};
+ const content={balance:['Balance annuelle','Solde dû = solde d’ouverture + commandes − versements. Un solde négatif indique un crédit.'],journal:['Commandes et versements','Les annulations restent visibles avec le signe inverse.'],ventes:['Ventes et marge brute','Le chiffre d’affaires cumule les ventes saisies. La marge exige le coût de chaque vente.'],valeurs:['Valorisation des inventaires','Les comptages complets sont présentés avec les deux soldes à la date du comptage. Le filtre programme porte sur l’historique. Écart = physique − théorique.']};
  $('title').textContent=content[page][0];$('hint').textContent=content[page][1]+' Montants en FCFA.';
  $('tables').replaceChildren();exports=[];
  cards(total(data.entities.map(totals)));

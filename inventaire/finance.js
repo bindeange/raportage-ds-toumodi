@@ -26,17 +26,17 @@ function clear(){
 function render(){
  const {totals:t,coverage:c}=data,n=c.expected;
  const cards=[['Somme des stocks théoriques',t.theoretical,c.theoretical+'/'+n+' comptes renseignés · à fin de période','theory'],
-  ['Stock physique actualisé — estimé',t.physical_updated,c.physical_updated+'/'+n+' ESPC · dernier comptage + débits − crédits depuis ce comptage','updated-stock'],
+  ['Total dû au district',t.due,c.due+'/'+n+' comptes · stock théorique + dette − avoir','updated-stock'],
   ['Valeur des derniers stocks physiques',t.physical,c.physical+'/'+n+' ESPC · derniers inventaires connus','stock'],
   ['Versements des structures',t.payments,'Encaissements de la période','paid'],
   ['Versements au fournisseur',t.supplier,c.unqualified?c.unqualified+' remise(s) à qualifier, hors total':'Remises fournisseur de la période','supplier'],
-  ['Somme des dettes',t.debt,c.reconciled+'/'+n+' ESPC rapprochés · derniers écarts connus','debt'],
-  ['Somme des avoirs',t.credit,c.reconciled+'/'+n+' ESPC rapprochés · derniers écarts connus','credit']];
+  ['Somme des dettes',t.debt,c.reconciled+'/'+n+' ESPC rapprochés · après versements','debt'],
+  ['Somme des avoirs',t.credit,c.reconciled+'/'+n+' ESPC rapprochés · après versements','credit']];
  $('finance-metrics').innerHTML=cards.map(([name,value,hint,tone])=>'<article class="finance-metric '+tone+'"><span>'+name+'</span><strong>'+fmt(value)+' <small>FCFA</small></strong><p>'+hint+'</p></article>').join('');
- $('finance-structures').innerHTML=data.structures.map(r=>'<tr><td>'+esc(r.name)+'</td><td>'+date(r.day)+(r.older?'<small class="finance-older">Antérieur à la période</small>':'')+'</td>'+[r.physical,r.theoretical,r.physical_updated,r.payments,r.debt,r.credit].map(v=>'<td class="finance-number">'+fmt(v)+'</td>').join('')+'<td><a href="comptabilite.html?entity='+encodeURIComponent(r.id)+'&year='+data.to.slice(0,4)+'#rapprochement">Détail →</a></td></tr>').join('')||'<tr><td colspan="9">Aucune structure.</td></tr>';
+ $('finance-structures').innerHTML=data.structures.map(r=>'<tr><td>'+esc(r.name)+'</td><td>'+date(r.day)+(r.older?'<small class="finance-older">Antérieur à la période</small>':'')+'</td>'+[r.physical,r.theoretical,r.due,r.payments,r.debt,r.credit].map(v=>'<td class="finance-number">'+fmt(v)+'</td>').join('')+'<td><a href="comptabilite.html?entity='+encodeURIComponent(r.id)+'&year='+data.to.slice(0,4)+'#rapprochement">Détail →</a></td></tr>').join('')||'<tr><td colspan="9">Aucune structure.</td></tr>';
  $('finance-transfers').innerHTML=data.transfers.map((r,i)=>'<tr><td>'+date(r.day)+'</td><td>'+esc(r.structure)+'</td><td>'+esc(r.recipient)+'</td><td>'+esc(r.reference)+'</td><td>'+destination(r.destination)+'</td><td class="finance-number">'+fmt(r.amount)+'</td><td><button type="button" data-transfer="'+i+'">'+(!r.day||r.destination==='UNSPECIFIED'?'Qualifier':'Modifier')+'</button></td></tr>').join('')||'<tr><td colspan="7">Aucune remise sur la période ni remise à qualifier.</td></tr>';
  $('finance-transfers').querySelectorAll('button').forEach(b=>b.onclick=()=>openTransfer(data.transfers[Number(b.dataset.transfer)]));
- const partial=c.physical<n||c.physical_updated<n||c.theoretical<n||c.reconciled<n||c.unqualified;
+ const partial=c.physical<n||c.due<n||c.theoretical<n||c.reconciled<n||c.unqualified;
  $('finance-status').textContent=(partial?'Synthèse partielle · ':'')+data.district.name+' · du '+date(data.from)+' au '+date(data.to)+' · '+c.physical+'/'+n+' ESPC avec stock valorisé'+(c.older?' · '+c.older+' inventaire(s) antérieur(s) à la période':'')+(c.unqualified?' · '+c.unqualified+' remise(s) sans date ou destination, toutes périodes':'')+'.';
  $('finance-results').hidden=false;$('finance-export').disabled=false;
 }
@@ -71,8 +71,8 @@ for(const id of ['finance-district','finance-from','finance-to'])$(id).onchange=
 $('finance-export').onclick=()=>{
  if(!data)return;
  const book=XLSX.utils.book_new(),add=(name,rows)=>XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet(rows),name);
- add('Synthese',[['District',data.district.name],['Début',data.from],['Fin',data.to],['Programme','Recouvrables (MI)'],['Indicateur','FCFA'],['Stock physique connu',data.totals.physical],['Stock physique actualisé estimé',data.totals.physical_updated],['Versements structures',data.totals.payments],['Versements fournisseur confirmés',data.totals.supplier],['Stock théorique à la clôture',data.totals.theoretical],['Dettes constatées',data.totals.debt],['Avoirs constatés',data.totals.credit],['ESPC attendus',data.coverage.expected],['Stocks renseignés',data.coverage.physical],['Stocks physiques actualisés renseignés',data.coverage.physical_updated],['Comptes renseignés',data.coverage.theoretical],['ESPC rapprochés',data.coverage.reconciled],['Remises à qualifier',data.coverage.unqualified]]);
- add('ESPC',[['Structure','Date inventaire','Stock physique connu FCFA','Théorique à fin de période FCFA','Physique actualisé estimé FCFA','Versements période FCFA','Dette constatée FCFA','Avoir constaté FCFA','Inventaire antérieur à la période'],...data.structures.map(r=>[r.name,r.day,r.physical,r.theoretical,r.physical_updated,r.payments,r.debt,r.credit,r.older?'Oui':'Non'])]);
+ add('Synthese',[['District',data.district.name],['Début',data.from],['Fin',data.to],['Programme','Recouvrables (MI)'],['Indicateur','FCFA'],['Stock physique connu',data.totals.physical],['Total dû au district',data.totals.due],['Versements structures',data.totals.payments],['Versements fournisseur confirmés',data.totals.supplier],['Stock théorique à la clôture',data.totals.theoretical],['Dettes actuelles',data.totals.debt],['Avoirs actuels',data.totals.credit],['ESPC attendus',data.coverage.expected],['Stocks renseignés',data.coverage.physical],['Stocks physiques actualisés renseignés',data.coverage.physical_updated],['Comptes renseignés',data.coverage.theoretical],['ESPC rapprochés',data.coverage.reconciled],['Remises à qualifier',data.coverage.unqualified]]);
+ add('ESPC',[['Structure','Date inventaire','Stock physique connu FCFA','Théorique à fin de période FCFA','Total dû FCFA','Versements période FCFA','Dette actuelle FCFA','Avoir actuel FCFA','Inventaire antérieur à la période'],...data.structures.map(r=>[r.name,r.day,r.physical,r.theoretical,r.due,r.payments,r.debt,r.credit,r.older?'Oui':'Non'])]);
  add('Remises',[['Date effective','ESPC origine','Bénéficiaire','Bordereau','Destination','Montant FCFA'],...data.transfers.map(r=>[r.day,r.structure,r.recipient,r.reference,destination(r.destination),r.amount])]);
  XLSX.writeFile(book,'Situation-financiere-Toumodi-'+data.from+'-'+data.to+'.xlsx');
 };
