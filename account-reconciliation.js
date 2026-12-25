@@ -10,6 +10,8 @@ CREATE OR REPLACE FUNCTION ds_account_key(value text) RETURNS text LANGUAGE SQL 
 $key$;
 ALTER TABLE ds_ledger ADD COLUMN IF NOT EXISTS revision BIGINT NOT NULL DEFAULT 1;
 ALTER TABLE ds_ledger DROP CONSTRAINT IF EXISTS ds_ledger_kind_check;
+CREATE TABLE IF NOT EXISTS ds_sub_accounts(id bigserial PRIMARY KEY, entity_id bigint NOT NULL, name text NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS ds_sub_accounts_name ON ds_sub_accounts(entity_id,lower(name));
 ALTER TABLE ds_ledger ADD CONSTRAINT ds_ledger_kind_check CHECK(kind IN ('ORDER','PAYMENT','SALE','OPEN_D','OPEN_C','ADJUST_D','ADJUST_C','RETURN'));
 CREATE TABLE IF NOT EXISTS ds_recon_counts (
  id BIGSERIAL PRIMARY KEY, entity_id BIGINT NOT NULL, inventory_id UUID UNIQUE,
@@ -151,6 +153,19 @@ function install(app,base,wrap,{error,str,identifier,day,money}){
   return {admin,year:input.year,ranking:ranks,detail};
  }));
  // Saisie directe d'un PV manuel : aucun mouvement financier n'est créé.
+ // Sous-comptes d'une structure : le district les crée et les renomme.
+ app.post(base+'/sub-accounts',wrap(true,async({db,admin,id,input})=>{
+  const fail=(m,status=400)=>Object.assign(Error(m),{status});
+  if(!admin)throw fail('Réservé au district.',403);
+  if(input.name!=null){
+   const name=String(input.name).trim().slice(0,60);
+   if(!name)throw fail('Saisissez un nom.');
+   if((await db.query('SELECT 1 FROM ds_sub_accounts WHERE entity_id=$1 AND lower(name)=lower($2) AND id IS DISTINCT FROM $3::bigint',[id,name,input.sub||null])).rowCount)throw fail('Ce nom existe déjà dans la structure.',409);
+   if(input.sub)await db.query('UPDATE ds_sub_accounts SET name=$3 WHERE entity_id=$1 AND id=$2',[id,input.sub,name]);
+   else await db.query('INSERT INTO ds_sub_accounts(entity_id,name) VALUES($1,$2)',[id,name]);
+  }
+  return {subs:(await db.query('SELECT id::text,name FROM ds_sub_accounts WHERE entity_id=$1 ORDER BY id',[id])).rows};
+ }));
  app.post(base+'/reconciliation/manual',wrap(true,async({db,id,actor,input:b})=>{
   if(!uuid(b.request)||b.complete!==true)throw error('Référence de demande et comptage complet attesté requis.');
   const d=day(b.day),p=physical(b.physical),ref=str(b.reference,80),memo=str(b.note,150);
