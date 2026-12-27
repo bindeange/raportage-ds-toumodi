@@ -10,7 +10,7 @@ import java.util.*;
 /** Transactional records, five rotating recovery snapshots, and a persistent outbox. */
 public final class StateStore {
  static final Set<String> OBJECTS=new HashSet<>(Arrays.asList("cat","bc","codeDetails","pendingArticles","pendingCodes","pendingLots","deviceAuth"));
- static final Set<String> ARRAYS=new HashSet<>(Arrays.asList("sess","audit"));
+ static final Set<String> ARRAYS=new HashSet<>(Arrays.asList("sess","audit","billingDocuments"));
  static final int MAX=32*1024*1024;
  private final Context context;
  private final LocalDatabase database;

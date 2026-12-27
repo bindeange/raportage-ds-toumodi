@@ -37,4 +37,13 @@ public class SyncEngineTest {
   FakeDistrict district=new FakeDistrict();district.loseInventory=false;JSONObject request=job();request.remove("reconciliation");JSONObject progress=new SyncEngine(district).run(request,new JSONObject(),auth(),p->{});
   assertTrue(progress.has("inventory"));assertTrue(progress.has("review"));assertEquals(0,district.payments);
  }
+ @Test public void receiptAcknowledgmentLossReusesSameIdAndPersistsConfirmation()throws Exception{
+  Set<String> ids=new HashSet<>();int[] calls={0};DistrictTransport transport=new DistrictTransport(){@Override public JSONObject post(String path,JSONObject body,String token)throws Exception{
+   assertEquals("inventory/billing/receipts",path);calls[0]++;ids.add(body.getString("id"));if(calls[0]==1)throw new IOException("ack lost");return new JSONObject().put("ok",true).put("document",new JSONObject().put("id",body.getString("id")).put("number","REC-DS-0000001"));
+  }};
+  JSONObject request=new JSONObject().put("receipt",new JSONObject().put("id","receipt-test").put("amount",100));JSONObject progress=new JSONObject();List<String> saved=new ArrayList<>();SyncEngine engine=new SyncEngine(transport);
+  try{engine.run(request,progress,auth(),p->saved.add(p.toString()));fail();}catch(IOException expected){}
+  engine.run(request,progress,auth(),p->saved.add(p.toString()));engine.run(request,progress,auth(),p->saved.add(p.toString()));
+  assertEquals(1,ids.size());assertEquals(2,calls[0]);assertTrue(progress.has("receipt"));assertTrue(saved.get(0).contains("receivedAt"));
+ }
 }

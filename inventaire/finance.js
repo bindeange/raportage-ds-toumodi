@@ -20,6 +20,7 @@ async function request(path,body){
 }
 function clear(){
  serial++;data=null;selected=null;$('finance-results').hidden=true;$('finance-export').disabled=true;
+ for(const id of ['npsp-dashboard-rate','npsp-dashboard-debt','npsp-dashboard-date'])if($(id))$(id).textContent='—';
  $('finance-metrics').replaceChildren();$('finance-structures').replaceChildren();$('finance-transfers').replaceChildren();
  $('finance-status').textContent='';$('finance-remit-dialog').close();$('finance-remit-form').reset();
 }
@@ -49,6 +50,7 @@ async function load(){
   if(turn!==serial)return;
   if(!result.totals||!result.coverage||!Array.isArray(result.structures))throw Error('Situation financière indisponible.');
   data=result;render();
+  if($('npsp-dashboard-rate'))try{const supplier=await request('/accounts/district?day='+encodeURIComponent(data.to));if(turn!==serial)return;const s=supplier.summary;$('npsp-dashboard-rate').textContent=s.rate==null?'Non calculable':fmt(s.rate)+' %';$('npsp-dashboard-debt').textContent=fmt(s.balance)+' FCFA';$('npsp-dashboard-date').textContent='au '+date(s.asOf);}catch{if(turn===serial){$('npsp-dashboard-rate').textContent='Indisponible';$('npsp-dashboard-debt').textContent='Indisponible'}}
  }catch(e){if(turn===serial)$('finance-status').textContent=e.message==='Failed to fetch'?'Situation financière indisponible hors ligne.':e.message}
 }
 function openTransfer(row){

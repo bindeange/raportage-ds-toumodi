@@ -10,6 +10,14 @@ public final class SyncEngine {
  public SyncEngine(DistrictTransport transport){this.transport=transport;}
  public JSONObject run(JSONObject job,JSONObject progress,JSONObject auth,Progress recorder)throws Exception{
   String token=auth.optString("token");if(token.isEmpty())throw new DistrictTransport.Failure(401,"Autorisez cet appareil pour reprendre l’envoi.");
+  if(job.has("receipt")){
+   JSONObject receipt=job.getJSONObject("receipt");
+   if(!progress.has("receipt")){
+    JSONObject response=transport.post("inventory/billing/receipts",receipt,token),document=response.optJSONObject("document");
+    if(document==null||!receipt.getString("id").equals(document.optString("id"))||document.optString("number").isEmpty())throw new IOException("Réception du reçu non confirmée.");
+    progress.put("receipt",document).put("receivedAt",System.currentTimeMillis());recorder.save(progress);
+   }return progress;
+  }
   JSONObject inventory=new JSONObject(job.getJSONObject("inventory").toString());
   JSONObject resolved=progress.optJSONObject("resolved");if(resolved==null){resolved=new JSONObject();progress.put("resolved",resolved);}
   JSONArray articles=job.optJSONArray("articles");if(articles==null)articles=new JSONArray();
