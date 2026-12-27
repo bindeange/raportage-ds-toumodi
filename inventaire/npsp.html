@@ -1,0 +1,9 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Factures NPSP</title>
+<style>body{margin:0;padding:16px;font:14px/1.4 system-ui,sans-serif;background:#f3f5f7;color:#102c3c}section{background:#fff;border-radius:10px;padding:12px;margin-bottom:12px;overflow-x:auto}label{display:inline-block;margin:4px}input,button{font:inherit;padding:7px}label input{display:block}table{border-collapse:collapse;width:100%}td,th{padding:3px;text-align:left;border-bottom:1px solid #dde3e8}td input{width:8em}td:nth-child(2) input{width:20em}#msg{font-weight:600;color:#b42318}</style></head><body>
+<p><a href="district.html">← Comptabilité du district</a></p><h1>Saisie facture NPSP</h1>
+<section><b>Saisie par IA (facultative)</b><br><input type="password" id="key" placeholder="Clé API" autocomplete="off"> <input type="file" id="scan" accept="application/pdf,image/*"> <button id="ia">Lire avec l’IA</button></section>
+<section id="head"></section>
+<section><table><thead><tr><th>Code</th><th>Désignation</th><th>Lot</th><th>Péremption</th><th>Qté</th><th>Unité</th><th>Prix achat</th><th>Prix vente</th><th>Code-barres</th></tr></thead><tbody id="lines"></tbody></table>
+<button id="add">+ Article</button> <input type="file" id="photo" accept="image/*" capture="environment" hidden><p id="total"></p></section>
+<p id="msg" role="alert"></p><button id="save">Enregistrer la facture</button>
+<section><h2>Factures saisies</h2><table id="list"></table></section><script src="npsp.js"></script></body></html>
