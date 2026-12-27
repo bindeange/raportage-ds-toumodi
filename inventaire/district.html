@@ -1,13 +1,18 @@
 <!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Comptabilité du district</title>
-<style>body{margin:0;padding:20px;font:15px/1.45 system-ui,sans-serif;background:#f3f5f7;color:#102c3c}main{max-width:1000px;margin:auto}
-.cards{display:flex;flex-wrap:wrap;gap:10px}.cards p{flex:1 1 200px;margin:0;background:#fff;border-radius:10px;padding:14px}.cards b{display:block;font-size:1.5rem}
-section{background:#fff;border-radius:10px;padding:14px;margin-top:16px;overflow-x:auto}table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px solid #dde3e8;text-align:left;white-space:nowrap}.n{text-align:right}
-input,select,button{font:inherit;padding:8px;margin:3px}#msg{color:#b42318;font-weight:600}</style></head><body><main>
-<p><a href="comptabilite.html">← Comptabilité</a></p><h1>Comptabilité du district</h1><p><a href="npsp.html">Saisie facture NPSP</a></p>
-<p>Situation au <input type="date" id="asof"></p><p id="msg" role="alert"></p><div class="cards" id="cards"></div>
-<section><h2>1. Caisse : versements reçus des ESPC</h2><table id="cash"></table></section>
-<section><h2>2. Balance fournisseur</h2>
-<p>Importer un relevé (CSV) : <input type="file" id="file" accept=".csv"></p>
-<p><select id="kind"><option value="VERSEMENT">Versement au fournisseur</option><option value="BL">Facture / BL</option><option value="AVOIR">Avoir</option><option value="REPORT">Report de début d’année</option><option value="CHARGE">Charge justifiée</option><option value="CAISSE_OPEN">Solde initial de caisse</option></select>
-<input type="date" id="d"><input id="piece" placeholder="N° de pièce"><input id="label" placeholder="Libellé / justificatif"><input type="number" id="amount" min="1" placeholder="Montant FCFA"><button id="add">Enregistrer</button></p>
-<table id="ops"></table></section></main><script src="district.js"></script></body></html>
+<style>
+*{box-sizing:border-box}body{margin:0;display:flex;min-height:100vh;font:14px/1.45 system-ui,sans-serif;background:#f3f5f7;color:#102c3c}
+nav{width:230px;flex:none;background:#102c3c;padding:18px 10px}nav b{display:block;color:#fff;font-size:16px;padding:0 10px 14px}nav a{display:block;color:#cfe0e8;text-decoration:none;padding:11px 12px;border-radius:8px}nav a.on{background:#17574a;color:#8ff0cf;font-weight:600}
+main{flex:1;min-width:0;padding:22px}header{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;align-items:center}h1{margin:0;font-size:22px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-top:16px}.card,.box{background:#fff;border:1px solid #e0e6ea;border-radius:12px;padding:14px}.card b{display:block;font-size:22px;margin-top:4px}.card.alert b{color:#b42318}
+.box{margin-top:16px;overflow-x:auto}table{width:100%;border-collapse:collapse}th{background:#f6f8f9;font-size:12px}td,th{padding:10px;border-bottom:1px solid #e8edf0;text-align:left;white-space:nowrap}.n{text-align:right;font-variant-numeric:tabular-nums}tfoot td{font-weight:700}
+input,button,select{font:inherit;padding:9px;border:1px solid #c6d0d6;border-radius:8px;margin:3px}button{background:#17574a;border-color:#17574a;color:#fff;cursor:pointer}td button{background:#fff;color:#b42318;border-color:#e3b6b2;padding:4px 10px;margin:0}
+.bar{display:inline-block;height:9px;border-radius:4px;background:#17574a}.bar.f{background:#d99a2b}#msg{color:#b42318;font-weight:600}
+@media(max-width:700px){body{display:block}nav{width:auto;display:flex;overflow-x:auto;padding:8px}nav b{display:none}nav a{white-space:nowrap}main{padding:12px}}
+</style></head><body>
+<nav><b>District de Toumodi</b><a href="#tableau">Tableau de bord</a><a href="#caisse">Caisse</a><a href="#factures">Factures NPSP</a><a href="#versements">Versements et avoirs</a><a href="#charges">Charges à justifier</a><a href="#releve">Relevé fournisseur</a><a href="npsp.html">Saisie facture NPSP</a><a href="comptabilite.html">← Comptabilité ESPC</a></nav>
+<main><header><h1 id="h"></h1><label>Situation au <input type="date" id="asof"></label></header><p id="msg" role="alert"></p>
+<div class="cards" id="cards"></div>
+<div class="box" id="entry" hidden><b>Nouvel enregistrement</b><br><select id="kind" aria-label="Type"></select><input type="date" id="d" aria-label="Date"><input id="piece" placeholder="N° de pièce"><input id="label" placeholder="Libellé / justificatif"><input type="number" id="amount" min="1" placeholder="Montant FCFA"><button id="add">Enregistrer</button></div>
+<div class="box" id="import" hidden><b>Importer un relevé (CSV)</b><br><input type="file" id="file" accept=".csv"></div>
+<div class="box"><input type="search" id="q" placeholder="Rechercher…" aria-label="Rechercher"><table id="t"></table></div></main>
+<script src="district.js"></script></body></html>
