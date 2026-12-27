@@ -48,6 +48,7 @@ if (corsOrigins.length) app.use(cors({ origin: corsOrigins }));
 app.use('/api/deliveries/import', express.json({ limit: '7mb' }));
 app.use(['/api/inventory/catalog/import','/api/inventory/catalog/articles/bulk'], express.json({ limit: '12mb' }));
 app.use(['/api/sync', '/api/clinical/sync', '/api/clinical/import', '/api/clinical/onvd'], express.json({ limit: '50mb' }));
+app.use('/api/inventory/accounts/npsp/ia', express.json({ limit: '12mb' }));
 app.use(express.json({ limit: '1mb' }));
 app.get('/', (_req,res)=>res.sendFile(path.join(__dirname,'index.html')));
 app.get('/index.html', (_req,res)=>res.sendFile(path.join(__dirname,'index.html')));

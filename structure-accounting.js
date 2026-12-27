@@ -127,6 +127,7 @@ function installAccounting(app,pool,inventoryReady){
  reconciliation.install(app,base,wrap,{error,str,identifier,day,money});
  finance.install(app,base,wrap,{error,str,identifier,day});
  require('./district-accounting').install(app,base,{pool,prepare,day});
+ require('./npsp').install(app,base,{pool,prepare});
  app.get(base,wrap(false,async({db,id,admin,entities,input})=>{
   if(!/^20\d{2}$/.test(input.year))throw error('Exercice invalide.');
   const start=input.year+'-01-01',end=(Number(input.year)+1)+'-01-01',params=[id,start,end];
