@@ -9,7 +9,7 @@ import java.util.Set;
 
 /** Only documented HTTPS writes to the district are accepted. No credentials in logs. */
 public class DistrictTransport {
- private static final Set<String> PATHS=new java.util.HashSet<>(java.util.Arrays.asList("inventory/articles/create","inventory/mobile/catalog/sync","inventory/inventories/sync","inventory/accounts/reconciliation/finalize","inventory/audit/sync"));
+ private static final Set<String> PATHS=new java.util.HashSet<>(java.util.Arrays.asList("inventory/articles/create","inventory/mobile/catalog/sync","inventory/inventories/sync","inventory/accounts/reconciliation/finalize","inventory/audit/sync","inventory/billing/receipts"));
  public static final class Failure extends IOException {
   public final int status;
   public Failure(int status,String message){super(message);this.status=status;}

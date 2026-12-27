@@ -13,7 +13,8 @@ public final class AndroidBridge {
  AndroidBridge(Main activity){this.activity=activity;}
  private interface Read {Object value()throws Exception;}
  private String response(Read read){try{return new JSONObject().put("ok",true).put("value",read.value()).toString();}catch(Exception e){return "{\"ok\":false,\"error\":"+JSONObject.quote(e.getMessage()==null?"Opération locale indisponible.":e.getMessage())+"}";}}
- @JavascriptInterface public String runtimeVersion(){return "5.0";}
+ @JavascriptInterface public void printReceipt(String text,int width){activity.runOnUiThread(()->activity.thermal.send(text,width));}
+ @JavascriptInterface public String runtimeVersion(){return "5.1";}
  @JavascriptInterface public String contentFingerprint(String text){try{if(text.length()>StateStore.MAX)throw new IllegalArgumentException();byte[] hash=java.security.MessageDigest.getInstance("SHA-256").digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));StringBuilder result=new StringBuilder(64);for(byte value:hash)result.append(String.format(java.util.Locale.ROOT,"%02x",value&255));return result.toString();}catch(Exception failure){throw new IllegalArgumentException("Impossible de vérifier la transmission.");}}
  @JavascriptInterface public boolean isPilot(){return activity.getPackageName().endsWith(".pilot");}
  @JavascriptInterface public String loadState(){return response(()->activity.stateStore.load());}

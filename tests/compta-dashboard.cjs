@@ -54,12 +54,12 @@ async function run(){
  await call('/dashboard',admin,{...q,from:'2025-02-01'},400);
  await call('/dashboard',admin,{...q,to:'2025-02-30'},400);
  const d=await call('/dashboard',admin,q);
- assert.deepEqual(d.totals,{physical:2100,physical_updated:1930,theoretical:1330,payments:170,debt:300,credit:300,supplier:100});
- assert.deepEqual(d.coverage,{expected:3,physical:3,physical_updated:3,theoretical:2,reconciled:2,older:1,unqualified:1});
+ assert.deepEqual(d.totals,{physical:2100,due:1330,theoretical:2100,payments:170,debt:130,credit:300,supplier:100});
+ assert.deepEqual(d.coverage,{expected:3,physical:3,due:2,theoretical:3,reconciled:2,older:1,unqualified:1});
  assert.equal(d.structures.find(e=>e.id==='1').day,'2025-01-10');
- assert.equal(d.structures.find(e=>e.id==='1').physical_updated,530);
- assert.equal(d.structures.find(e=>e.id==='4').physical_updated,600);
- assert.equal(d.structures.find(e=>e.id==='4').theoretical,null);
+ assert.equal(d.structures.find(e=>e.id==='1').theoretical,700);
+ assert.equal(d.structures.find(e=>e.id==='4').theoretical,600);
+ assert.equal(d.structures.find(e=>e.id==='4').due,null);
  assert.equal(d.structures.find(e=>e.id==='4').debt,null);
  assert(!d.structures.some(e=>e.id==='3'));
  const legacy=d.transfers.find(t=>t.payment===payment(3));
@@ -77,11 +77,11 @@ async function run(){
  const feb=await call('/dashboard',admin,{...q,from:'2025-02-01',to:'2025-02-28'});
  assert.equal(feb.totals.supplier,0);assert.equal(feb.totals.payments,0);
  assert.equal(feb.structures.find(e=>e.id==='1').physical,1100);
- assert.equal(feb.structures.find(e=>e.id==='1').physical_updated,1100);
- assert.equal(feb.totals.physical_updated,2500);
+ assert.equal(feb.structures.find(e=>e.id==='1').theoretical,1100);
+ assert.equal(feb.totals.theoretical,2500);
  assert.equal(feb.totals.debt,230); // Solde 1330 après livraison, stock 1100.
  const endDay=await call('/dashboard',admin,{...q,from:'2025-01-31'});
- assert.equal(endDay.totals.physical_updated,1930);
+ assert.equal(endDay.totals.theoretical,2100);
  assert.equal(endDay.totals.supplier,20);assert.equal(endDay.totals.payments,0);
  console.log('Tableau de bord : périodes, soldes, écarts, ICCM, couverture, fournisseur/banque, autorisations et audit validés.');
 }

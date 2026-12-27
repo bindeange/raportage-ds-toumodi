@@ -1,7 +1,7 @@
 name: Inventaire Android
 on:
   push:
-    branches: [main, inventaire-unifie-4-1, inventaire-smart-4-4, inventaire-professionnel-5-0]
+    branches: [main, inventaire-unifie-4-1, inventaire-smart-4-4, inventaire-professionnel-5-0, facturation-npsp-pwa]
     paths: ['.github/workflows/inventaire-apk.yml', 'android-inventaire/**', 'inventaire/mobile.html', 'inventaire/collaboratif.js', 'tests/inventaire-*.cjs', 'tests/LocalCountSmoke.java', 'build.gradle', 'settings.gradle', 'gradle.properties', 'gradle/**', 'gradlew', 'scripts/build-mobile.cjs']
   pull_request:
     paths: ['.github/workflows/inventaire-apk.yml', 'android-inventaire/**', 'inventaire/mobile.html', 'inventaire/collaboratif.js', 'tests/inventaire-*.cjs', 'tests/LocalCountSmoke.java', 'build.gradle', 'settings.gradle', 'gradle.properties', 'gradle/**', 'gradlew', 'scripts/build-mobile.cjs']
@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,7 +30,7 @@ jobs:
           javac -d /tmp/invds-lan-test android-inventaire/src/main/java/ci/toumodi/inventaireds/LocalCount.java tests/LocalCountSmoke.java
           java -cp /tmp/invds-lan-test ci.toumodi.inventaireds.LocalCountSmoke
       - run: |
-          curl -fsSL https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar -o /tmp/zxing.jar
+          curl --retry 3 --retry-all-errors --retry-delay 2 -fsSL https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar -o /tmp/zxing.jar
           mkdir -p /tmp/invds-scan-test
           javac -cp /tmp/zxing.jar -d /tmp/invds-scan-test android-inventaire/src/main/java/ci/toumodi/inventaireds/ScanDecoder.java tests/ScanDecoderSmoke.java
           java -cp /tmp/invds-scan-test:/tmp/zxing.jar ci.toumodi.inventaireds.ScanDecoderSmoke
@@ -39,13 +39,13 @@ jobs:
       - run: bash android-inventaire/build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: Inventaire-5.0-candidat-non-signe
+          name: Inventaire-5.1-candidat-non-signe
           path: |
-            Inventaire-DS-5.0-unsigned.apk
+            Inventaire-DS-5.1-unsigned.apk
             apksigner.jar
           if-no-files-found: error
   interface:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:

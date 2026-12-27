@@ -7,12 +7,13 @@ const DELAY=30;
 function summary(ops,cash,asOf){
  const sum=(list,f=()=>true)=>Math.round(list.filter(f).reduce((s,x)=>s+Number(x.amount),0)*100)/100;
  const limit=new Date(Date.parse(asOf+'T00:00:00Z')-DELAY*86400000).toISOString().slice(0,10);
- const live=ops.filter(o=>!o.cancelled&&o.day<=asOf),of=k=>sum(live,o=>o.kind===k);
+ const yearStart=asOf.slice(0,4)+'-01-01';
+ const live=ops.filter(o=>!o.cancelled&&o.day>=yearStart&&o.day<=asOf),of=k=>sum(live,o=>o.kind===k);
  const report=of('REPORT'),invoices=of('BL'),credits=of('AVOIR'),paid=of('VERSEMENT'),charges=of('CHARGE');
  const due=sum(live,o=>o.kind==='BL'&&o.day<=limit),base=report+due;
- const received=sum(cash,c=>c.day<=asOf)+of('CAISSE_OPEN');
+ const received=sum(cash,c=>c.day>=yearStart&&c.day<=asOf)+of('CAISSE_OPEN');
  return {asOf,report,invoices,due,credits,paid,charges,received,
-  balance:Math.round((report+invoices-credits-paid)*100)/100,
+  balance:Math.round((report+invoices+of('ADJUST_D')-of('ADJUST_C')-credits-paid)*100)/100,
   // Les avoirs comptent comme des versements pour le recouvrement, mais pas pour la caisse.
   rate:base>0?Math.round((paid+credits)/base*10000)/100:null,
   // Argent encaissé qui n'est ni versé au fournisseur ni justifié.
@@ -26,7 +27,7 @@ function install(app,base,{pool,prepare,day}){
   let db;
   try{
    if(req.clinicalActor?.role!=='ADMIN')throw fail('Accès réservé au district.',403);
-   await prepare();await(ready||=pool.query(schema).catch(e=>{ready=null;throw e}));
+   await require('./billing-common').initialize(pool,prepare);
    db=await pool.connect();await db.query('BEGIN');
    const b=write?req.body:req.query;
    if(write&&b.cancel){
@@ -45,6 +46,10 @@ function install(app,base,{pool,prepare,day}){
    }
    const asOf=day(b.day);
    const ops=(await db.query('SELECT id::text,day::text,kind,piece,label,amount,cancelled FROM ds_district_ops ORDER BY day,id')).rows;
+   // Une remise Fournisseur historique est déjà une sortie de caisse.
+   // Lorsqu’elle est rattachée à une pièce, seule cette pièce reste additionnée.
+   const remittances=(await db.query("SELECT m.payment::text AS id,m.posted::text AS day,m.reference AS piece,l.amount,m.recipient AS label FROM ds_remittances m JOIN ds_ledger l ON l.id=m.payment WHERE m.stage=2 AND m.destination='SUPPLIER' AND m.posted IS NOT NULL AND l.fund='MI' AND l.reversal IS NULL AND NOT EXISTS(SELECT 1 FROM ds_ledger v WHERE v.reversal=l.id) AND NOT EXISTS(SELECT 1 FROM ds_district_ops o WHERE o.source_remittance=m.payment AND o.cancelled IS NULL)")).rows;
+   for(const r of remittances)ops.push({...r,id:'remittance:'+r.id,kind:'VERSEMENT',source:'remittance'});
    const cash=(await db.query(`SELECT l.posted::text AS day,l.amount,l.reference,e.nom_entite AS name FROM ds_ledger l JOIN entites e ON e.id=l.entity_id
      WHERE l.kind='PAYMENT' AND l.fund='MI' AND l.reversal IS NULL AND NOT EXISTS(SELECT 1 FROM ds_ledger r WHERE r.reversal=l.id) ORDER BY l.posted,l.id`)).rows;
    await db.query('COMMIT');
@@ -57,4 +62,4 @@ function install(app,base,{pool,prepare,day}){
  };
  app.get(base+'/district',run(false));app.post(base+'/district',run(true));
 }
-module.exports={install,summary};
+module.exports={install,summary,schema};

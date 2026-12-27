@@ -20,6 +20,7 @@ async function request(path,body){
 }
 function clear(){
  serial++;data=null;selected=null;$('finance-results').hidden=true;$('finance-export').disabled=true;
+ for(const id of ['npsp-dashboard-rate','npsp-dashboard-debt','npsp-dashboard-date'])if($(id))$(id).textContent='—';
  $('finance-metrics').replaceChildren();$('finance-structures').replaceChildren();$('finance-transfers').replaceChildren();
  $('finance-status').textContent='';$('finance-remit-dialog').close();$('finance-remit-form').reset();
 }
@@ -49,6 +50,7 @@ async function load(){
   if(turn!==serial)return;
   if(!result.totals||!result.coverage||!Array.isArray(result.structures))throw Error('Situation financière indisponible.');
   data=result;render();
+  if($('npsp-dashboard-rate'))try{const supplier=await request('/accounts/district?day='+encodeURIComponent(data.to));if(turn!==serial)return;const s=supplier.summary;$('npsp-dashboard-rate').textContent=s.rate==null?'Non calculable':fmt(s.rate)+' %';$('npsp-dashboard-debt').textContent=fmt(s.balance)+' FCFA';$('npsp-dashboard-date').textContent='au '+date(s.asOf);}catch{if(turn===serial){$('npsp-dashboard-rate').textContent='Indisponible';$('npsp-dashboard-debt').textContent='Indisponible'}}
  }catch(e){if(turn===serial)$('finance-status').textContent=e.message==='Failed to fetch'?'Situation financière indisponible hors ligne.':e.message}
 }
 function openTransfer(row){
@@ -71,7 +73,7 @@ for(const id of ['finance-district','finance-from','finance-to'])$(id).onchange=
 $('finance-export').onclick=()=>{
  if(!data)return;
  const book=XLSX.utils.book_new(),add=(name,rows)=>XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet(rows),name);
- add('Synthese',[['District',data.district.name],['Début',data.from],['Fin',data.to],['Programme','Recouvrables (MI)'],['Indicateur','FCFA'],['Stock physique connu',data.totals.physical],['Total dû au district',data.totals.due],['Versements structures',data.totals.payments],['Versements fournisseur confirmés',data.totals.supplier],['Stock théorique à la clôture',data.totals.theoretical],['Dettes actuelles',data.totals.debt],['Avoirs actuels',data.totals.credit],['ESPC attendus',data.coverage.expected],['Stocks renseignés',data.coverage.physical],['Stocks physiques actualisés renseignés',data.coverage.physical_updated],['Comptes renseignés',data.coverage.theoretical],['ESPC rapprochés',data.coverage.reconciled],['Remises à qualifier',data.coverage.unqualified]]);
+ add('Synthese',[['District',data.district.name],['Début',data.from],['Fin',data.to],['Programme','Recouvrables (MI)'],['Indicateur','FCFA'],['Stock physique connu',data.totals.physical],['Total dû au district',data.totals.due],['Versements structures',data.totals.payments],['Versements fournisseur confirmés',data.totals.supplier],['Stock théorique à la clôture',data.totals.theoretical],['Dettes actuelles',data.totals.debt],['Avoirs actuels',data.totals.credit],['ESPC attendus',data.coverage.expected],['Stocks renseignés',data.coverage.physical],['Comptes au solde dû renseignés',data.coverage.due],['Comptes renseignés',data.coverage.theoretical],['ESPC rapprochés',data.coverage.reconciled],['Remises à qualifier',data.coverage.unqualified]]);
  add('ESPC',[['Structure','Date inventaire','Stock physique connu FCFA','Théorique à fin de période FCFA','Total dû FCFA','Versements période FCFA','Dette actuelle FCFA','Avoir actuel FCFA','Inventaire antérieur à la période'],...data.structures.map(r=>[r.name,r.day,r.physical,r.theoretical,r.due,r.payments,r.debt,r.credit,r.older?'Oui':'Non'])]);
  add('Remises',[['Date effective','ESPC origine','Bénéficiaire','Bordereau','Destination','Montant FCFA'],...data.transfers.map(r=>[r.day,r.structure,r.recipient,r.reference,destination(r.destination),r.amount])]);
  XLSX.writeFile(book,'Situation-financiere-Toumodi-'+data.from+'-'+data.to+'.xlsx');

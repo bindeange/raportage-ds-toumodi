@@ -48,6 +48,7 @@ public final class Main extends ComponentActivity {
  ValueCallback<Uri[]> chooser;
  PermissionRequest camera;
  byte[] pending;
+ ThermalPrinter thermal;
  CameraScanner scanner;
  StateStore stateStore;
  SecretStore secretStore;
@@ -58,7 +59,7 @@ public final class Main extends ComponentActivity {
  @Override protected void onResume(){super.onResume();if(appLock!=null)appLock.resume();}
  @Override public void onConfigurationChanged(android.content.res.Configuration config){super.onConfigurationChanged(config);if(scanner!=null)scanner.rotationChanged();}
  @Override public void onUserInteraction(){super.onUserInteraction();if(appLock!=null)appLock.touch();}
- @Override protected void onDestroy(){if(scanner!=null)scanner.close();if(appLock!=null)appLock.close();lanStop();lanClient.shutdownNow();super.onDestroy();}
+ @Override protected void onDestroy(){if(thermal!=null)thermal.close();if(scanner!=null)scanner.close();if(appLock!=null)appLock.close();lanStop();lanClient.shutdownNow();super.onDestroy();}
  // Même origine HTTPS, cache privé de la dernière interface valide, puis version embarquée.
  // Les comptages restent dans le stockage WebView, indépendamment des mises à jour d'interface.
  boolean validPage(byte[] bytes){String html=new String(bytes,StandardCharsets.UTF_8);return html.contains("name=\"inventaire-app\"")&&html.contains("id=\"app\"")&&html.trim().endsWith("</html>");}
@@ -87,7 +88,7 @@ public final class Main extends ComponentActivity {
  public void onCreate(Bundle state){
   super.onCreate(state);
   getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-  web=new WebView(this);setContentView(web);androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(web,(v,insets)->{androidx.core.graphics.Insets bars=insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars()|androidx.core.view.WindowInsetsCompat.Type.displayCutout());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);return insets;});stateStore=new StateStore(this);secretStore=new SecretStore(this);scanner=new CameraScanner(this);appLock=new AppLock(this);
+  web=new WebView(this);setContentView(web);androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(web,(v,insets)->{androidx.core.graphics.Insets bars=insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars()|androidx.core.view.WindowInsetsCompat.Type.displayCutout());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);return insets;});stateStore=new StateStore(this);secretStore=new SecretStore(this);scanner=new CameraScanner(this);thermal=new ThermalPrinter(this);appLock=new AppLock(this);
   WebSettings s=web.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);
   s.setAllowFileAccess(false);s.setAllowContentAccess(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
   web.setWebViewClient(new WebViewClient(){
@@ -129,6 +130,7 @@ public final class Main extends ComponentActivity {
  }
  public void onRequestPermissionsResult(int id,String[] p,int[] g){
   super.onRequestPermissionsResult(id,p,g);
+  if(id==6&&thermal!=null)thermal.permission(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED);
   if(id==4){if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)beginScanner();else{note("Autorisation caméra refusée. Saisissez le code manuellement.");web.evaluateJavascript("window.nativeBarcodeCancelled&&window.nativeBarcodeCancelled()",null);}}
   if(id==3&&camera!=null){if(g.length>0&&g[0]==0)camera.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});else camera.deny();camera=null;}
  }

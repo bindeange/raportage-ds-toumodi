@@ -124,7 +124,7 @@ const NativeRuntime=(()=>{
  let issue='',health={},busy=false,omsCache=null;
  const call=(method,...args)=>{const result=JSON.parse(bridge[method](...args));if(!result.ok)throw Error(result.error||'Opération Android indisponible.');return result.value};
  const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])])):value;
- const strip=value=>{const state=JSON.parse(JSON.stringify(value));for(const name of ['cat','bc','codeDetails','pendingArticles','pendingCodes','pendingLots','deviceAuth'])state[name]||={};state.audit||=[];for(const auth of Object.values(state.deviceAuth||{}))delete auth.token;if(state.oms)delete state.oms.token;return state};
+ const strip=value=>{const state=JSON.parse(JSON.stringify(value));for(const name of ['cat','bc','codeDetails','pendingArticles','pendingCodes','pendingLots','deviceAuth'])state[name]||={};state.audit||=[];state.billingDocuments||=[];for(const auth of Object.values(state.deviceAuth||{}))delete auth.token;if(state.oms)delete state.oms.token;return state};
  function load(legacy){
   if(!enabled){try{return legacy?JSON.parse(legacy):null}catch{issue='Les données locales ne sont pas lisibles. Conservez votre sauvegarde avant toute restauration.';return null}}
   try{
@@ -161,6 +161,11 @@ const NativeRuntime=(()=>{
     reconciliation:canFinalize?{entity,inventory:inventory.id,payment:f.payment,receipt:f.receipt,expected:f.expected,complete:f.complete}:null,
     audit:jobs.length===0?(state.audit||[]).filter(e=>!e.sent&&e.by===U.n).slice(0,500):[]});
    s.nativeQueuedFingerprint=fingerprint;s.nativeStatus='QUEUED';
+  }
+  for(const d of (state.billingDocuments||[]).filter(d=>d.user===U.n&&!d.result)){
+   const fingerprint=bridge.contentFingerprint(JSON.stringify(canonical(d.receipt)));
+   if(d.nativeQueuedFingerprint===fingerprint)continue;
+   jobs.push({key:'receipt:'+d.id,owner:U.n,fingerprint,receipt:d.receipt});d.nativeQueuedFingerprint=fingerprint;d.nativeStatus='QUEUED';
   }return jobs;
  }
  function persist(state){
@@ -168,7 +173,7 @@ const NativeRuntime=(()=>{
   if(issue||health.recovery)throw Error(issue||'Restaurez la copie de secours avant de poursuivre.');
   for(const [owner,value] of Object.entries(state.deviceAuth||{}))if(value.token){auth(owner,value);delete value.token;}
   if(state.oms&&state.oms.token!==omsCache){call('setSecret','oms',state.oms.token||'');omsCache=state.oms.token||'';}
-  const fingerprints=state.sess.map(s=>[s,s.nativeQueuedFingerprint,s.nativeStatus]);
+  const fingerprints=[...state.sess,...(state.billingDocuments||[])].map(s=>[s,s.nativeQueuedFingerprint,s.nativeStatus]);
   const jobs=descriptors(state);
   try{const result=call('commitState',JSON.stringify(strip(state)),JSON.stringify(jobs));health=call('storageHealth');if(result.backupWarning)health.backupWarning=result.backupWarning;}
   catch(e){for(const [s,fingerprint,status] of fingerprints){s.nativeQueuedFingerprint=fingerprint;s.nativeStatus=status;}throw e;}
@@ -177,7 +182,11 @@ const NativeRuntime=(()=>{
   if(!enabled||!U||busy)return [];
   const jobs=JSON.parse(call('nativeJobs',U.n));busy=true;let changed=false;
   try{
-   for(const job of jobs){const s=S.sess.find(s=>s.id===job.key&&s.user===U.n);if(!s||s.nativeQueuedFingerprint!==job.fingerprint)continue;
+   for(const job of jobs){
+    if(job.key.startsWith('receipt:')){const d=(S.billingDocuments||[]).find(d=>'receipt:'+d.id===job.key&&d.user===U.n);if(!d||d.nativeQueuedFingerprint!==job.fingerprint)continue;
+     const result=job.progress?.receipt;if(d.nativeStatus!==job.status||d.syncError!==(job.error||undefined)||result&&!d.result){d.nativeStatus=job.status;if(job.error)d.syncError=job.error;else delete d.syncError;if(result)d.result=result;changed=true}continue;
+    }
+    const s=S.sess.find(s=>s.id===job.key&&s.user===U.n);if(!s||s.nativeQueuedFingerprint!==job.fingerprint)continue;
     if(s.nativeStatus!==job.status||s.syncError!==(job.error||undefined)){s.nativeStatus=job.status;if(job.error)s.syncError=job.error;else delete s.syncError;changed=true;}
     const progress=job.progress||{},response=progress.inventory;
     if(response&&s.nativeAcknowledgedAt!==job.receivedAt){s.sy=1;s.transmittedAt=new Date(job.receivedAt).toISOString();s.transmittedBy=U.n;s.districtName=s.structureName||s.districtName;if(response.sync_revision!=null)s.syncRevision=response.sync_revision;s.nativeAcknowledgedAt=job.receivedAt;changed=true;}
@@ -359,7 +368,7 @@ async function migrationImport(file){
 
 /* Accueil */
 function syncStatus(){return S.catalogSyncAt?'Dernière synchronisation Neon : '+new Date(S.catalogSyncAt).toLocaleString('fr-FR')+' · '+activeProducts().length+' articles · '+availableStructures().length+' structures':'Aucune synchronisation. Récupérez d’abord le catalogue du District.'}
-function home(){app.innerHTML=hdr('Inventaire DS 5')+`<div class=ct><div class=hero-actions><button class=b onclick="districtCatalogueSync()">⇅ Synchroniser avec le District</button><small class=sync-info>${esc(syncStatus())}</small><button class="b alt" onclick="newSess()">+ Nouvel inventaire</button><button class="b alt" onclick="pcScannerDialog()">Lecteur pour ordinateur</button><button class="b alt" onclick="syncOverview()">État de synchronisation au District</button><button class="b alt" onclick="migrationDialog()">Sauvegarde / transfert des comptages</button></div><h3 class=section-title>Mes inventaires</h3>${S.sess.map(s=>`<div class=cd onclick="go('s',${arg(s.id)})"><b>${esc(s.name)}</b><span>${esc(s.structureName||strName(s.str)||'Sans structure')} · ${esc(s.prog)} · ${s.lines.length} lignes · ${esc(s.date)}</span><i class="${s.sy?'ok':''}">${esc(NativeRuntime.status(s))}</i>${s.syncError?'<small class=ex>'+esc(s.syncError)+'</small>':''}</div>`).join('')||'<p class=em>Aucun inventaire.</p>'}<h3 class=section-title>Inventaires sur Neon</h3>${remoteInventoryCards()}<button class="b alt" onclick="pullOms()">Récupérer un inventaire Open mSupply</button><button class="b alt" onclick="scanSrv()">Configurer le serveur local</button></div>`}
+function home(){app.innerHTML=hdr('Inventaire DS 5')+`<div class=ct><div class=hero-actions><button class=b onclick="districtCatalogueSync()">⇅ Synchroniser avec le District</button><small class=sync-info>${esc(syncStatus())}</small><button class="b alt" onclick="newSess()">+ Nouvel inventaire</button><button class="b alt" onclick="clientReceipts()">Créer un reçu client</button><button class="b alt" onclick="pcScannerDialog()">Lecteur pour ordinateur</button><button class="b alt" onclick="syncOverview()">État de synchronisation au District</button><button class="b alt" onclick="migrationDialog()">Sauvegarde / transfert des comptages</button></div><h3 class=section-title>Mes inventaires</h3>${S.sess.map(s=>`<div class=cd onclick="go('s',${arg(s.id)})"><b>${esc(s.name)}</b><span>${esc(s.structureName||strName(s.str)||'Sans structure')} · ${esc(s.prog)} · ${s.lines.length} lignes · ${esc(s.date)}</span><i class="${s.sy?'ok':''}">${esc(NativeRuntime.status(s))}</i>${s.syncError?'<small class=ex>'+esc(s.syncError)+'</small>':''}</div>`).join('')||'<p class=em>Aucun inventaire.</p>'}<h3 class=section-title>Inventaires sur Neon</h3>${remoteInventoryCards()}<button class="b alt" onclick="pullOms()">Récupérer un inventaire Open mSupply</button><button class="b alt" onclick="scanSrv()">Configurer le serveur local</button></div>`}
 // Scanner de bureau : envoi des codes bruts grâce au lecteur natif de l'APK.
 let pcScanner=null,pcScanBusy=false,pcPending=null,pcLinkOpened=false;
 function pcInvitation(value){
@@ -1291,6 +1300,54 @@ if(typeof window.addEventListener==='function'){
  window.addEventListener('focus',()=>{if(NativeRuntime.enabled&&U)try{NativeRuntime.applyResults()}catch{}});
  if(NativeRuntime.enabled)setInterval(()=>{if(U&&document.visibilityState==='visible')try{const modal=document.querySelector('.md');NativeRuntime.applyResults();if(!modal&&view==='h')R()}catch{}},15000);
 }
+
+
+/* Module: receipts.js */
+/* Receipts share the durable native outbox, independently from inventory jobs. */
+S.billingDocuments ||= [];
+const receiptEntities=()=>S.str.filter(s=>s.districtId&&S.districtStructureKeys?.includes(s.id)&&!/(^|\W)ICCM(\W|$)/i.test(s.nom)&&String(s.districtId)!==String((NativeRuntime.getAuth(U?.n)||neonSession)?.user?.id));
+function clientReceipts(){
+ if(!U)return;NativeRuntime.applyResults();closeM();
+ const rows=S.billingDocuments.filter(d=>d.user===U.n);
+ modal('<h3>Reçus clients</h3><p>Le reçu enregistre un versement dans le compte de la structure. Hors connexion, il garde un identifiant provisoire unique.</p><button class=b onclick="newClientReceipt()">+ Créer un reçu client</button>'
+ +rows.map(d=>'<div class=cd><b>'+esc(d.result?.number||'PROV-'+d.id)+'</b><span>'+esc(d.structure)+' · '+Number(d.receipt.amount).toLocaleString('fr-FR')+' FCFA</span><small>'+esc(NativeRuntime.status(d))+'</small>'+(d.syncError?'<small class=ex>'+esc(d.syncError)+'</small>':'')+'<button class="b alt" onclick="printClientReceipt('+arg(d.id)+')">Imprimer / réimprimer</button></div>').join('')+'<button class="b secondary" onclick="closeM()">Fermer</button>');
+}
+function newClientReceipt(){
+ const auth=NativeRuntime.enabled?NativeRuntime.getAuth(U.n):neonSession;
+ if(auth?.user?.role!=='ADMIN')return alert('Autorisez cet appareil avec le compte administrateur du District avant de créer des reçus.');
+ const entities=receiptEntities();if(!entities.length)return alert('Synchronisez d’abord la liste des structures avec le District.');
+ closeM();modal('<h3>Créer un reçu client</h3><label>Structure</label><select id=receipt-entity><option value="">Choisir la structure</option>'+entities.map(s=>'<option value="'+esc(s.districtId)+'">'+esc(s.nom)+'</option>').join('')+'</select><label>Date du versement</label><input id=receipt-day type=date value="'+new Date().toISOString().slice(0,10)+'"><label>Compte</label><select id=receipt-fund><option value=MI>Recouvrables</option><option value=CMU>CMU</option></select><label>Montant FCFA</label><input id=receipt-amount type=number min=1 step=1 inputmode=numeric><label>Versant</label><input id=receipt-payer maxlength=100><label>Collecteur</label><input id=receipt-collector maxlength=100 value="'+esc(U.n)+'"><label>Observation</label><input id=receipt-memo maxlength=250><p id=receipt-error class=ex role=status></p><button class=b id=receipt-save>Valider le reçu</button><button class="b secondary" onclick="clientReceipts()">Retour</button>');
+ $('#receipt-save').onclick=()=>{
+  const button=$('#receipt-save');button.disabled=true;let row;
+  try{
+   const id=crypto.randomUUID(),entity=$('#receipt-entity').value,amount=Number($('#receipt-amount').value),day=$('#receipt-day').value,payer=$('#receipt-payer').value.trim(),collector=$('#receipt-collector').value.trim(),structure=entities.find(s=>String(s.districtId)===entity)?.nom;
+   if(!structure||!Number.isSafeInteger(amount)||amount<=0||amount>999999999999||!payer||!collector||!day||day>new Date().toISOString().slice(0,10))throw Error('Complétez la structure, la date, le montant entier et les noms.');
+   if(!confirm('Confirmer ce versement de '+amount.toLocaleString('fr-FR')+' FCFA pour '+structure+' ?')){button.disabled=false;return}
+   row={id,user:U.n,structure,receipt:{id,kind:'CLIENT_RECEIPT',entity,day,fund:$('#receipt-fund').value,amount,payer,collector,memo:$('#receipt-memo').value.trim()},nativeStatus:'QUEUED'};
+   S.billingDocuments.push(row);try{save()}catch(e){S.billingDocuments.splice(S.billingDocuments.indexOf(row),1);throw e}
+   clientReceipts();if(!NativeRuntime.enabled)void syncClientReceipts();
+  }catch(e){$('#receipt-error').textContent=e.message;button.disabled=false}
+ };
+}
+function printClientReceipt(id){
+ const d=S.billingDocuments.find(d=>d.id===id&&d.user===U?.n);if(!d)return;
+ const b=d.receipt,number=d.result?.number||'PROV-'+d.id;
+ closeM();modal('<h3>Imprimer le reçu</h3><p>'+esc(number)+'<br>'+esc(d.structure)+'<br><b>'+Number(b.amount).toLocaleString('fr-FR')+' FCFA</b></p>'+(!d.result?'<p class=ex>Provisoire : en attente de réception par le District.</p>':'')+'<label>Papier</label><select id=receipt-width><option value=32>58 mm / 32 colonnes</option><option value=48>80 mm / 48 colonnes</option></select><button class=b id=receipt-print>Imprimer en Bluetooth</button><p>Associez d’abord l’imprimante thermique ESC/POS dans les paramètres Bluetooth du téléphone. Réimprimer conserve le même reçu.</p><button class="b secondary" onclick="clientReceipts()">Retour</button>');
+ $('#receipt-print').onclick=()=>{
+  if(!window.InventaireAndroid?.printReceipt)return alert('L’impression Bluetooth nécessite l’APK Inventaire DS 5.1. Sur ordinateur, utilisez la page Facturation.');
+  const text=['DISTRICT SANITAIRE DE TOUMODI','Pharmacie du district','RECU CLIENT',number,!d.result?'PROVISOIRE - EN ATTENTE SERVEUR':'', 'Date : '+b.day,'Structure : '+d.structure,'Compte : '+b.fund,'MONTANT : '+Number(b.amount).toLocaleString('fr-FR')+' FCFA','Versant : '+b.payer,'Collecteur : '+b.collector,b.memo||'','Signature du versant :','','Signature du collecteur :','','Identifiant : '+d.id].join('\n');
+  window.InventaireAndroid.printReceipt(text,Number($('#receipt-width').value));
+ };
+}
+let receiptSyncBusy=false;
+async function syncClientReceipts(){
+ if(NativeRuntime.enabled||receiptSyncBusy||!U||!navigator.onLine)return;const owner=U.n,auth=neonSession;if(auth?.user?.role!=='ADMIN'||auth.owner!==U)return;receiptSyncBusy=true;
+ try{for(const d of S.billingDocuments.filter(d=>d.user===owner&&!d.result&&d.nativeStatus!=='CONFLICT')){
+  try{const r=await districtAPI('inventory/billing/receipts',d.receipt,auth.token);if(U?.n!==owner)return;d.result=r.document;d.nativeStatus='RECEIVED';delete d.syncError;save()}
+  catch(e){d.syncError=e.message;d.nativeStatus=e.status===409?'CONFLICT':e.status===401?'AUTH':'RETRY';save();break}
+ }}finally{receiptSyncBusy=false}
+}
+if(typeof setInterval==='function')setInterval(()=>{if(U){if(NativeRuntime.enabled)NativeRuntime.applyResults();else void syncClientReceipts()}},15000);
 
 
 /* Module: settings.js */

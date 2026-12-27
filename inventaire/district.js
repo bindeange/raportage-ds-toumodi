@@ -16,7 +16,7 @@ async function load(){
   const cards=[['Taux de recouvrement',s.rate==null?'—':fmt(s.rate)+' %'],['Reste dû au fournisseur',fmt(s.balance)],['Report + factures échues',fmt(s.report+s.due)],['Versé au fournisseur',fmt(s.paid)],['Encaissé en caisse',fmt(s.received)],['Charges justifiées',fmt(s.charges)],[s.toJustify<0?'Versé au-delà de la caisse':'Charge à justifier',fmt(Math.abs(s.toJustify))]];
   $('cards').replaceChildren(...cards.map(([a,v])=>{const p=document.createElement('p'),b=document.createElement('b');p.textContent=a;b.textContent=v;p.append(b);return p}));
   table('cash',['Date','Structure','Reçu','Montant'],cash.map(c=>[fr(c.day),c.name,c.reference||'',Number(c.amount)]));
-  table('ops',['Date','Opération','Pièce','Libellé','Montant',''],ops.map(o=>{const b=document.createElement('button');b.textContent='Annuler';b.onclick=()=>{if(confirm('Annuler cette ligne ?'))save({cancel:o.id})};return [fr(o.day),names[o.kind],o.piece||'',o.label||'',Number(o.amount),b]}));
+  table('ops',['Date','Opération','Pièce','Libellé','Montant',''],ops.map(o=>{const b=document.createElement('button');b.textContent=String(o.id).startsWith('remittance:')?'Remise liée à la caisse':'Annuler';b.disabled=String(o.id).startsWith('remittance:');b.onclick=()=>{if(confirm('Annuler cette ligne ?'))save({cancel:o.id})};return [fr(o.day),names[o.kind],o.piece||'',o.label||'',Number(o.amount),b]}));
  }catch(e){$('msg').textContent=e.message}
 }
 async function save(body){try{const d=await call(body);await load();if(d.added!=null)$('msg').textContent=d.added+' ligne(s) ajoutée(s).'}catch(e){$('msg').textContent=e.message}}

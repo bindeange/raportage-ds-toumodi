@@ -5,7 +5,7 @@ const NativeRuntime=(()=>{
  let issue='',health={},busy=false,omsCache=null;
  const call=(method,...args)=>{const result=JSON.parse(bridge[method](...args));if(!result.ok)throw Error(result.error||'Opération Android indisponible.');return result.value};
  const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])])):value;
- const strip=value=>{const state=JSON.parse(JSON.stringify(value));for(const name of ['cat','bc','codeDetails','pendingArticles','pendingCodes','pendingLots','deviceAuth'])state[name]||={};state.audit||=[];for(const auth of Object.values(state.deviceAuth||{}))delete auth.token;if(state.oms)delete state.oms.token;return state};
+ const strip=value=>{const state=JSON.parse(JSON.stringify(value));for(const name of ['cat','bc','codeDetails','pendingArticles','pendingCodes','pendingLots','deviceAuth'])state[name]||={};state.audit||=[];state.billingDocuments||=[];for(const auth of Object.values(state.deviceAuth||{}))delete auth.token;if(state.oms)delete state.oms.token;return state};
  function load(legacy){
   if(!enabled){try{return legacy?JSON.parse(legacy):null}catch{issue='Les données locales ne sont pas lisibles. Conservez votre sauvegarde avant toute restauration.';return null}}
   try{
@@ -42,6 +42,11 @@ const NativeRuntime=(()=>{
     reconciliation:canFinalize?{entity,inventory:inventory.id,payment:f.payment,receipt:f.receipt,expected:f.expected,complete:f.complete}:null,
     audit:jobs.length===0?(state.audit||[]).filter(e=>!e.sent&&e.by===U.n).slice(0,500):[]});
    s.nativeQueuedFingerprint=fingerprint;s.nativeStatus='QUEUED';
+  }
+  for(const d of (state.billingDocuments||[]).filter(d=>d.user===U.n&&!d.result)){
+   const fingerprint=bridge.contentFingerprint(JSON.stringify(canonical(d.receipt)));
+   if(d.nativeQueuedFingerprint===fingerprint)continue;
+   jobs.push({key:'receipt:'+d.id,owner:U.n,fingerprint,receipt:d.receipt});d.nativeQueuedFingerprint=fingerprint;d.nativeStatus='QUEUED';
   }return jobs;
  }
  function persist(state){
@@ -49,7 +54,7 @@ const NativeRuntime=(()=>{
   if(issue||health.recovery)throw Error(issue||'Restaurez la copie de secours avant de poursuivre.');
   for(const [owner,value] of Object.entries(state.deviceAuth||{}))if(value.token){auth(owner,value);delete value.token;}
   if(state.oms&&state.oms.token!==omsCache){call('setSecret','oms',state.oms.token||'');omsCache=state.oms.token||'';}
-  const fingerprints=state.sess.map(s=>[s,s.nativeQueuedFingerprint,s.nativeStatus]);
+  const fingerprints=[...state.sess,...(state.billingDocuments||[])].map(s=>[s,s.nativeQueuedFingerprint,s.nativeStatus]);
   const jobs=descriptors(state);
   try{const result=call('commitState',JSON.stringify(strip(state)),JSON.stringify(jobs));health=call('storageHealth');if(result.backupWarning)health.backupWarning=result.backupWarning;}
   catch(e){for(const [s,fingerprint,status] of fingerprints){s.nativeQueuedFingerprint=fingerprint;s.nativeStatus=status;}throw e;}
@@ -58,7 +63,11 @@ const NativeRuntime=(()=>{
   if(!enabled||!U||busy)return [];
   const jobs=JSON.parse(call('nativeJobs',U.n));busy=true;let changed=false;
   try{
-   for(const job of jobs){const s=S.sess.find(s=>s.id===job.key&&s.user===U.n);if(!s||s.nativeQueuedFingerprint!==job.fingerprint)continue;
+   for(const job of jobs){
+    if(job.key.startsWith('receipt:')){const d=(S.billingDocuments||[]).find(d=>'receipt:'+d.id===job.key&&d.user===U.n);if(!d||d.nativeQueuedFingerprint!==job.fingerprint)continue;
+     const result=job.progress?.receipt;if(d.nativeStatus!==job.status||d.syncError!==(job.error||undefined)||result&&!d.result){d.nativeStatus=job.status;if(job.error)d.syncError=job.error;else delete d.syncError;if(result)d.result=result;changed=true}continue;
+    }
+    const s=S.sess.find(s=>s.id===job.key&&s.user===U.n);if(!s||s.nativeQueuedFingerprint!==job.fingerprint)continue;
     if(s.nativeStatus!==job.status||s.syncError!==(job.error||undefined)){s.nativeStatus=job.status;if(job.error)s.syncError=job.error;else delete s.syncError;changed=true;}
     const progress=job.progress||{},response=progress.inventory;
     if(response&&s.nativeAcknowledgedAt!==job.receivedAt){s.sy=1;s.transmittedAt=new Date(job.receivedAt).toISOString();s.transmittedBy=U.n;s.districtName=s.structureName||s.districtName;if(response.sync_revision!=null)s.syncRevision=response.sync_revision;s.nativeAcknowledgedAt=job.receivedAt;changed=true;}
