@@ -22,6 +22,11 @@ add('2026-01-10','ORDER',4000);check(0,-6000,-6000);
 add('2026-01-11','ORDER',10000);check(4000,0,4000);
 add('2026-01-12','RETURN',5000);check(-1000,0,-1000); // Anomalie de stock, sans avoir fictif.
 const immutable=JSON.stringify({entities,rows,counts});state();assert.equal(JSON.stringify({entities,rows,counts}),immutable);
+const sameDay=timeline(entities,[
+ {id:'1',entity_id:'1',day:'2026-12-01',kind:'ORDER',amount:100000,observed:'2026-12-01T08:00:00Z'},
+ {id:'2',entity_id:'1',day:'2026-12-01',kind:'PAYMENT',amount:15000,observed:'2026-12-01T11:00:00Z'}
+],[{id:'1',entity_id:'1',day:'2026-12-01',physical:90000,observed:'2026-12-01T10:00:00Z'}],'2026-01-01','2027-01-01')[0];
+assert.deepEqual([sameDay.stock,sameDay.debt,sameDay.balance],[85000,0,85000]);
 const ops=[
  {day:'2026-01-01',kind:'REPORT',amount:100000},
  {day:'2026-12-01',kind:'BL',amount:20000},

@@ -114,6 +114,8 @@ async function run(){
  assert.equal(y.detail.last.physical,90000);assert.equal(y.detail.last.gap,null);
  await call('/entry',admin,{...row,entity:'3',amount:110000,reference:'Y-1'});
  await call('/entry',admin,{...row,entity:'3',kind:'PAYMENT',amount:10000,reference:'Y-P1',day:'2025-06-15'});
+ // Ce reçu est antérieur au comptage du même jour dans ce jeu fictif.
+ await pool.query("UPDATE ds_ledger SET recorded=(SELECT updated_at-interval '1 second' FROM inventories WHERE id=$1) WHERE reference='Y-P1'",[yob]);
  y=await call(re,admin,yr);
  const tx=y.detail.rows.filter(x=>x.type==='count');
  assert.equal(tx.length,1);assert.equal(tx[0].source,'transmitted');assert.equal(tx[0].inventory_id,yob);

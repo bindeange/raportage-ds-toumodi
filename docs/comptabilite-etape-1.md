@@ -28,6 +28,7 @@ Les fichiers racine `compta.js`, `finance.js` et `sw.js` existent aussi. Au déb
 - Remplacer les attentes de l'ancien champ `physical_updated` par les champs existants `theoretical`, `due`, `debt` et `credit`. Distinguer le dernier écart constaté de la dette actuelle après paiement.
 - Ajouter des scénarios indépendants : inventaires successifs, remboursement de dette avant stock, consommation d'avoir avant commande, retour, calcul d'échéance à 30 jours, année bissextile et taux incluant les avoirs.
 - Corriger le retour excédant le stock : il affecte uniquement le stock, sans créer d'avoir. Un stock négatif reste visible comme anomalie à examiner. Aucun mouvement de données historiques n'est exécuté par cette modification.
+- Respecter l'heure d'enregistrement pour les opérations du même jour : un versement après le comptage rembourse sa dette avant de toucher au stock. Le parcours PWA vérifie ce cas sur l'écran et l'API.
 - Corriger une ligne d'export Excel qui référençait un compteur supprimé.
 - Ajouter les contrôles de la saisie NPSP existante : droits, conservation lot/DLC/prix/code, réimport identique sans doublon et transport IA simulé. Aucun appel payant ni envoi de document réel à un fournisseur d'IA.
 - Ajouter un lanceur qui découvre tous les scripts `.cjs` du dossier `tests/`, les exécute sans s'arrêter au premier échec et lance aussi les deux exercices Java du même dossier. Les tests comptables disposent de bases PostgreSQL temporaires distinctes, sauf le parcours UI qui reprend volontairement le jeu fictif de son test préparatoire.

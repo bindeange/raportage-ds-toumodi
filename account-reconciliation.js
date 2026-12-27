@@ -95,7 +95,7 @@ function timeline(entities,ledger,counts,start,end){
     stock=round(stock-onStock);debt=round(debt-(a-onStock));
    }
   };
-  e.events.sort((a,b)=>a.day.localeCompare(b.day)||(a.type!==b.type?(a.type==='ledger'?-1:1):(a.type==='count'?(String(a.observed||'').localeCompare(String(b.observed||''))||String(a.id).localeCompare(String(b.id),undefined,{numeric:true})):Number(a.id)-Number(b.id))));
+  e.events.sort((a,b)=>a.day.localeCompare(b.day)||(a.observed&&b.observed?(Date.parse(a.observed)-Date.parse(b.observed)||0):0)||(a.type!==b.type?(a.type==='ledger'?-1:1):(a.type==='count'?(String(a.observed||'').localeCompare(String(b.observed||''))||String(a.id).localeCompare(String(b.id),undefined,{numeric:true})):Number(a.id)-Number(b.id))));
   for(const x of e.events){
    if(x.day>=end)continue;
    if(x.type==='ledger'){balance+=eventEffect(x);entries++;allocate(x);if(!Number.isSafeInteger(balance))throw Error('Solde cumulé hors limites.');
@@ -131,7 +131,7 @@ SELECT c.id::text,c.entity_id::text,c.day::text,c.physical,c.note,c.revision::te
 `;
 async function readLedger(db,id,end){
  return (await db.query(`SELECT l.id::text,l.entity_id::text,l.posted::text AS day,l.kind,l.amount,l.reference,l.memo,
- l.reversal::text,l.revision::text,r.id::text AS cancelled FROM ds_ledger l LEFT JOIN ds_ledger r ON r.reversal=l.id
+ l.reversal::text,l.revision::text,l.recorded::text AS observed,r.id::text AS cancelled FROM ds_ledger l LEFT JOIN ds_ledger r ON r.reversal=l.id
  WHERE l.fund='MI' AND l.kind<>'SALE' AND ($1::bigint IS NULL OR l.entity_id=$1) AND l.posted<$2::date`,[id,end])).rows;
 }
 async function readTimeline(db,id,entities,start,end){
