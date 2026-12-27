@@ -30,7 +30,7 @@ jobs:
           javac -d /tmp/invds-lan-test android-inventaire/src/main/java/ci/toumodi/inventaireds/LocalCount.java tests/LocalCountSmoke.java
           java -cp /tmp/invds-lan-test ci.toumodi.inventaireds.LocalCountSmoke
       - run: |
-          curl -fsSL https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar -o /tmp/zxing.jar
+          curl --retry 3 --retry-all-errors --retry-delay 2 -fsSL https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar -o /tmp/zxing.jar
           mkdir -p /tmp/invds-scan-test
           javac -cp /tmp/zxing.jar -d /tmp/invds-scan-test android-inventaire/src/main/java/ci/toumodi/inventaireds/ScanDecoder.java tests/ScanDecoderSmoke.java
           java -cp /tmp/invds-scan-test:/tmp/zxing.jar ci.toumodi.inventaireds.ScanDecoderSmoke

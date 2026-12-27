@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict'),{randomUUID}=require('node:crypto'),{Pool}=require('pg');
 const pool=new Pool(),routes={},app={get:(p,f)=>routes['GET '+p]=f,post:(p,f)=>routes['POST '+p]=f};
 const admin={id:'9',role:'ADMIN',nom_entite:'District test'};
-async function call(path,body={},status=200,options={}){let code=200,result;await routes[(options.method||'POST')+' /api/inventory/'+path]({clinicalActor:options.actor||admin,inventoryDevice:options.device,body,query:body},{set(){},status(n){code=n;return this},json(d){result=d}});assert.equal(code,status,JSON.stringify(result));return result}
+async function call(path,body={},status=200,options={}){let code=200,result;await routes[(options.method||'POST')+' /api/inventory/'+path]({clinicalActor:options.actor||admin,inventoryDevice:options.device,body,query:body},{set(){},status(n){code=n;return this},json(d){result=d}});if(status==null)return {code,...result};assert.equal(code,status,JSON.stringify(result));return result}
 const scalar=async sql=>Object.values((await pool.query(sql)).rows[0])[0];
 async function run(){
  await pool.query(`CREATE TABLE entites(id bigint PRIMARY KEY,nom_entite text,role text);INSERT INTO entites VALUES(1,'ESPC test','USER'),(2,'ICCM Test','USER'),(9,'District test','ADMIN');
@@ -40,6 +40,7 @@ async function run(){
  const list=await call('accounts/npsp',{},200,{method:'GET'});assert.equal(list.factures[0].reconciliation.status,'CONFORME');
  const partial={...supplier,id:randomUUID(),bl:'BL01-REC-2601-1236',fac:'FAC2601-1002',received:false,lignes:[{...supplier.lignes[0],barcode:''}]};
  const saved=await call('accounts/npsp',partial);await call('accounts/npsp/receive',{id:partial.id,revision:saved.revision,lignes:partial.lignes});assert((await call('accounts/npsp/receive',{id:partial.id,revision:saved.revision,lignes:partial.lignes})).already);
+ const parallel=await Promise.all([1,2].map(()=>call('billing/documents',{...invoice,id:randomUUID(),lines:[{...invoice.lines[0],quantity:10}]},null)));assert.deepEqual(parallel.map(r=>r.code).sort(),[200,409]);assert.equal(+await scalar('SELECT sum(quantity) FROM ds_district_stock_moves'),7);
  const oldPayment=(await pool.query("INSERT INTO ds_ledger(entity_id,fund,posted,kind,amount,reference,memo,actor) VALUES(1,'MI','2026-01-15','PAYMENT',100,'OLD-RECEIPT','test',9) RETURNING id::text")).rows[0].id;
  await pool.query("INSERT INTO ds_remittances(payment,stage,sender,recipient,reference,actor,posted,destination) VALUES($1,2,'District','NPSP','BANK-OLD',9,'2026-01-15','SUPPLIER')",[oldPayment]);
  const beforeLink=await call('accounts/district',{day:'2026-01-31'},200,{method:'GET'});

@@ -87,11 +87,14 @@ async function saveSupplierCatalog(db,invoice,docId,actor){
   await db.query('SELECT pg_advisory_xact_lock(hashtext($1))',['billing-stock:'+product.id]);
   const oldLot=(await db.query('SELECT expiry_date::text AS expiry FROM inventory_product_lots WHERE product_id=$1 AND lot_number=$2',[product.id,l.lot])).rows[0];
   if(oldLot?.expiry&&oldLot.expiry!==l.peremption)throw fail('Le lot '+l.lot+' existe avec une autre péremption.',409);
-  await db.query('INSERT INTO inventory_product_lots(product_id,lot_number,expiry_date,updated_by) VALUES($1,$2,$3,$4) ON CONFLICT(product_id,lot_number) DO UPDATE SET expiry_date=COALESCE(inventory_product_lots.expiry_date,EXCLUDED.expiry_date)',[product.id,l.lot,l.peremption,actor]);
+  const lotSaved=await db.query('INSERT INTO inventory_product_lots(product_id,lot_number,expiry_date,updated_by) VALUES($1,$2,$3,$4) ON CONFLICT(product_id,lot_number) DO UPDATE SET expiry_date=COALESCE(inventory_product_lots.expiry_date,EXCLUDED.expiry_date) WHERE inventory_product_lots.expiry_date IS NULL OR inventory_product_lots.expiry_date=EXCLUDED.expiry_date RETURNING product_id',[product.id,l.lot,l.peremption,actor]);
+  if(!lotSaved.rowCount)throw fail('Le lot vient d’être modifié avec une autre péremption. Actualisez.',409);
   if(l.barcode){
    const old=(await db.query('SELECT product_id::text,barcode_type,lot_number FROM inventory_barcodes WHERE barcode=$1',[l.barcode])).rows[0];
    if(old&&(old.product_id!==product.id||old.barcode_type!==l.barcode_type||old.barcode_type==='LOT'&&old.lot_number!==l.lot))throw fail('Code-barres déjà associé à un autre article ou lot.',409);
    await db.query(`INSERT INTO inventory_barcodes(barcode,product_id,barcode_type,lot_number,expiry_date,updated_by) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,[l.barcode,product.id,l.barcode_type,l.barcode_type==='LOT'?l.lot:null,l.barcode_type==='LOT'?l.peremption:null,actor]);
+   const bound=(await db.query('SELECT product_id::text,barcode_type,lot_number,expiry_date::text AS expiry FROM inventory_barcodes WHERE barcode=$1',[l.barcode])).rows[0];
+   if(!bound||bound.product_id!==product.id||bound.barcode_type!==l.barcode_type||l.barcode_type==='LOT'&&(bound.lot_number!==l.lot||bound.expiry&&bound.expiry!==l.peremption))throw fail('Le code-barres a changé d’association. Actualisez avant de valider.',409);
   }
   const sale=l.prix_vente==null?Number(product.unit_price_fcfa):l.prix_vente;
   if(l.prix_vente!=null)await db.query('UPDATE inventory_products SET unit_price_fcfa=$2,updated_by=$3,updated_at=now() WHERE id=$1',[product.id,sale,actor]);
