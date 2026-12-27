@@ -78,9 +78,9 @@ function timeline(entities,ledger,counts,start,end){
     debt=round(debt+onCredit);stock=round(stock+a-onCredit);
    }
    else if(x.kind==='RETURN'){
-    // Retour de produits : seul le stock baisse ; au-delà du stock, le reste devient un avoir.
-    const back=Math.min(a,Math.max(stock,0));
-    stock=round(stock-back);debt=round(debt-(a-back));
+    // Le retour ne rembourse pas de dette et ne crée pas d'avoir. Un stock
+    // négatif reste visible afin que le district examine l'anomalie.
+    stock=round(stock-a);
    }
    else if(credit.has(x.kind)){
     let onDebt=Math.min(a,Math.max(debt,0));

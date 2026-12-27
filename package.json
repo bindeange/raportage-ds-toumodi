@@ -10,7 +10,8 @@
   },
   "scripts": {
     "start": "node server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "test:inventory": "node scripts/test-inventory-suite.cjs"
   },
   "engines": {
     "node": ">=18"

@@ -27,17 +27,24 @@ const counts=[
 const snapshot=JSON.stringify({ledger,counts});
 const get=from=>summarize(timeline(entities,ledger,counts,from,'2025-02-01'),from);
 const result=get('2025-01-20');
-assert.equal(result.structures[0].physical_updated,1065.25);
-assert.equal(result.structures[0].theoretical,1265);
-assert.equal(result.structures[1].physical_updated,-50); // Ne pas masquer une anomalie par zéro.
-assert.equal(result.structures[2].physical_updated,null);
-assert.equal(result.structures[3].physical_updated,0);
+assert.equal(result.structures[0].theoretical,1120.25);
+assert.equal(result.structures[0].due,1265);
+assert.equal(result.structures[0].debt,144.75);
+assert.equal(result.structures[1].theoretical,150);
+assert.equal(result.structures[1].debt,550);
+assert.equal(result.structures[2].theoretical,500);
+assert.equal(result.structures[2].physical,null);
+assert.equal(result.structures[3].theoretical,0);
+assert.equal(result.structures[3].due,null);
 assert.equal(result.totals.physical,850.25);
-assert.equal(result.totals.physical_updated,1015.25);
-assert.equal(result.coverage.physical_updated,3);
-assert.equal(result.structures[0].gap,-199.75); // Le dernier écart reste conservé.
-assert.equal(get('2025-01-31').totals.physical_updated,result.totals.physical_updated);
-assert.equal(get('2025-01-01').totals.physical_updated,result.totals.physical_updated);
-assert.equal(summarize(timeline(entities,[],[],'2025-01-01','2025-02-01'),'2025-01-01').totals.physical_updated,null);
+assert.equal(result.totals.theoretical,1770.25);
+assert.equal(result.totals.due,2465);
+assert.equal(result.totals.debt,694.75);
+assert.equal(result.coverage.theoretical,4);
+assert.equal(result.coverage.due,3);
+assert.equal(result.structures[0].gap,-199.75); // Dernier constat, distinct de la dette après versements.
+assert.equal(get('2025-01-31').totals.theoretical,result.totals.theoretical);
+assert.equal(get('2025-01-01').totals.theoretical,result.totals.theoretical);
+assert.equal(summarize(timeline(entities,[],[],'2025-01-01','2025-02-01'),'2025-01-01').totals.theoretical,null);
 assert.equal(JSON.stringify({ledger,counts}),snapshot);
 console.log('Stocks actualisés : dates propres aux ESPC, mouvements avant filtre, jour du comptage, annulations, corrections, zéro, absence, montants négatifs et décimales validés.');

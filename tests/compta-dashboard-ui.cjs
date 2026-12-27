@@ -7,9 +7,9 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
   page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(8000);
   let corrected=false,fail=false,posted;
   const dashboard=()=>({ok:true,district:{id:'toumodi',name:'District sanitaire de Toumodi'},from:'2025-01-01',to:'2025-01-31',fund:'MI',
-   totals:{physical:2100,physical_updated:1930,theoretical:1330,payments:170,debt:300,credit:300,supplier:corrected?120:100},
-   coverage:{expected:3,physical:3,physical_updated:3,theoretical:2,reconciled:2,older:1,unqualified:corrected?0:1},
-   structures:[{id:'1',name:'Centre A',day:'2025-01-10',physical:700,physical_updated:530,theoretical:830,payments:170,debt:300,credit:0,older:false},{id:'4',name:'Centre D',day:'2024-12-01',physical:600,physical_updated:600,theoretical:null,payments:0,debt:null,credit:null,older:true}],
+   totals:{physical:2100,due:1330,theoretical:2100,payments:170,debt:130,credit:300,supplier:corrected?120:100},
+   coverage:{expected:3,physical:3,due:2,theoretical:3,reconciled:2,older:1,unqualified:corrected?0:1},
+   structures:[{id:'1',name:'Centre A',day:'2025-01-10',physical:700,due:830,theoretical:700,payments:170,debt:130,credit:0,older:false},{id:'4',name:'Centre D',day:'2024-12-01',physical:600,due:null,theoretical:600,payments:0,debt:null,credit:null,older:true}],
    transfers:[{entity_id:'1',payment:'3',revision:'1',structure:'Centre A',recipient:'NPSP',reference:'LEGACY',amount:20,day:corrected?'2025-01-31':null,receipt_day:'2025-01-28',district_day:'2025-01-29',destination:corrected?'SUPPLIER':'UNSPECIFIED'}]});
   await page.route('**/*',async route=>{
    const request=route.request(),u=new URL(request.url()),p=u.pathname;
@@ -33,9 +33,9 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
   await page.waitForSelector('#finance-results:not([hidden])');
   assert.match(await page.innerText('#finance-status'),/Synthèse partielle/);
   assert.match(await page.innerText('#finance-metrics'),/2\s*100/);
-  assert.match(await page.innerText('#finance-metrics .updated-stock'),/1\s*930/);
-  assert.match(await page.innerText('#finance-metrics .updated-stock'),/estimé/);
-  assert.match(await page.innerText('#finance-structures tr:first-child td:nth-child(5)'),/530/);
+  assert.match(await page.innerText('#finance-metrics .updated-stock'),/1\s*330/);
+  assert.match(await page.innerText('#finance-metrics .updated-stock'),/Total dû au district/);
+  assert.match(await page.innerText('#finance-structures tr:first-child td:nth-child(5)'),/830/);
   assert.match(await page.innerText('#finance-structures'),/Antérieur à la période/);
   assert.match(await page.innerText('#finance-structures'),/Non renseigné/);
   await page.fill('#finance-from','2025-01-01');await page.fill('#finance-to','2025-01-31');await page.click('#finance-filters button');
@@ -45,9 +45,10 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
   const exported=await page.evaluate(()=>window.exported);
   assert.match(exported.name,/2025-01-01-2025-01-31/);
   assert.equal(exported.book.sheets[0].rows.find(r=>r[0]==='Versements fournisseur confirmés')[1],100);
-  assert.equal(exported.book.sheets[1].rows[2][3],null);
-  assert.equal(exported.book.sheets[0].rows.find(r=>r[0]==='Stock physique actualisé estimé')[1],1930);
-  assert.equal(exported.book.sheets[1].rows[1][4],530);
+  assert.equal(exported.book.sheets[1].rows[2][4],null);
+  assert.equal(exported.book.sheets[0].rows.find(r=>r[0]==='Total dû au district')[1],1330);
+  assert.equal(exported.book.sheets[0].rows.find(r=>r[0]==='Comptes au solde dû renseignés')[1],2);
+  assert.equal(exported.book.sheets[1].rows[1][4],830);
   await page.click('#finance-results summary');await page.click('#finance-transfers button');
   await page.selectOption('#finance-remit-destination','SUPPLIER');await page.fill('#finance-remit-day','2025-01-31');await page.click('#finance-remit-save');
   await page.waitForFunction(()=>!document.querySelector('#finance-remit-dialog').open);
