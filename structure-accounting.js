@@ -115,7 +115,7 @@ function installAccounting(app,pool,inventoryReady){
    db=await pool.connect();
    await db.query(write?'BEGIN':'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
    if(write)await db.query('SELECT pg_advisory_xact_lock($1::bigint)',[id]);
-   if(!write)await require('./fiscal-archive').readable(db,input.from||input.day);
+   if(!write)await require('./fiscal-archive').readable(db,input.from||input.day||(input.year?input.year+'-01-01':null));
    const entities=(await db.query(`SELECT id::text,nom_entite AS name FROM entites e WHERE ${reconciliation.accountingEntity('e')} AND ($1::bigint IS NULL OR id=$1) ORDER BY nom_entite,id`,[id])).rows;
    if(id&&!entities.length)throw error('Compte comptable introuvable. Les ICCM ne disposent pas d’un compte indépendant ; consultez la structure de rattachement.',404);
    const result=await fn({db,admin,actor,id,entities,input});

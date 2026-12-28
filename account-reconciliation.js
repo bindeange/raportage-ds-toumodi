@@ -146,7 +146,8 @@ async function quotes(db,id,d,entities){
  const rows=(await db.query(`SELECT entity_id::text,sum(${effectSQL}) AS balance,count(*)::int AS entries FROM ds_ledger
   WHERE fund='MI' AND kind<>'SALE' AND ($1::bigint IS NULL OR entity_id=$1) AND posted<=$2::date GROUP BY entity_id`,[id,d])).rows;
  const m=new Map(rows.map(r=>[r.entity_id,r]));
- return entities.map(e=>({id:e.id,name:e.name,day:d,balance:m.has(String(e.id))?numeric(m.get(String(e.id)).balance):null}));
+ const carry=(await db.query('SELECT summary FROM ds_fiscal_years WHERE make_date(year+1,1,1)<=$1::date ORDER BY year DESC LIMIT 1',[d])).rows[0]?.summary?.accounts||[];
+ return entities.map(e=>{const seed=carry.find(c=>String(c.id)===String(e.id));return {id:e.id,name:e.name,day:d,balance:m.has(String(e.id))?numeric(m.get(String(e.id)).balance):seed?.hasBalance?seed.balance:null}});
 }
 function install(app,base,wrap,{error,str,identifier,day,money}){
  const physical=v=>{if(typeof v!=='number'||!Number.isFinite(v)||v<0||v>999999999999||Math.abs(v*100-Math.round(v*100))>0.0001)throw error('Montant physique valide requis (2 décimales au maximum).');return round(v)};
