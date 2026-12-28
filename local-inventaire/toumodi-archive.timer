@@ -1,0 +1,11 @@
+[Unit]
+Description=Archivage annuel Inventaire DS apres le changement d'exercice
+
+[Timer]
+OnCalendar=*-01-02 02:00:00 UTC
+Persistent=true
+RandomizedDelaySec=10m
+Unit=toumodi-archive.service
+
+[Install]
+WantedBy=timers.target

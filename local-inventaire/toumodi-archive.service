@@ -1,0 +1,18 @@
+[Unit]
+Description=Cloture annuelle verifiee Inventaire DS Toumodi
+Wants=network-online.target
+After=network-online.target postgresql.service
+
+[Service]
+Type=oneshot
+User=dstoumodi
+WorkingDirectory=/opt/raportage-ds-toumodi
+EnvironmentFile=/etc/toumodi/archives.env
+ExecStart=/usr/bin/node local-inventaire/annual-archive.cjs --apply --compact
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/toumodi/archives
+TimeoutStartSec=4h

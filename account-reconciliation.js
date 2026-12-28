@@ -52,7 +52,7 @@ const transmittedCounts = `
  i.updated_at AS modified
  FROM inventories i JOIN entites e ON ${accountingEntity('e')} AND ${inventoryEntity('i','e')}
  JOIN inventory_lines l ON l.inventory_id=i.id
- WHERE i.validated IS TRUE AND ($1::bigint IS NULL OR e.id=$1) AND i.inventory_date<$2::date
+ WHERE i.validated IS TRUE AND NOT i.archival_baseline AND ($1::bigint IS NULL OR e.id=$1) AND i.inventory_date<$2::date
  AND NOT EXISTS (SELECT 1 FROM ds_recon_counts c WHERE c.inventory_id=i.id)
  AND NOT EXISTS (SELECT 1 FROM ds_valuations v WHERE v.inventory_id=i.id AND v.scope='MI')
  GROUP BY i.id,i.inventory_date,e.id,i.updated_at
@@ -63,10 +63,10 @@ const transmittedCounts = `
 `;
 function timeline(entities,ledger,counts,start,end){
  const maps=new Map(entities.map(e=>[String(e.id),{...e,events:[]}]));
- for(const l of ledger)maps.get(String(l.entity_id))?.events.push({...l,type:'ledger'});
+ for(const l of ledger.filter(l=>!l.carry_year))maps.get(String(l.entity_id))?.events.push({...l,type:'ledger'});
  for(const c of counts)maps.get(String(c.entity_id))?.events.push({...c,type:'count'});
  return [...maps.values()].map(e=>{
-  let balance=0,last=null,opening=0,entries=0,stock=0,debt=0,shares=null;const rows=[];
+  const seed=e.carry;let balance=seed?.balance||0,last=seed?.last||null,opening=seed?.balance||0,entries=seed?.hasBalance?1:0,stock=seed?.stock||0,debt=seed?.debt||0,shares=seed?.shares?{...seed.shares}:null;const rows=[];
   // Une écriture annulée et son annulation ne doivent laisser aucune trace dans la ventilation.
   const voided=new Set(e.events.filter(x=>x.type==='ledger'&&x.reversal).map(x=>String(x.reversal)));
   // Commandes : d'abord l'avoir, puis le stock. Versements : d'abord la dette, puis le stock ; le surplus devient un avoir.
@@ -131,10 +131,12 @@ SELECT c.id::text,c.entity_id::text,c.day::text,c.physical,c.note,c.revision::te
 `;
 async function readLedger(db,id,end){
  return (await db.query(`SELECT l.id::text,l.entity_id::text,l.posted::text AS day,l.kind,l.amount,l.reference,l.memo,
- l.reversal::text,l.revision::text,r.id::text AS cancelled FROM ds_ledger l LEFT JOIN ds_ledger r ON r.reversal=l.id
+ l.reversal::text,l.revision::text,l.carry_year,r.id::text AS cancelled FROM ds_ledger l LEFT JOIN ds_ledger r ON r.reversal=l.id
  WHERE l.fund='MI' AND l.kind<>'SALE' AND ($1::bigint IS NULL OR l.entity_id=$1) AND l.posted<$2::date`,[id,end])).rows;
 }
 async function readTimeline(db,id,entities,start,end){
+ const carry=(await db.query('SELECT summary FROM ds_fiscal_years WHERE make_date(year+1,1,1)<$1::date ORDER BY year DESC LIMIT 1',[end])).rows[0]?.summary?.accounts||[];
+ entities=entities.map(e=>({...e,carry:carry.find(c=>String(c.id)===String(e.id))}));
  const splits=(await db.query('SELECT entity_id::text,day::text,extra,memo,shares FROM ds_sub_split WHERE $1::bigint IS NULL OR entity_id=$1',[id])).rows;
  const payers=Object.fromEntries((await db.query('SELECT entry_id::text,sub_id::text FROM ds_sub_payer')).rows.map(r=>[r.entry_id,r.sub_id]));
  entities=entities.map(e=>({...e,payers,splits:Object.fromEntries(splits.filter(s=>s.entity_id===String(e.id)).map(s=>[s.day,s]))}));
@@ -144,7 +146,8 @@ async function quotes(db,id,d,entities){
  const rows=(await db.query(`SELECT entity_id::text,sum(${effectSQL}) AS balance,count(*)::int AS entries FROM ds_ledger
   WHERE fund='MI' AND kind<>'SALE' AND ($1::bigint IS NULL OR entity_id=$1) AND posted<=$2::date GROUP BY entity_id`,[id,d])).rows;
  const m=new Map(rows.map(r=>[r.entity_id,r]));
- return entities.map(e=>({id:e.id,name:e.name,day:d,balance:m.has(String(e.id))?numeric(m.get(String(e.id)).balance):null}));
+ const carry=(await db.query('SELECT summary FROM ds_fiscal_years WHERE make_date(year+1,1,1)<=$1::date ORDER BY year DESC LIMIT 1',[d])).rows[0]?.summary?.accounts||[];
+ return entities.map(e=>{const seed=carry.find(c=>String(c.id)===String(e.id));return {id:e.id,name:e.name,day:d,balance:m.has(String(e.id))?numeric(m.get(String(e.id)).balance):seed?.hasBalance?seed.balance:null}});
 }
 function install(app,base,wrap,{error,str,identifier,day,money}){
  const physical=v=>{if(typeof v!=='number'||!Number.isFinite(v)||v<0||v>999999999999||Math.abs(v*100-Math.round(v*100))>0.0001)throw error('Montant physique valide requis (2 décimales au maximum).');return round(v)};
