@@ -13,8 +13,10 @@ public final class SyncEngine {
   if(job.has("receipt")){
    JSONObject receipt=job.getJSONObject("receipt");
    if(!progress.has("receipt")){
-    JSONObject response=transport.post("inventory/billing/receipts",receipt,token),document=response.optJSONObject("document");
-    if(document==null||!receipt.getString("id").equals(document.optString("id"))||document.optString("number").isEmpty())throw new IOException("Réception du reçu non confirmée.");
+    boolean supplier="SUPPLIER_PAYMENT".equals(receipt.optString("kind"));
+    JSONObject response=transport.post(supplier?"inventory/billing/supplier-receipts":"inventory/billing/receipts",receipt,token),document=response.optJSONObject("document"),attachment=response.optJSONObject("attachment");
+    if(document==null||document.optString("id").isEmpty()||document.optString("number").isEmpty()||(!supplier&&!receipt.getString("id").equals(document.optString("id"))))throw new IOException("Réception du reçu non confirmée.");
+    if(supplier){if(attachment==null||!receipt.getString("source_id").equals(attachment.optString("sha256"))||document.optDouble("amount",-1)!=receipt.getDouble("amount")||!receipt.getString("day").equals(document.optString("day")))throw new IOException("Archivage du reçu fournisseur non confirmé.");progress.put("attachment",attachment);}
     progress.put("receipt",document).put("receivedAt",System.currentTimeMillis());recorder.save(progress);
    }return progress;
   }

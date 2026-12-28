@@ -1,0 +1,17 @@
+'use strict';
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const source=fs.readFileSync('inventaire/mobile-src/supplier-receipts.js','utf8'),ctx={window:{}};
+vm.createContext(ctx);vm.runInContext(source,ctx);
+const parse=text=>JSON.parse(JSON.stringify(vm.runInContext(`parseSupplierReceipt(${JSON.stringify(text)})`,ctx)));
+const p=parse('REÇU DE TRANSACTION\nBénéficiaire : NPSP\nDate : 28/12/2026\nMontant payé : 300 000 FCFA\nRéférence de la transaction : OM-ABC-1234\nORANGE MONEY\nTransaction réussie');
+assert.equal(p.amount,'300000');assert.equal(p.day,'2026-12-28');assert.equal(p.external_reference,'OM-ABC-1234');assert.equal(p.collector,'NPSP');assert.equal(p.currency,'XOF');assert.equal(p.payment_status,'COMPLETED');
+assert.equal(parse('Montant : 100 000 FCFA\nMontant : 200 000 FCFA').amount,'');
+assert.equal(parse('Montant : 300.000 FCFA').amount,'300000');assert.equal(parse('Montant : 300,50 FCFA').amount,'');
+assert.equal(parse('Transaction en attente').payment_status,'PENDING');assert.equal(parse('Paiement non effectué').payment_status,'FAILED');
+assert.equal(parse('Date 30/02/2026').day,'');assert.equal(parse('Date 28/12/2026\nDate 27/12/2026').day,'');
+assert.equal(parse('Reçu sans statut').payment_status,'');assert.equal(parse('Montant 300 USD').currency,'');assert.equal(parse('Bénéficiaire inconnu').collector,'');
+const C=require('../billing-supplier-receipts'),bytes=Buffer.from('%PDF-1.4\nTest only\n%%EOF\n'),sha=require('node:crypto').createHash('sha256').update(bytes).digest('hex');
+assert.equal(C.pdf({data:bytes.toString('base64'),sha256:sha,name:'test.pdf'}).sha256,sha);
+assert.throws(()=>C.pdf({data:bytes.toString('base64'),sha256:'bad'}),/contrôle/);assert.throws(()=>C.pdf({data:'dGVzdA=='}),/PDF/);
+assert.throws(()=>C.payment({kind:'SUPPLIER_PAYMENT',confirmed:false}),/confirmez/);
+console.log('Reçus fournisseurs : extraction prudente, montants et dates ambigus, statut, devise, fournisseur et intégrité PDF vérifiés.');

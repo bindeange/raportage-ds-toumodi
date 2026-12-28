@@ -65,7 +65,7 @@ const NativeRuntime=(()=>{
   try{
    for(const job of jobs){
     if(job.key.startsWith('receipt:')){const d=(S.billingDocuments||[]).find(d=>'receipt:'+d.id===job.key&&d.user===U.n);if(!d||d.nativeQueuedFingerprint!==job.fingerprint)continue;
-     const result=job.progress?.receipt;if(d.nativeStatus!==job.status||d.syncError!==(job.error||undefined)||result&&!d.result){d.nativeStatus=job.status;if(job.error)d.syncError=job.error;else delete d.syncError;if(result)d.result=result;changed=true}continue;
+     const result=job.progress?.receipt;if(d.nativeStatus!==job.status||d.syncError!==(job.error||undefined)||result&&!d.result){d.nativeStatus=job.status;if(job.error)d.syncError=job.error;else delete d.syncError;if(result)d.result=result;if(job.progress?.attachment)d.attachment=job.progress.attachment;changed=true}continue;
     }
     const s=S.sess.find(s=>s.id===job.key&&s.user===U.n);if(!s||s.nativeQueuedFingerprint!==job.fingerprint)continue;
     if(s.nativeStatus!==job.status||s.syncError!==(job.error||undefined)){s.nativeStatus=job.status;if(job.error)s.syncError=job.error;else delete s.syncError;changed=true;}

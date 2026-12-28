@@ -27,7 +27,7 @@ REVOKE ALL ON ds_billing_documents,ds_district_stock_moves,ds_supplier_product_c
 `;
 const preparations=new WeakMap();
 async function ensure(db){await db.query(schema)}
-function initialize(pool,prepare){if(!preparations.has(pool)){const pending=Promise.resolve().then(prepare).then(()=>pool.query(require('./district-accounting').schema)).then(()=>ensure(pool)).then(()=>pool.query(require('./npsp').schema)).catch(e=>{preparations.delete(pool);throw e});preparations.set(pool,pending)}return preparations.get(pool)}
+function initialize(pool,prepare){if(!preparations.has(pool)){const pending=Promise.resolve().then(prepare).then(()=>pool.query(require('./district-accounting').schema)).then(()=>ensure(pool)).then(()=>pool.query(require('./npsp').schema)).then(()=>pool.query(require('./billing-supplier-receipts').schema)).catch(e=>{preparations.delete(pool);throw e});preparations.set(pool,pending)}return preparations.get(pool)}
 async function audit(db,id,actor,action,data){await db.query('INSERT INTO ds_billing_audit(document_id,actor,action,data) VALUES($1,$2,$3,$4)',[id,actor,action,JSON.stringify(data)])}
 function supplier(input){
  const bl=text(input.bl,60).toUpperCase(),fac=text(input.fac,60).toUpperCase();

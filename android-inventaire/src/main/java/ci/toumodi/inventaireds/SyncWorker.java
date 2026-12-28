@@ -7,12 +7,18 @@ import org.json.*;
 import java.util.concurrent.TimeUnit;
 
 public final class SyncWorker extends Worker {
+ static final String WORK_NAME="inventory-outbox";
  public SyncWorker(@NonNull Context context,@NonNull WorkerParameters parameters){super(context,parameters);}
+ // Called off the UI thread at startup, including after an application upgrade.
+ public static void recover(Context context){
+  WorkManager.getInstance(context).cancelUniqueWork("inventory-outbox-recovery");
+  if(LocalDatabase.open(context).queries().next()!=null)schedule(context);
+ }
  public static void schedule(Context context){
   Constraints constraints=new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build();
-  OneTimeWorkRequest request=new OneTimeWorkRequest.Builder(SyncWorker.class).setConstraints(constraints).setBackoffCriteria(BackoffPolicy.EXPONENTIAL,30,TimeUnit.SECONDS).build();
-  WorkManager manager=WorkManager.getInstance(context);manager.enqueueUniqueWork("inventory-outbox",ExistingWorkPolicy.APPEND_OR_REPLACE,request);
-  manager.enqueueUniquePeriodicWork("inventory-outbox-recovery",ExistingPeriodicWorkPolicy.KEEP,new PeriodicWorkRequest.Builder(SyncWorker.class,15,TimeUnit.MINUTES).setConstraints(constraints).build());
+  OneTimeWorkRequest request=new OneTimeWorkRequest.Builder(SyncWorker.class).setConstraints(constraints).setBackoffCriteria(BackoffPolicy.EXPONENTIAL,5,TimeUnit.MINUTES).build();
+  WorkManager manager=WorkManager.getInstance(context);manager.cancelUniqueWork("inventory-outbox-recovery");
+  manager.enqueueUniqueWork(WORK_NAME,ExistingWorkPolicy.APPEND_OR_REPLACE,request);
  }
  @NonNull @Override public Result doWork(){
   LocalDatabase db=LocalDatabase.open(getApplicationContext());SecretStore secrets=new SecretStore(getApplicationContext());int processed=0;
@@ -21,7 +27,9 @@ public final class SyncWorker extends Worker {
    job.status="SENDING";job.attempts++;job.updated=System.currentTimeMillis();if(!persist(db,job))continue;
    try{
     String authorization;try{authorization=secrets.get("device:"+job.owner);}catch(Exception invalid){throw new DistrictTransport.Failure(401,"Autorisation locale à renouveler. Vos comptages sont conservés.");}JSONObject auth=authorization.isEmpty()?new JSONObject():new JSONObject(authorization);
-    JSONObject result=new SyncEngine(new DistrictTransport()).run(new JSONObject(job.payload),new JSONObject(job.progress),auth,progress->{
+    JSONObject payload=new JSONObject(job.payload),prior=new JSONObject(job.progress),receipt=payload.optJSONObject("receipt");
+    if(receipt!=null&&"SUPPLIER_PAYMENT".equals(receipt.optString("kind"))&&!prior.has("receipt"))try{receipt.put("attachment",new SharedReceiptStore(getApplicationContext()).attachment(job.owner,receipt.getString("source_id")));}catch(Exception unavailable){throw new DistrictTransport.Failure(422,"Justificatif PDF indisponible. Partagez à nouveau le même reçu puis reprenez l’envoi.");}
+    JSONObject result=new SyncEngine(new DistrictTransport()).run(payload,prior,auth,progress->{
      job.progress=progress.toString();if(progress.has("receivedAt"))job.received=progress.getLong("receivedAt");job.updated=System.currentTimeMillis();if(!persist(db,job))throw new ObsoleteJob();
     });
     job.progress=result.toString();job.status=result.has("review")?"REVIEW":"RECEIVED";job.error=result.optString("review");job.updated=System.currentTimeMillis();persist(db,job);

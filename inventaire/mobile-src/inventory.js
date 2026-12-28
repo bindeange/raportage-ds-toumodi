@@ -1,7 +1,8 @@
 function availableStructures(){const ids=S.districtStructureKeys;return S.str.filter(x=>!Array.isArray(ids)||ids.includes(x.id)).sort((a,b)=>a.nom.localeCompare(b.nom,'fr'))}
 function activeProducts(){return indexedProducts()}
 function availablePrograms(){const names=new Map((S.districtPrograms||[]).filter(p=>progKey(p)).map(p=>[progKey(p),p]));for(const [k,c] of activeProducts()){if(c.prog&&progKey(c.prog))names.set(progKey(c.prog),c.prog)}return [...names.values()].sort((a,b)=>a.localeCompare(b,'fr'))}
-function productsFor(s){return indexedProgramProducts(s)}
+function catalogueFor(s){return Array.isArray(s?.oms?.catalogKeys)?s.oms.catalogKeys.filter(k=>S.cat[k]).map(k=>[k,S.cat[k]]):indexedProgramProducts(s)}
+function productsFor(s){const all=catalogueFor(s);return s?.oms?.stockUnits?all.filter(([key])=>s.oms.stockUnits[key]>1||(s.oms.extraKeys||[]).includes(key)):all}
 function newSess(selection=false,collab=false){if(!selection&&window.InvCollab?.enabled())return InvCollab.menu();const structures=availableStructures(),programmes=availablePrograms();if(!structures.length||!programmes.length){if(confirm('La liste des structures ou des articles est vide. Synchroniser avec le District maintenant ?'))return districtCatalogueSync();return}
  modal(`<h3>Nouvel inventaire</h3><label>Structure *</label><select id=ss onchange="previewAccount()"><option value="">Choisir la structure…</option>${structures.map(x=>`<option value="${esc(x.id)}">${esc(x.nom)}</option>`).join('')}</select><label>Programme *</label><select id=sp onchange="previewAccount()"><option value="">Choisir le programme…</option>${programmes.map(p=>`<option value="${esc(p)}">${esc(p)} (${productsFor({strict:true,prog:p}).length} articles)</option>`).join('')}</select><label>Date de l’inventaire</label><input id=sd onchange="previewAccount()" type=date value="${localDate()}" required><div id=account-start></div><label>Nom</label><input id=sn placeholder="Nom facultatif de l’inventaire"><button class=b onclick="mkSess(${collab})">Commencer l’inventaire</button><button class="b secondary" onclick=closeM()>Annuler</button>`)}
 function localDate(){const d=new Date();return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10)}
@@ -103,10 +104,10 @@ function sessView(){const s=SS(),lk=s.val;if(s.strict){
 }
 let articlePicker={query:'',filter:'all',limit:60,scan:null};
 function canCreateArticle(){return U?.r==='admin'&&S.districtRole==='ADMIN'&&S.districtLocalUser===U.n}
-function openArticlePicker(scanData=null){
+function openArticlePicker(scanData=null,fullCatalogue=false){
  const s=SS();if(!s?.strict||s.val)return;
- articlePicker={query:'',filter:'all',limit:60,scan:scanData};
- stockSheet(sheetHeader('Ajouter un article',s.prog)+`${scanData?.unknown?'<div class=notice>Code inconnu : '+esc(scanData.code)+'. Choisissez la DCI correspondante.</div>':''}<input id=picker-query class=picker-search placeholder="Rechercher par DCI ou CIP" aria-label="Rechercher par DCI ou CIP" oninput="pickerSearch()"><div class=picker-filter><button id=picker-all class=active onclick="pickerFilter('all')">Tous les articles</button><button id=picker-todo onclick="pickerFilter('todo')">À compter</button></div><small id=picker-count></small><div class=picker-list id=picker-list></div>${canCreateArticle()?'<div class=picker-footer><button class="b alt" onclick="createInventoryArticle()">+ Créer un article</button></div>':''}`);
+ articlePicker={query:'',filter:'all',limit:60,scan:scanData,fullCatalogue};
+ stockSheet(sheetHeader(fullCatalogue?'Catalogue complet du programme':s.oms?'Produits à inventorier':'Ajouter un article',s.prog+(s.oms&&!fullCatalogue?' · stock théorique > 1':''))+`${scanData?.unknown?'<div class=notice>Code inconnu : '+esc(scanData.code)+'. Choisissez la DCI correspondante.</div>':''}<input id=picker-query class=picker-search placeholder="Rechercher par DCI ou CIP" aria-label="Rechercher par DCI ou CIP" oninput="pickerSearch()"><div class=picker-filter><button id=picker-all class=active onclick="pickerFilter('all')">Tous les articles</button><button id=picker-todo onclick="pickerFilter('todo')">À compter</button></div><small id=picker-count></small><div class=picker-list id=picker-list></div>${(s.oms||canCreateArticle())&&!fullCatalogue?'<div class=picker-footer><button class="b alt" onclick="createInventoryArticle()">+ Créer un article</button></div>':''}`);
  $('.md .bx').classList.add('article-picker');
  renderArticlePicker();
 }
@@ -115,12 +116,12 @@ function pickerFilter(filter){articlePicker.filter=filter;articlePicker.limit=60
 function renderArticlePicker(){
  const s=SS(),el=$('#picker-list');if(!s||!el)return;
  const q=searchKey(articlePicker.query),counted=new Set(countedGroups(s).map(g=>g.key));
- const rows=productsFor(s).filter(([k,c])=>(articlePicker.filter!=='todo'||!counted.has(k))&&(!q||catalogueSearchText(k,c).includes(q)));
+ const rows=(articlePicker.fullCatalogue?catalogueFor(s):productsFor(s)).filter(([k,c])=>(articlePicker.filter!=='todo'||!counted.has(k))&&(!q||catalogueSearchText(k,c).includes(q)));
  $('#picker-all').classList.toggle('active',articlePicker.filter==='all');$('#picker-todo').classList.toggle('active',articlePicker.filter==='todo');$('#picker-count').textContent=rows.length+' article(s) · '+s.prog;
  el.innerHTML=rows.slice(0,articlePicker.limit).map(([k,c])=>`<button type=button class=picker-row onclick="selectPickerArticle(${arg(k)})"><span><b>${esc(c.dci)}</b><small>CIP ${esc(c.cip||'—')} · ${esc(c.unit||'—')}</small></span><span class=price>${fmt(defaultCountPrice(k)??0)}${counted.has(k)?'<small>✓ Déjà compté</small>':''}</span></button>`).join('')||'<p class=stock-empty>Aucun article trouvé.</p>';
  if(rows.length>articlePicker.limit)el.innerHTML+='<button class="b alt" onclick="articlePicker.limit+=60;renderArticlePicker()">Afficher plus d’articles</button>';
 }
-function selectPickerArticle(key){const p=articlePicker.scan;closeM();if(p?.lot)return openLot(key,p.code,p.lot,p.exp,false,p);chooseLot(key,p?.code||'',p)}
+function selectPickerArticle(key){const s=SS();if(s?.oms?.catalogKeys){if(!s.oms.catalogKeys.includes(key))return alert('Article hors programme.');s.oms.extraKeys||=[];if(!s.oms.extraKeys.includes(key))s.oms.extraKeys.push(key);save()}const p=articlePicker.scan;closeM();if(p?.lot)return openLot(key,p.code,p.lot,p.exp,false,p);chooseLot(key,p?.code||'',p)}
 function openCountedArticle(key){const s=SS(),g=countedGroups(s).find(x=>x.key===key);if(!g)return;if(!s.val&&allowedProduct(key,s))return chooseLot(key,'');
  stockSheet(sheetHeader(g.name,'Comptage enregistré')+`<div class=article-summary><small>Valeur enregistrée</small><div class=price-row><b>${fmt(g.value)}</b><span>${g.quantity} ${esc(g.unit)}</span></div></div>${g.lines.map(l=>`<div class=lot-entry><div class=row-main><b>${esc(l.lot||'Sans lot')}</b><small>DLC ${esc(l.exp||'—')} · ${fmt(l.pv||0)}</small></div><span class=qty>${esc(l.q)}</span></div>`).join('')}${!s.val?'<p class=notice>Article retiré du catalogue : comptage historique conservé.</p>':''}<button class="b alt" onclick=closeM()>Fermer</button>`);
 }

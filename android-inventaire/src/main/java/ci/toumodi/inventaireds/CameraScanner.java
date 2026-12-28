@@ -38,9 +38,9 @@ public final class CameraScanner implements AutoCloseable {
  private ImageAnalysis boundAnalysis;
  private androidx.camera.core.Camera camera;
  private volatile BarcodeScanner detector;
- private volatile boolean waiting,alternative;
+ private volatile boolean waiting;
  private boolean accepted,torch;
- private String pending="",mode="AUTO";
+ private String pending="";
  private String lastRejected="";
  private long rejectUntil;
  private long lastFallback,lastZoom,opened;
@@ -54,25 +54,21 @@ public final class CameraScanner implements AutoCloseable {
  public void open(String requested){
   if(dialog!=null)return;
   if(activity.checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){activity.pendingScanMode=requested;activity.requestPermissions(new String[]{Manifest.permission.CAMERA},4);return;}
-  session++;mode=requested;waiting=false;accepted=false;alternative=false;torch=false;frames=reads=0;decodingNanos=0;opened=System.currentTimeMillis();
+  session++;waiting=false;accepted=false;torch=false;lastFallback=SystemClock.elapsedRealtime();frames=reads=0;decodingNanos=0;opened=System.currentTimeMillis();
   Dialog current=new Dialog(activity,android.R.style.Theme_Material_Light_NoActionBar_Fullscreen);dialog=current;
   LinearLayout layout=new LinearLayout(activity);layout.setOrientation(LinearLayout.VERTICAL);layout.setPadding(12,16,12,16);layout.setBackgroundColor(0xff0f172a);
   androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(layout,(v,insets)->{androidx.core.graphics.Insets bars=insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars()|androidx.core.view.WindowInsetsCompat.Type.displayCutout());v.setPadding(12+bars.left,16+bars.top,12+bars.right,16+bars.bottom);return insets;});
   TextView title=new TextView(activity);title.setText("Scanner un médicament");title.setTextSize(20);title.setTextColor(Color.WHITE);layout.addView(title);
-  TextView help=new TextView(activity);help.setText("Placez le DataMatrix au centre du cadre. Touchez le code pour la netteté.");help.setTextColor(0xffcbd5e1);help.setPadding(0,8,0,12);layout.addView(help);
+  TextView help=new TextView(activity);help.setText("Placez le code-barres ou le DataMatrix au centre du cadre. Reconnaissance automatique ; touchez le code pour la netteté.");help.setTextColor(0xffcbd5e1);help.setPadding(0,8,0,12);layout.addView(help);
   FrameLayout stage=new FrameLayout(activity);layout.addView(stage,new LinearLayout.LayoutParams(-1,0,1));
   preview=new PreviewView(activity);preview.setImplementationMode(PreviewView.ImplementationMode.COMPATIBLE);preview.setScaleType(PreviewView.ScaleType.FILL_CENTER);stage.addView(preview,new FrameLayout.LayoutParams(-1,-1));
   guide=new Guide();stage.addView(guide,new FrameLayout.LayoutParams(-1,-1));
   guide.setOnTouchListener((v,e)->{if(e.getAction()==MotionEvent.ACTION_UP&&camera!=null){MeteringPoint point=preview.getMeteringPointFactory().createPoint(e.getX(),e.getY());camera.getCameraControl().startFocusAndMetering(new FocusMeteringAction.Builder(point,FocusMeteringAction.FLAG_AF|FocusMeteringAction.FLAG_AE).setAutoCancelDuration(3,TimeUnit.SECONDS).build());message("Mise au point sur le code…",false);}return true;});
-  status=new TextView(activity);status.setTextColor(Color.WHITE);status.setPadding(0,10,0,8);status.setText("Lecture hors ligne prête");layout.addView(status);
+  status=new TextView(activity);status.setTextColor(Color.WHITE);status.setPadding(0,10,0,8);status.setText("Lecture automatique hors ligne prête");layout.addView(status);
   zoom=new SeekBar(activity);zoom.setMax(100);layout.addView(zoom);zoom.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){}public void onProgressChanged(SeekBar b,int progress,boolean user){if(user&&camera!=null){ZoomState z=camera.getCameraInfo().getZoomState().getValue();if(z!=null)camera.getCameraControl().setZoomRatio(z.getMinZoomRatio()+progress/100f*(z.getMaxZoomRatio()-z.getMinZoomRatio()));}}});
   LinearLayout actions=new LinearLayout(activity);layout.addView(actions);
   Button light=button("Lampe",()->{if(camera!=null&&camera.getCameraInfo().hasFlashUnit()){torch=!torch;camera.getCameraControl().enableTorch(torch);}else message("Lampe indisponible sur cet appareil.",false);});actions.addView(light,new LinearLayout.LayoutParams(0,-2,1));
   Button exposure=button("Moins de reflets",()->{if(camera==null)return;ExposureState e=camera.getCameraInfo().getExposureState();if(e.isExposureCompensationSupported()){int value=e.getExposureCompensationIndex()==0?Math.max(e.getExposureCompensationRange().getLower(),-2):0;camera.getCameraControl().setExposureCompensationIndex(value);message(value==0?"Exposition automatique":"Exposition réduite : inclinez légèrement la boîte.",false);}});actions.addView(exposure,new LinearLayout.LayoutParams(0,-2,1));
-  LinearLayout types=new LinearLayout(activity);layout.addView(types);
-  types.addView(button("DataMatrix",()->{mode="MATRIX";configureDetector();message("Lecture DataMatrix uniquement",false);}),new LinearLayout.LayoutParams(0,-2,1));
-  types.addView(button("Autres codes",()->{mode="ALL";configureDetector();message("EAN, Code 128, QR et autres formats",false);}),new LinearLayout.LayoutParams(0,-2,1));
-  layout.addView(button("Lecture alternative",()->{alternative=!alternative;lastFallback=0;message(alternative?"Lecture ZXing de secours activée":"Lecture optimisée ML Kit",false);}));
   layout.addView(button("Annuler / saisie manuelle",()->current.dismiss()));
   current.setContentView(layout);current.setOnDismissListener(v->{if(dialog!=current)return;dialog=null;session++;candidateVersion++;waiting=false;pending="";if(provider!=null)provider.unbindAll();if(detector!=null){detector.close();detector=null;}if(!accepted)activity.web.evaluateJavascript("window.nativeBarcodeCancelled&&window.nativeBarcodeCancelled()",null);saveStats();});
   current.show();configureDetector();
@@ -88,10 +84,8 @@ public final class CameraScanner implements AutoCloseable {
  private Button button(String text,Runnable action){Button button=new Button(activity);button.setText(text);button.setOnClickListener(v->action.run());return button;}
  private void configureDetector(){
   BarcodeScannerOptions.Builder options=new BarcodeScannerOptions.Builder();
-  if(mode.equals("MATRIX"))options.setBarcodeFormats(Barcode.FORMAT_DATA_MATRIX);
-  else if(mode.equals("MEDICINE"))options.setBarcodeFormats(Barcode.FORMAT_DATA_MATRIX,Barcode.FORMAT_EAN_13,Barcode.FORMAT_CODE_128);
-  else if(mode.equals("ALL"))options.setBarcodeFormats(Barcode.FORMAT_DATA_MATRIX,Barcode.FORMAT_QR_CODE,Barcode.FORMAT_EAN_13,Barcode.FORMAT_EAN_8,Barcode.FORMAT_UPC_A,Barcode.FORMAT_UPC_E,Barcode.FORMAT_CODE_128,Barcode.FORMAT_CODE_39,Barcode.FORMAT_ITF);
-  else options.setBarcodeFormats(Barcode.FORMAT_DATA_MATRIX,Barcode.FORMAT_EAN_13,Barcode.FORMAT_CODE_128,Barcode.FORMAT_QR_CODE);
+  // Every entry point, including legacy MATRIX requests, uses the same formats.
+  options.setBarcodeFormats(Barcode.FORMAT_DATA_MATRIX,Barcode.FORMAT_QR_CODE,Barcode.FORMAT_EAN_13,Barcode.FORMAT_EAN_8,Barcode.FORMAT_UPC_A,Barcode.FORMAT_UPC_E,Barcode.FORMAT_CODE_128,Barcode.FORMAT_CODE_39,Barcode.FORMAT_ITF);
   options.enableAllPotentialBarcodes();options.setZoomSuggestionOptions(new ZoomSuggestionOptions.Builder(ratio->{
    if(camera==null||dialog==null||waiting||SystemClock.elapsedRealtime()-lastZoom<700)return false;ZoomState state=camera.getCameraInfo().getZoomState().getValue();if(state==null)return false;
    float value=Math.max(state.getMinZoomRatio(),Math.min(ratio,Math.min(4f,state.getMaxZoomRatio())));if(Math.abs(value-state.getZoomRatio())<.05f)return false;lastZoom=SystemClock.elapsedRealtime();camera.getCameraControl().setZoomRatio(value);return true;
@@ -101,7 +95,7 @@ public final class CameraScanner implements AutoCloseable {
  @androidx.camera.core.ExperimentalGetImage private void analyze(ImageProxy frame){
   if(dialog==null||waiting||detector==null||!busy.compareAndSet(false,true)){frame.close();return;}
   long start=System.nanoTime();int generation=session;frames++;
-  if(alternative&&SystemClock.elapsedRealtime()-lastFallback>700){lastFallback=SystemClock.elapsedRealtime();try{String raw=fallback.decodeFocused(luma(frame),frame.getWidth(),frame.getHeight());if(raw!=null){finishFrame(frame,start);candidate(raw,generation);return;}}catch(RuntimeException ignored){}}
+  if(SystemClock.elapsedRealtime()-lastFallback>1500){lastFallback=SystemClock.elapsedRealtime();try{String raw=fallback.decodeFocused(luma(frame),frame.getWidth(),frame.getHeight());if(raw!=null){finishFrame(frame,start);candidate(raw,generation);return;}}catch(RuntimeException ignored){}}
   android.media.Image image=frame.getImage();if(image==null){finishFrame(frame,start);return;}
   BarcodeScanner current=detector;
   current.process(InputImage.fromMediaImage(image,frame.getImageInfo().getRotationDegrees())).addOnSuccessListener(analyzer,barcodes->{

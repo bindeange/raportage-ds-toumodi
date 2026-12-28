@@ -11,5 +11,6 @@
   "catalogue.js",
   "professional.js",
   "receipts.js",
+  "supplier-receipts.js",
   "settings.js"
 ]

@@ -53,6 +53,7 @@ public final class Main extends ComponentActivity {
  StateStore stateStore;
  SecretStore secretStore;
  AppLock appLock;
+ SharedReceiptStore sharedReceipts;
  String pendingScanMode="AUTO";
  static final int MAX_HTML=2_000_000;
  @Override protected void onPause(){if(scanner!=null)scanner.dismiss();if(appLock!=null)appLock.pause();super.onPause();}
@@ -85,6 +86,15 @@ public final class Main extends ComponentActivity {
  void beginScanner(){if(scanner!=null)scanner.open(pendingScanMode);}
 
  void note(String msg){Toast.makeText(this,msg,Toast.LENGTH_LONG).show();}
+ void receiveSharedReceipt(Intent intent){
+  if(intent==null||!Intent.ACTION_SEND.equals(intent.getAction()))return;
+  Uri uri=androidx.core.content.IntentCompat.getParcelableExtra(intent,Intent.EXTRA_STREAM,Uri.class);
+  intent.removeExtra(Intent.EXTRA_STREAM);
+  if(uri==null){note("Partagez le fichier PDF du reçu.");return;}
+  note("Copie et lecture du reçu PDF…");
+  lanClient.execute(()->{try{sharedReceipts.receive(uri);runOnUiThread(()->{note("Reçu conservé. Vérifiez-le dans Reçus fournisseurs.");web.evaluateJavascript("window.invSharedReceiptArrived&&window.invSharedReceiptArrived()",null);});}catch(Exception failure){runOnUiThread(()->note(failure.getMessage()==null?"Lecture du reçu impossible.":failure.getMessage()));}});
+ }
+ @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);receiveSharedReceipt(intent);}
  public void onCreate(Bundle state){
   super.onCreate(state);
   getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
@@ -109,6 +119,7 @@ public final class Main extends ComponentActivity {
    WebResourceResponse blocked(){return new WebResourceResponse("text/plain","UTF-8",403,"Forbidden",null,new ByteArrayInputStream(new byte[0]));}
   });
   web.addJavascriptInterface(new AndroidBridge(this),"InventaireAndroid");
+  sharedReceipts=new SharedReceiptStore(this);
   web.setWebChromeClient(new WebChromeClient(){
    public boolean onJsAlert(WebView w,String url,String message,JsResult result){new AlertDialog.Builder(Main.this).setTitle("Inventaire DS").setMessage(message).setPositiveButton("Compris",(d,i)->result.confirm()).setOnCancelListener(d->result.confirm()).show();return true;}
    public boolean onJsConfirm(WebView w,String url,String message,JsResult result){new AlertDialog.Builder(Main.this).setTitle("Confirmer l’opération").setMessage(message).setPositiveButton("Confirmer",(d,i)->result.confirm()).setNegativeButton("Retour",(d,i)->result.cancel()).setOnCancelListener(d->result.cancel()).show();return true;}
@@ -126,7 +137,10 @@ public final class Main extends ComponentActivity {
    }
    public void onPermissionRequestCanceled(PermissionRequest r){if(camera==r)camera=null;}
   });
+  androidx.work.WorkManager.getInstance(this).getWorkInfosForUniqueWorkLiveData(SyncWorker.WORK_NAME).observe(this,work->web.evaluateJavascript("window.invNativeSyncChanged&&window.invNativeSyncChanged()",null));
+  lanClient.execute(()->SyncWorker.recover(getApplicationContext()));
   web.loadUrl(BASE+"index.html");
+  receiveSharedReceipt(getIntent());
  }
  public void onRequestPermissionsResult(int id,String[] p,int[] g){
   super.onRequestPermissionsResult(id,p,g);

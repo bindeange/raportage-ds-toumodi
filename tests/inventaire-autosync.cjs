@@ -2,7 +2,8 @@ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/st
 const source=fs.readFileSync('inventaire/mobile.html','utf8').split('<script>')[1].split('</script>')[0];
 const nodes={},storage={};const element=id=>nodes[id]??={value:'',insertAdjacentHTML(){},remove(){}};
 const localStorage={getItem:k=>storage[k]??null,setItem:(k,v)=>storage[k]=v};
-const ctx={document:{getElementById:id=>element('#'+id),querySelector:id=>id==='.md'?null:element(id),querySelectorAll:()=>[]},window:{},navigator:{onLine:false},localStorage,sessionStorage:{getItem:()=>null,setItem(){}},crypto:require('node:crypto').webcrypto,alert(){},console};
+const listeners={},intervals=[];
+const ctx={document:{getElementById:id=>element('#'+id),querySelector:id=>id==='.md'?null:element(id),querySelectorAll:()=>[]},window:{addEventListener:(name,fn)=>(listeners[name]||=[]).push(fn)},setInterval:(fn,delay)=>intervals.push({fn,delay}),navigator:{onLine:false},localStorage,sessionStorage:{getItem:()=>null,setItem(){}},crypto:require('node:crypto').webcrypto,alert(){},console};
 vm.createContext(ctx);vm.runInContext(source,ctx);
 (async()=>{
  vm.runInContext(`U={n:'Alice',r:'admin'};S.users=[U];S.cat={a:{dci:'Article',unit:'Boîte',prix:100,lots:{}}};S.str=[{id:'x',nom:'Centre'}];S.districtStructureKeys=['x'];S.sess=[{id:'draft',user:'Alice',date:'2026-12-23',structureName:'Centre',lines:[{ic:'a',q:1,name:'Article',pv:100,by:'Alice'}]},{id:'ready',user:'Alice',date:'2026-12-23',structureName:'Centre',val:1,lines:[{ic:'a',q:2,name:'Article',pv:100,by:'Bob'}]}];rememberNeonAuth({token:'invdev_test',device_id:'device',user:{id:1,role:'ADMIN'}});`,ctx);
@@ -17,5 +18,17 @@ vm.createContext(ctx);vm.runInContext(source,ctx);
  await vm.runInContext('automaticSync()',ctx);assert.equal(calls,2);
  assert.equal(vm.runInContext("S.sess.find(s=>s.id==='draft').sy",ctx),undefined);
  vm.runInContext(`S.sess[1].sy=0;U={n:'Bob'};restoreDeviceAuth()`,ctx);await vm.runInContext('automaticSync()',ctx);assert.equal(calls,2);
+ assert.equal(intervals.length,0,'Opening the app must not install periodic synchronization');
+ let refreshes=0,receipts=0;ctx.mockRefresh=async()=>{refreshes++;return ''};ctx.mockReceipt=async()=>{receipts++;return {document:{id:'receipt-offline',number:'REC-1'}}};
+ vm.runInContext(`U=S.users[0];S.sess[1].sy=1;S.audit=[];refreshDistrictCatalogue=mockRefresh;flushAudit=async()=>{S.audit.forEach(e=>e.sent=true)};districtAPI=async(path)=>{if(path==='inventory/billing/receipts')return mockReceipt();throw Error(path)};`,ctx);
+ for(const fn of listeners.online)await fn();for(const fn of listeners.focus)await fn();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(refreshes,0,'No requests when the outbox is empty');
+ vm.runInContext(`S.billingDocuments=[{id:'receipt-offline',user:'Alice',receipt:{id:'receipt-offline',amount:100},nativeStatus:'QUEUED'}]`,ctx);
+ ctx.navigator.onLine=false;await vm.runInContext('automaticSync()',ctx);assert.equal(receipts,0);
+ ctx.navigator.onLine=true;for(const fn of listeners.online)await fn();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(receipts,1,'The online event sends the offline receipt');assert.equal(refreshes,1);
+ for(const fn of listeners.online)await fn();await new Promise(resolve=>setImmediate(resolve));assert.equal(receipts,1);assert.equal(refreshes,1,'Acknowledged data causes no background requests');
+ await vm.runInContext('syncAll()',ctx);assert.equal(refreshes,2,'Manual synchronization can refresh an empty outbox');
  console.log('OK durable authorization, named audit, validated-only queue, network retry, no duplicate retry after acknowledgment, user isolation');
+ console.log('OK event-driven synchronization, offline receipts, idle network silence, manual refresh and no periodic timers');
 })().catch(e=>{console.error(e);process.exitCode=1});
