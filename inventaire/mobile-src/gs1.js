@@ -82,8 +82,8 @@ function resolveArticle(value,program){
  return S.cat[value]?value:value;
 }
 function codeFor(raw){raw=String(raw||'').trim();if(!raw)return null;if(S.codeDetails[raw])return S.codeDetails[raw];const matches=Object.values(S.codeDetails).filter(x=>nk(x.code)===nk(raw));if(matches.length===1)return matches[0];if(matches.length>1)return null;const key=S.bc[nk(raw)];return key?{key,code:raw,type:'PRODUCT'}:null}
-function allowedProduct(key,s=SS()){return !!S.cat[key]&&(!s||!s.strict?(!s||s.prog==='Tous programmes'||!S.cat[key].prog||progKey(S.cat[key].prog)===progKey(s.prog)):productsFor(s).some(([k])=>k===key))}
-const pickCip=raw=>{const d=codeFor(raw);if(d)return allowedProduct(d.key)?d.key:'';const candidates=productsFor(SS()).filter(([k,c])=>c.cip===raw);return candidates.length===1?candidates[0][0]:''};
+function allowedProduct(key,s=SS()){if(Array.isArray(s?.oms?.catalogKeys))return !!S.cat[key]&&s.oms.catalogKeys.includes(key);return !!S.cat[key]&&(!s||!s.strict?(!s||s.prog==='Tous programmes'||!S.cat[key].prog||progKey(S.cat[key].prog)===progKey(s.prog)):productsFor(s).some(([k])=>k===key))}
+const pickCip=raw=>{const d=codeFor(raw);if(d)return allowedProduct(d.key)?d.key:'';const candidates=catalogueFor(SS()).filter(([k,c])=>c.cip===raw);return candidates.length===1?candidates[0][0]:''};
 function rememberLot(key,lot,exp){if(!lot)return;const c=S.cat[key];if(!c)throw Error('Article introuvable.');const old=c.lots?.[lot]?.exp||'';if(old&&exp&&old!==exp)throw Error('Ce lot est déjà enregistré avec une autre date de péremption : '+old);
  c.lots=c.lots||{};c.lots[lot]={exp:exp||old};S.pendingLots[JSON.stringify([key,lot])]={key,lot_number:lot,expiry_date:exp||old||null};
 }
@@ -100,7 +100,7 @@ function handleScan(raw){if(!raw)return;const p=parseScan(raw);if(!scanAccepted(
   const lotMatches=matches.filter(x=>x.type==='LOT');if(new Set(lotMatches.map(x=>x.lot_number)).size>1)return alert('Associations de lots contradictoires. Vérifiez le catalogue.');
   const actual=lotMatches[0]||matches[0];
   if(actual&&!allowedProduct(actual.key))return alert('Ce code-barres appartient à un article d’un autre programme. Aucun comptage ajouté.');
-  const candidates=p.gs1?productsFor(SS()).filter(([k,c])=>sameScanCode(c.cip,p.code)):[],key=actual?.key||(p.gs1?(candidates.length===1?candidates[0][0]:''):pickCip(p.code));
+  const candidates=p.gs1?catalogueFor(SS()).filter(([k,c])=>sameScanCode(c.cip,p.code)):[],key=actual?.key||(p.gs1?(candidates.length===1?candidates[0][0]:''):pickCip(p.code));
   if(!key){const unknown={...p,code:p.gs1?p.code:p.lot?String(raw):p.code,unknown:true};return SS()?.strict?openArticlePicker(unknown):lineForm(null,unknown)}
   if(actual?.type==='LOT'){
    if(p.lot&&p.lot!==actual.lot_number)return alert('Le lot du code scanné ne correspond pas au lot associé.');
@@ -112,7 +112,7 @@ function handleScan(raw){if(!raw)return;const p=parseScan(raw);if(!scanAccepted(
  function scanLine(){smartClose();scan(handleScan,'MEDICINE')}
 function manualScanLine(){const raw=prompt('Saisissez le code-barres :');if(raw)handleScan(raw)}
 function createInventoryArticle(){
- const s=SS();if(!s?.strict||s.val||U.r!=='admin')return;
+ const s=SS();if(s?.oms?.catalogKeys&&!s.val)return openArticlePicker(articlePicker.scan,true);if(!s?.strict||s.val||U.r!=='admin')return;
  if(!canCreateArticle())return alert('Synchronisez d’abord avec un compte administrateur du District.');
  stockSheet(sheetHeader('Créer un article',s.prog,'openArticlePicker(articlePicker.scan)')+`<p class=muted>Programme : ${esc(s.prog)} · ${esc(s.structureName)}. Cet article sera partagé sur Neon.</p><label>CIP (facultatif)</label><input id=new-cip maxlength=120><label>DCI *</label><input id=new-dci maxlength=300><label>Unité de comptage *</label><input id=new-unit maxlength=80 list=new-units><datalist id=new-units>${S.units.map(x=>'<option value="'+esc(x)+'">').join('')}</datalist><label>Prix de vente (FCFA) *</label><input id=new-price type=number min=0 step=0.01><button class=b onclick=saveInventoryArticle()>Créer et compter</button><button class="b alt" onclick="openArticlePicker(articlePicker.scan)">Retour au catalogue</button>`);
 }

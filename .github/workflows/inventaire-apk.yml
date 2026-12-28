@@ -21,6 +21,7 @@ jobs:
           java-version: '21'
           cache: gradle
       - run: node scripts/build-mobile.cjs --check
+      - run: node tests/inventaire-msupply.cjs
       - run: node android-inventaire/test.cjs
       - run: node tests/inventaire-prices.cjs
       - run: node tests/inventaire-autosync.cjs
@@ -39,9 +40,9 @@ jobs:
       - run: bash android-inventaire/build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: Inventaire-5.2-candidat-non-signe
+          name: Inventaire-5.3-candidat-non-signe
           path: |
-            Inventaire-DS-5.2-unsigned.apk
+            Inventaire-DS-5.3-unsigned.apk
             apksigner.jar
           if-no-files-found: error
   interface:
