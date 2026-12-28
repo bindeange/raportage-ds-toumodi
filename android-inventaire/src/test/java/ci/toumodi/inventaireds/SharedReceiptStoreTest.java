@@ -43,6 +43,9 @@ public class SharedReceiptStoreTest {
   SharedReceiptStore store=new SharedReceiptStore(context,file->"Montant 100 FCFA");String id=store.receive(uri).getString("id");store.claim("Alice",id);
   assertEquals(id,store.receive(uri).getString("id"));assertEquals(1,store.list("Alice").length());
   assertTrue(store.file("Alice",id).delete());store.receive(uri);assertArrayEquals(bytes,Files.readAllBytes(store.file("Alice",id).toPath()));assertEquals(0,store.list("Bob").length());
+  Files.write(store.file("Alice",id).toPath(),"damaged".getBytes(StandardCharsets.UTF_8));
+  try{store.attachment("Alice",id);fail("damaged PDF");}catch(IOException expected){}
+  store.receive(uri);assertArrayEquals(bytes,Files.readAllBytes(store.file("Alice",id).toPath()));
  }
  @Test public void recognitionFailurePreservesOriginalForManualReview()throws Exception{
   SharedReceiptStore store=new SharedReceiptStore(context,file->{throw new IOException("OCR unavailable");});JSONObject entry=store.receive(uri);assertTrue(entry.has("warning"));store.claim("Alice",entry.getString("id"));assertArrayEquals(bytes,Files.readAllBytes(store.file("Alice",entry.getString("id")).toPath()));

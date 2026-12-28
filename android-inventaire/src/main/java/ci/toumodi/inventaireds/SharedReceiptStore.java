@@ -51,7 +51,7 @@ public final class SharedReceiptStore {
   }
   validate(bytes);String id=digest(bytes);JSONObject entry;
   synchronized(this){
-   if(metadata(id).exists()&&new File(directory,id+".pdf").exists())return read(id);
+   if(metadata(id).exists())try{if(digest(Files.readAllBytes(new File(directory,id+".pdf").toPath())).equals(id))return read(id);}catch(IOException missingOrDamaged){}
    AtomicFile file=new AtomicFile(new File(directory,id+".pdf"));FileOutputStream out=null;
    try{out=file.startWrite();out.write(bytes);file.finishWrite(out);}catch(Exception failure){if(out!=null)file.failWrite(out);throw failure;}
    entry=metadata(id).exists()?read(id):new JSONObject().put("id",id).put("sha256",id).put("name",name).put("size",bytes.length).put("owner","").put("text","").put("created",System.currentTimeMillis());write(entry);
