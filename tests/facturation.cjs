@@ -77,6 +77,25 @@ async function run(){
  const fetchOriginal=global.fetch;process.env.ANTHROPIC_API_KEY='test-key-never-saved';global.fetch=async(url,options)=>{assert.equal(url,'https://api.anthropic.com/v1/messages');const b=JSON.parse(options.body);assert.equal(b.messages[0].content[0].type,'document');return {ok:true,json:async()=>({content:[{type:'text',text:JSON.stringify({factures:[supplier,partial]})}]})}};
  const ai=await require('../npsp').read({type:'application/pdf',data:'dGVzdA=='});assert.equal(ai.factures.length,2);global.fetch=fetchOriginal;delete process.env.ANTHROPIC_API_KEY;
  await assert.rejects(()=>require('../npsp').read({type:'application/pdf',data:'dGVzdA=='}),/ANTHROPIC_API_KEY/);
+ // Independent receipts: a customer with no invoice, and no compulsory allocation.
+ await pool.query("INSERT INTO entites VALUES(3,'ESPC sans facture','USER')");
+ const invoicesBefore=+await scalar("SELECT count(*) FROM ds_billing_documents WHERE kind='CLIENT_INVOICE'");
+ const supplierBillsBefore=+await scalar("SELECT count(*) FROM ds_district_ops WHERE kind='BL'");
+ const freeReceipt={id:randomUUID(),kind:'CLIENT_RECEIPT',entity:'3',day:'2026-02-01',amount:50,payer:'Versant libre',collector:'Collecteur test'};
+ const freeSaved=await call('billing/documents',freeReceipt);assert(!Object.hasOwn(freeSaved.document.body,'invoice_reference'));
+ assert((await call('billing/documents',{...freeReceipt,invoice_reference:''})).already);
+ assert((await call('billing/documents',{...freeReceipt,invoice_reference:'  '})).already);
+ assert.equal(+await scalar("SELECT count(*) FROM ds_ledger WHERE entity_id=3 AND kind='ORDER'"),0);
+ assert.equal(+await scalar("SELECT sum(amount) FROM ds_ledger WHERE entity_id=3 AND kind='PAYMENT'"),50);
+ const annotated=await call('billing/documents',{...freeReceipt,id:randomUUID(),invoice_reference:'FAC-REPERE-INEXISTANT'});assert.equal(annotated.document.body.invoice_reference,'FAC-REPERE-INEXISTANT');
+ await call('billing/documents',{...freeReceipt,invoice_reference:'AUTRE'},409);
+ const freePayment={id:randomUUID(),kind:'SUPPLIER_PAYMENT',day:'2026-02-01',amount:40,external_reference:'BANK-LIBRE-TEST',collector:'NPSP'};
+ const paymentsBefore=+await scalar("SELECT count(*) FROM ds_district_ops WHERE kind='VERSEMENT'");
+ const freePaymentSaved=await call('billing/documents',freePayment);assert(!Object.hasOwn(freePaymentSaved.document.body,'invoice_reference'));assert((await call('billing/documents',{...freePayment,invoice_reference:''})).already);
+ assert.equal(+await scalar("SELECT count(*) FROM ds_district_ops WHERE kind='VERSEMENT'"),paymentsBefore+1);
+ assert.equal(+await scalar("SELECT count(*) FROM ds_district_ops WHERE kind='BL'"),supplierBillsBefore);
+ assert.equal(+await scalar("SELECT count(*) FROM ds_billing_documents WHERE kind='CLIENT_INVOICE'"),invoicesBefore);
+ console.log('Versements libres : client sans facture, référence facultative descriptive, idempotence ancienne version et une seule écriture de versement vérifiés.');
  console.log('Facturation : catalogue, stock, factures, reçus, versements, relevé, droits, annulation transactionnelle, rejeu et contrat IA vérifiés.');
 }
 run().then(()=>pool.end()).catch(async e=>{console.error(e);await pool.end();process.exitCode=1});

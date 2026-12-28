@@ -9,7 +9,7 @@ La navigation du bureau de facturation comporte quatre espaces, avec les mêmes 
 | NPSP | Onglets Factures et BL NPSP et Versements NPSP | Saisir une facture / BL ou Nouveau versement |
 | Stocks | Lots disponibles suivis par les factures | Consulter les mouvements reçus et confirmés |
 
-Les accès aux inventaires et comptes des ESPC restent dans la navigation secondaire. Le compte fournisseur et le rapprochement d'un relevé sont proposés dans NPSP. La sauvegarde est dans Outils. Les options de ticket sont dans la saisie, sans occuper le journal.
+Les accès aux inventaires et comptes des ESPC restent dans la navigation secondaire. Le compte fournisseur et le rapprochement d'un relevé sont proposés dans NPSP. La sauvegarde est dans Outils. Les options d’impression se trouvent dans le pied du journal, au moment de choisir la pièce à imprimer.
 
 Le journal propose recherche par référence, structure, versant/bénéficiaire, référence bancaire et montant, filtres d'état et de dates, compteurs par type et affichage progressif par 50 documents. Les références provisoires sont raccourcies à l'écran ; leur UUID complet reste conservé et imprimé. Un état synchronisé ne signifie pas qu'une facture est payée : aucun statut de règlement n'est inventé.
 
@@ -26,6 +26,22 @@ Il s'agit d'une adaptation aux parcours du district, sans copie d'interface ni a
 
 ## Vérification
 
-`tests/facturation-ui.cjs` teste le coffre, l'impression, les brouillons, la reprise réseau, les quatre types de saisie, les onglets, recherche/état/dates, une liste de 56 reçus, la protection d'une saisie en cours, les écrans 1280 et 390 pixels et l'absence de débordement horizontal de la page. Les tests API de facturation existants restent applicables.
+`tests/facturation-ui.cjs` teste le coffre, l'impression, les brouillons, la reprise réseau, les quatre types de saisie, les onglets, recherche/état/dates, une liste de 56 reçus, la protection d'une saisie en cours, les écrans 1280 et 390 pixels et l'absence de débordement horizontal de la page. Les tests API couvrent aussi les versements libres et les références facultatives, sans affectation à une facture.
 
 La branche nécessite revue et fusion avant son déploiement sur le site en ligne. Elle ne publie aucun nouvel APK et ne modifie aucun historique de production.
+
+## Factures, reçus et versements libres
+
+La saisie présente le formulaire et un aperçu actualisé, côte à côte sur grand écran et empilés sur téléphone. Les factures clients utilisent une présentation A4 avec lignes, lots, prix unitaires et total. Les reçus clients et bordereaux de versement NPSP mettent le montant, la date, les personnes et la référence de transaction en évidence. Ils peuvent s’imprimer en 58 mm, 80 mm ou A4/PDF via le navigateur.
+
+Un reçu client ou un versement NPSP ne nécessite aucune facture. Le champ `invoice_reference` est un repère libre facultatif, conservé dans la pièce et imprimé. Il ne crée pas de facture et ne déclenche aucune affectation ni statut « payé ». Une référence vide est omise du corps normalisé pour garder les empreintes d’idempotence des anciennes pièces. La référence bancaire du versement fournisseur reste requise pour identifier les doublons.
+
+L’aperçu non enregistré porte « APERÇU · NON VALIDÉ ». Une pièce en attente d’accusé serveur conserve « PROVISOIRE » et son UUID. Le bordereau de versement est émis par le district et reste distinct du reçu original du fournisseur. L’aperçu d’une facture NPSP est une fiche interne de suivi, pas une reconstitution de l’original.
+
+Références retenues après recherche comparative :
+
+- Zoho Invoice : modèles par document, hiérarchie de facture et aperçu avant émission : https://www.zoho.com/us/invoice/help/settings/templates.html
+- Square : reçus descriptifs, identité de l’émetteur et cohérence papier / numérique : https://squareup.com/help/us/en/article/5424-customize-digital-receipts-and-invoices
+- Invoice Ninja : enregistrement d’un paiement indépendant d’une facture : https://invoiceninja.github.io/en/payments/
+
+Ces produits servent de références de parcours et de lisibilité. La présentation est adaptée à l’identité du district, aux comptes ESPC/NPSP et aux FCFA, sans introduire de taxes ou de calculs financiers supplémentaires.
