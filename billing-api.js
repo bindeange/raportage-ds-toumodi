@@ -9,7 +9,7 @@ function install(app,{pool,prepare}){
    await C.initialize(pool,prepare);db=await pool.connect();await db.query(write?'BEGIN':'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
    if(write)await db.query("SELECT pg_advisory_xact_lock(hashtext('billing-stock-global'))");
    const result=await fn(req,db);await db.query('COMMIT');res.json({ok:true,...result});
-  }catch(e){if(db)await db.query('ROLLBACK').catch(()=>{});if(!e.status)console.error('Facturation',e.code||e.name);res.status(e.status||(e.code==='23505'?409:500)).json({ok:false,error:e.status?e.message:e.code==='23505'?'Référence déjà utilisée. Actualisez pour vérifier.':'Facturation momentanément indisponible.'})}finally{db?.release()}
+  }catch(e){if(e.code==='P0001'&&e.message.startsWith('Exercice clôturé'))e.status=409;if(db)await db.query('ROLLBACK').catch(()=>{});if(!e.status)console.error('Facturation',e.code||e.name);res.status(e.status||(e.code==='23505'?409:500)).json({ok:false,error:e.status?e.message:e.code==='23505'?'Référence déjà utilisée. Actualisez pour vérifier.':'Facturation momentanément indisponible.'})}finally{db?.release()}
  };
  app.get(base+'/context',run(false,async(req,db)=>{
   const entities=(await db.query("SELECT id::text,nom_entite AS name FROM entites WHERE role='USER' AND nom_entite!~*'(^|[^[:alnum:]])ICCM([^[:alnum:]]|$)' ORDER BY nom_entite")).rows;
@@ -19,7 +19,7 @@ function install(app,{pool,prepare}){
   const stock=(await db.query(`SELECT product_id::text,lot,expiry::text,unit,sum(quantity)::text AS quantity,max(buy_price)::text AS buy_price,max(sale_price)::text AS sale_price
    FROM ds_district_stock_moves GROUP BY product_id,lot,expiry,unit HAVING sum(quantity)<>0 ORDER BY expiry,lot`)).rows;
   const remittances=(await db.query("SELECT m.payment::text AS id,m.posted::text AS day,l.amount,m.reference FROM ds_remittances m JOIN ds_ledger l ON l.id=m.payment WHERE m.stage=2 AND m.destination='SUPPLIER' AND l.fund='MI' AND l.reversal IS NULL AND NOT EXISTS(SELECT 1 FROM ds_ledger v WHERE v.reversal=l.id) AND NOT EXISTS(SELECT 1 FROM ds_district_ops o WHERE o.source_remittance=m.payment AND o.cancelled IS NULL) ORDER BY m.posted DESC")).rows;
-  return {remittances,user:{id:String(req.clinicalActor.id),name:req.clinicalActor.nom_entite||'District',role:'ADMIN'},entities,products,stock,programs:(await db.query('SELECT id::text,name FROM inventory_programs ORDER BY name')).rows,asOf:new Date().toISOString()};
+  return {read_only:process.env.ARCHIVE_READ_ONLY==='1',remittances,user:{id:String(req.clinicalActor.id),name:req.clinicalActor.nom_entite||'District',role:'ADMIN'},entities,products,stock,programs:(await db.query('SELECT id::text,name FROM inventory_programs ORDER BY name')).rows,asOf:new Date().toISOString()};
  }));
  app.get(base+'/documents',run(false,async(req,db)=>{
   if(req.inventoryDevice)throw C.fail('Consultez les reçus de cet appareil dans l’APK.',403);
@@ -30,7 +30,7 @@ function install(app,{pool,prepare}){
   const b=req.body||{},id=b.id,kind=b.kind;
   if(!C.uuid(id)||!['CLIENT_INVOICE','CLIENT_RECEIPT','SUPPLIER_PAYMENT'].includes(kind))throw C.fail('Type de document ou identifiant invalide.');
   if((receiptOnly||req.inventoryDevice)&&kind!=='CLIENT_RECEIPT')throw C.fail('Cet appareil peut seulement transmettre des reçus clients.',403);
-  const day=C.date(b.day),entity=kind==='SUPPLIER_PAYMENT'?null:String(b.entity||'');
+  const day=C.date(b.day);await require('./fiscal-archive').assertOpen(db,day);const entity=kind==='SUPPLIER_PAYMENT'?null:String(b.entity||'');
   if(kind!=='SUPPLIER_PAYMENT'&&!entity)throw C.fail('Choisissez une structure.');
   if(b.remittance&&!/^[1-9]\d{0,15}$/.test(String(b.remittance)))throw C.fail('Remise fournisseur invalide.');
   let customer;
@@ -73,7 +73,7 @@ function install(app,{pool,prepare}){
       if(!l.lot)throw C.fail('Choisissez le lot à livrer.');
       const lot=(await db.query(`SELECT expiry::text,unit,sum(quantity)::text AS quantity,max(buy_price)::text AS buy_price FROM ds_district_stock_moves WHERE product_id=$1 AND lot=$2 GROUP BY expiry,unit HAVING sum(quantity)>0 ORDER BY expiry`,[l.product_id,l.lot])).rows;
       if(lot.length!==1||lot[0].expiry<day||Number(lot[0].quantity)<l.quantity)throw C.fail('Lot périmé, ambigu ou stock insuffisant pour '+p.name+'.',409);
-      await db.query(`INSERT INTO ds_district_stock_moves VALUES($1,$2,$3,$4,$5,$6,$7,$8,'CLIENT',$9,$10,now())`,[id,i,l.product_id,l.lot,lot[0].expiry,-l.quantity,lot[0].buy_price,l.unit_price,number,lot[0].unit]);
+      await db.query(`INSERT INTO ds_district_stock_moves(document_id,line_no,product_id,lot,expiry,quantity,buy_price,sale_price,source_kind,source_ref,unit,fiscal_day) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'CLIENT',$9,$10,$11)`,[id,i,l.product_id,l.lot,lot[0].expiry,-l.quantity,lot[0].buy_price,l.unit_price,number,lot[0].unit,day]);
      }
      resolved.push({...l,name:p.name,unit:p.unit,program_name:p.program_name});
     }

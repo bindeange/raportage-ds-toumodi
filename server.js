@@ -23,10 +23,11 @@ if (!DATABASE_URL) {
 
 const pool = new Pool({
     connectionString: DATABASE_URL,
-    ssl: { rejectUnauthorized: false }
+    ssl: process.env.DATABASE_SSL==='disable' ? false : { rejectUnauthorized: false }
 });
 
 const app = express();
+if(process.env.ARCHIVE_READ_ONLY==='1')app.use((req,res,next)=>{if(req.path.startsWith('/api/')&&!['GET','HEAD','OPTIONS'].includes(req.method)&&req.path!=='/api/clinical/login')return res.status(409).json({ok:false,error:'Archive locale en lecture seule. Ouvrez le logiciel de l’exercice courant pour saisir.'});next()});
 // Render place l'application derrière un proxy : sans cela, req.ip est l'adresse du proxy
 // et la limitation des tentatives de connexion serait partagée entre tous les utilisateurs.
 app.set('trust proxy', 1);
@@ -48,7 +49,8 @@ if (corsOrigins.length) app.use(cors({ origin: corsOrigins }));
 app.use('/api/deliveries/import', express.json({ limit: '7mb' }));
 app.use(['/api/inventory/catalog/import','/api/inventory/catalog/articles/bulk'], express.json({ limit: '12mb' }));
 app.use(['/api/sync', '/api/clinical/sync', '/api/clinical/import', '/api/clinical/onvd'], express.json({ limit: '50mb' }));
-app.use('/api/inventory/accounts/npsp/ia', express.json({ limit: '12mb' }));
+app.use(['/api/inventory/accounts/npsp/ia','/api/inventory/attachments'], express.json({ limit: '12mb' }));
+app.get('/inventaire/pdf-lib.js', (_req,res)=>res.sendFile(require.resolve('jspdf/dist/jspdf.umd.min.js')));
 app.use(express.json({ limit: '1mb' }));
 app.get('/', (_req,res)=>res.sendFile(path.join(__dirname,'index.html')));
 app.get('/index.html', (_req,res)=>res.sendFile(path.join(__dirname,'index.html')));

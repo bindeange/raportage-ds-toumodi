@@ -53,9 +53,9 @@ function install(app,base,{pool,prepare}){
    await initialize();db=await pool.connect();await db.query(write?'BEGIN':'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
    if(write)await db.query("SELECT pg_advisory_xact_lock(hashtext('billing-stock-global'))");
    const result=await fn(req,db);await db.query('COMMIT');res.json({ok:true,...result});
-  }catch(e){if(db)await db.query('ROLLBACK').catch(()=>{});if(!e.status)console.error('NPSP',e.code||e.name);res.status(e.status||(e.code==='23505'?409:500)).json({ok:false,error:e.status?e.message:e.code==='23505'?'Cette pièce existe déjà. Actualisez pour vérifier.':'Service NPSP indisponible.'})}finally{db?.release()}
+  }catch(e){if(e.code==='P0001'&&e.message.startsWith('Exercice clôturé'))e.status=409;if(db)await db.query('ROLLBACK').catch(()=>{});if(!e.status)console.error('NPSP',e.code||e.name);res.status(e.status||(e.code==='23505'?409:500)).json({ok:false,error:e.status?e.message:e.code==='23505'?'Cette pièce existe déjà. Actualisez pour vérifier.':'Service NPSP indisponible.'})}finally{db?.release()}
  };
- app.post(base+'/npsp/ia',async(req,res)=>{res.set('Cache-Control','no-store');try{if(req.clinicalActor?.role!=='ADMIN'||req.inventoryDevice)throw C.fail('Administration requise.',403);res.json({ok:true,...await read(req.body||{})})}catch(e){res.status(e.status||502).json({ok:false,error:e.status?e.message:'Lecture IA interrompue ; réessayez ou saisissez à la main.'})}});
+ app.post(base+'/npsp/ia',async(req,res)=>{res.set('Cache-Control','no-store');try{if(req.clinicalActor?.role!=='ADMIN'||req.inventoryDevice)throw C.fail('Administration requise.',403);res.json({ok:true,...await read(req.body||{})})}catch(e){if(e.code==='P0001'&&e.message.startsWith('Exercice clôturé'))e.status=409;res.status(e.status||502).json({ok:false,error:e.status?e.message:'Lecture IA interrompue ; réessayez ou saisissez à la main.'})}});
  app.get(base+'/npsp',run(false,async(_req,db)=>{
   const rows=(await db.query('SELECT *,document_id::text,revision::text FROM ds_npsp ORDER BY data->>\'date_bl\' DESC')).rows;
   const factures=[];for(const r of rows){const match=await reconciliation(db,r.data);factures.push({...r,reconciliation:match,releve:match.status==='CONFORME'})}
@@ -65,6 +65,7 @@ function install(app,base,{pool,prepare}){
   const b=req.body||{};if(b.id&&!C.uuid(b.id))throw C.fail('Identifiant de facture invalide.');
   const f=C.supplier(b),id=b.id&&C.uuid(b.id)?b.id:randomUUID(),validate=b.validate===true;
   const old=(await db.query('SELECT *,document_id::text,revision::text FROM ds_npsp WHERE bl=$1 FOR UPDATE',[f.bl])).rows[0];
+  await require('./fiscal-archive').assertOpen(db,f.date_bl);
   const fingerprint=C.hash(f);
   if(old?.posted){
    if(old.request_hash===fingerprint&&old.document_id===id)return {already:true,added:0,invoice:old.data,id:old.document_id,revision:old.revision};

@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS ds_district_stock_moves(
  document_id UUID NOT NULL,line_no INTEGER NOT NULL,product_id UUID NOT NULL REFERENCES inventory_products(id),
  lot TEXT NOT NULL,expiry DATE NOT NULL,quantity NUMERIC(14,3) NOT NULL,buy_price NUMERIC(14,2) NOT NULL,sale_price NUMERIC(14,2) NOT NULL,
  source_kind TEXT NOT NULL,source_ref TEXT NOT NULL,unit TEXT NOT NULL,recorded TIMESTAMPTZ NOT NULL DEFAULT now(),PRIMARY KEY(document_id,line_no));
+ALTER TABLE ds_district_stock_moves ADD COLUMN IF NOT EXISTS fiscal_day date;
 CREATE INDEX IF NOT EXISTS ds_district_stock_product ON ds_district_stock_moves(product_id,lot,expiry);
 CREATE TABLE IF NOT EXISTS ds_supplier_product_codes(code TEXT NOT NULL,program_id BIGINT NOT NULL,product_id UUID NOT NULL REFERENCES inventory_products(id),PRIMARY KEY(code,program_id));
 CREATE TABLE IF NOT EXISTS ds_billing_audit(id BIGSERIAL PRIMARY KEY,document_id TEXT NOT NULL,actor BIGINT NOT NULL,action TEXT NOT NULL,data JSONB NOT NULL,recorded TIMESTAMPTZ NOT NULL DEFAULT now());
@@ -27,7 +28,7 @@ REVOKE ALL ON ds_billing_documents,ds_district_stock_moves,ds_supplier_product_c
 `;
 const preparations=new WeakMap();
 async function ensure(db){await db.query(schema)}
-function initialize(pool,prepare){if(!preparations.has(pool)){const pending=Promise.resolve().then(prepare).then(()=>pool.query(require('./district-accounting').schema)).then(()=>ensure(pool)).then(()=>pool.query(require('./npsp').schema)).catch(e=>{preparations.delete(pool);throw e});preparations.set(pool,pending)}return preparations.get(pool)}
+function initialize(pool,prepare){if(process.env.ARCHIVE_READ_ONLY==='1')return Promise.resolve().then(prepare);if(!preparations.has(pool)){const pending=Promise.resolve().then(prepare).then(()=>pool.query(require('./district-accounting').schema)).then(()=>ensure(pool)).then(()=>pool.query(require('./npsp').schema)).then(()=>pool.query(require('./billing-attachments').schema)).then(()=>pool.query(require('./fiscal-archive').schema)).catch(e=>{preparations.delete(pool);throw e});preparations.set(pool,pending)}return preparations.get(pool)}
 async function audit(db,id,actor,action,data){await db.query('INSERT INTO ds_billing_audit(document_id,actor,action,data) VALUES($1,$2,$3,$4)',[id,actor,action,JSON.stringify(data)])}
 function supplier(input){
  const bl=text(input.bl,60).toUpperCase(),fac=text(input.fac,60).toUpperCase();
@@ -99,7 +100,7 @@ async function saveSupplierCatalog(db,invoice,docId,actor){
   const sale=l.prix_vente==null?Number(product.unit_price_fcfa):l.prix_vente;
   if(l.prix_vente!=null)await db.query('UPDATE inventory_products SET unit_price_fcfa=$2,updated_by=$3,updated_at=now() WHERE id=$1',[product.id,sale,actor]);
   const quantity=qty((Math.round(l.quantite*l.facteur*1000)/1000).toFixed(3)),purchase=round(l.prix_achat*(1-(invoice.remise||0)/100)/l.facteur);
-  if(invoice.received)await db.query(`INSERT INTO ds_district_stock_moves(document_id,line_no,product_id,lot,expiry,quantity,buy_price,sale_price,source_kind,source_ref,unit) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'NPSP',$9,$10)`,[docId,i,product.id,l.lot,l.peremption,quantity,purchase,sale,invoice.bl,unit||l.unite]);
+  if(invoice.received)await db.query(`INSERT INTO ds_district_stock_moves(document_id,line_no,product_id,lot,expiry,quantity,buy_price,sale_price,source_kind,source_ref,unit,fiscal_day) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'NPSP',$9,$10,$11)`,[docId,i,product.id,l.lot,l.peremption,quantity,purchase,sale,invoice.bl,unit||l.unite,invoice.date_bl]);
   result.push({...l,product_id:product.id,quantity_stock:quantity,unit_stock:unit||l.unite,buy_price_stock:purchase,prix_vente:sale});
  }
  return result;

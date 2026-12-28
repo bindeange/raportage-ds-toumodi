@@ -6,7 +6,7 @@ const { canonicalProgram, installCatalogImport } = require('./inventory-catalog'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function installInventoryApi(app, pool) {
-    const ready = pool.query(`
+    const ready = process.env.ARCHIVE_READ_ONLY==='1'?Promise.resolve():pool.query(`
         CREATE TABLE IF NOT EXISTS inventory_audit (
             event_id TEXT PRIMARY KEY, device_id UUID, authorized_by BIGINT NOT NULL,
             operator_name TEXT NOT NULL, claimed_operator TEXT, recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -622,6 +622,22 @@ function installInventoryApi(app, pool) {
         }catch(error){console.error('Inventory pull:',error.message);fail(res,'Récupération Neon impossible.',500);}
     });
 
+    // Small revision manifest: local replicas only fetch bodies whose revision changed.
+    app.get('/api/inventory/inventories/manifest', async(req,res)=>{
+        if(!authenticated(req,res))return;
+        const cursor=req.query.cursor||null;if(cursor&&!validId(cursor))return fail(res,'Curseur invalide.');
+        try{await ready;const scope=req.clinicalActor.role==='ADMIN'?null:String(req.clinicalActor.nom_entite||'');if(scope==='')return fail(res,'Structure introuvable.',403);
+            const rows=(await pool.query('SELECT id::text,sync_revision::text FROM inventories WHERE ($1::text IS NULL OR structure=$1) AND ($2::uuid IS NULL OR id>$2) ORDER BY id LIMIT 201',[scope,cursor])).rows;
+            res.set('Cache-Control','no-store').json({ok:true,inventories:rows.slice(0,200),next_cursor:rows.length>200?rows[199].id:null});
+        }catch(e){fail(res,'Versions des inventaires indisponibles.',500)}
+    });
+    app.get('/api/inventory/sync/status', async(req,res)=>{
+        if(!admin(req,res))return;
+        try{await ready;const hashes=[];for(const table of ['inventory_products','inventory_barcodes','inventory_product_lots','inventory_programs','inventory_settings']){
+            hashes.push((await pool.query(`SELECT md5(COALESCE(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text)::text,'[]')) AS hash FROM ${table} t`)).rows[0].hash);
+        }res.set('Cache-Control','no-store').json({ok:true,catalog_version:createHash('sha256').update(hashes.join(':')).digest('hex')});}catch(e){fail(res,'État de synchronisation indisponible.',500)}
+    });
+
     app.get('/api/inventory/inventories/:id', async (req, res) => {
         if (!authenticated(req, res)) return;
         if (!validId(req.params.id)) return fail(res, 'Identifiant invalide.');
@@ -759,6 +775,7 @@ function installInventoryApi(app, pool) {
             res.set('Cache-Control', 'no-store').json({ ok: true, inventory_id: item.id, lines: item.lines.length,sync_revision:savedHeader.rows[0].sync_revision });
         } catch (error) {
             await client.query('ROLLBACK').catch(() => {});
+            if(error.code==='P0001'&&error.message.startsWith('Exercice clôturé'))error.status=409;
             console.error('Inventory sync:', error.message);
             fail(res, error.status ? error.message : 'Synchronisation de l’inventaire impossible.', error.status || 500);
         } finally {

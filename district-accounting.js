@@ -44,7 +44,7 @@ function install(app,base,{pool,prepare,day}){
     }
     await db.query('COMMIT');return res.json({ok:true,added});
    }
-   const asOf=day(b.day);
+   const asOf=day(b.day);await require('./fiscal-archive').readable(db,asOf);
    const ops=(await db.query('SELECT id::text,day::text,kind,piece,label,amount,cancelled FROM ds_district_ops ORDER BY day,id')).rows;
    // Une remise Fournisseur historique est déjà une sortie de caisse.
    // Lorsqu’elle est rattachée à une pièce, seule cette pièce reste additionnée.
@@ -54,7 +54,7 @@ function install(app,base,{pool,prepare,day}){
      WHERE l.kind='PAYMENT' AND l.fund='MI' AND l.reversal IS NULL AND NOT EXISTS(SELECT 1 FROM ds_ledger r WHERE r.reversal=l.id) ORDER BY l.posted,l.id`)).rows;
    await db.query('COMMIT');
    res.json({ok:true,summary:summary(ops,cash,asOf),ops:ops.filter(o=>!o.cancelled),cash:cash.filter(c=>c.day<=asOf)});
-  }catch(e){
+  }catch(e){if(e.code==='P0001'&&e.message.startsWith('Exercice clôturé'))e.status=409;
    if(db)await db.query('ROLLBACK').catch(()=>{});
    if(!e.status)console.error('Comptabilité district',e.code,e.message);
    res.status(e.status||500).json({ok:false,error:e.status?e.message:'Service indisponible.'});

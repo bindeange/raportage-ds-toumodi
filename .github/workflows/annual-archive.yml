@@ -1,0 +1,54 @@
+name: Archives annuelles et PDF fournisseurs
+on:
+  pull_request:
+    paths: ['*billing*','fiscal-archive.js','*account*.js','inventory-api.js','server.js','clinical-api.js','inventaire/**','local-inventaire/**','tests/*archive*','tests/facturation*.cjs','.github/workflows/annual-archive.yml']
+  push:
+    branches: [inventaire-archives-annuelles]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  archive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: test_only
+          POSTGRES_DB: archive_unit
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 3s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGUSER: postgres
+      PGPASSWORD: test_only
+      PGDATABASE: archive_unit
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y postgresql-client-16 php-cli
+          echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
+      - run: php -l local-inventaire/inventory_neon.php
+      - run: node tests/fiscal-archive.cjs
+      - run: |
+          createdb archive_roundtrip
+          PGDATABASE=archive_roundtrip node tests/archive-roundtrip.cjs
+      - run: |
+          createdb billing_check
+          PGDATABASE=billing_check node tests/facturation.cjs
+          createdb accounts_check
+          PGDATABASE=accounts_check node tests/compta.cjs
+      - run: npm install --prefix "$RUNNER_TEMP/browser" --ignore-scripts --no-fund --no-audit playwright-core@1.55.1
+      - run: node "$RUNNER_TEMP/browser/node_modules/playwright-core/cli.js" install --with-deps chromium
+      - run: |
+          export NODE_PATH="$RUNNER_TEMP/browser/node_modules"
+          export CHROMIUM_PATH="$(node -p "require('playwright-core').chromium.executablePath()")"
+          node tests/facturation-ui.cjs

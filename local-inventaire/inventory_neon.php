@@ -70,12 +70,14 @@ function inventoryNeonSync(PDO $pdo, string $token): string {
     try {
         $context = inventoryNeonCall('clinical/context', null, $token);
         if (($context['user']['role'] ?? '') !== 'ADMIN') throw new RuntimeException('Compte administrateur requis.');
-        $cat = inventoryNeonCall('inventory/mobile/catalog/sync', ['barcodes'=>[], 'lots'=>[]], $token);
+        $version = inventoryNeonCall('inventory/sync/status', null, $token)['catalog_version'] ?? null;
+        $previous = inventoryNeonCatalogue($pdo);
+        $cat = $version && ($previous['version'] ?? null) === $version ? ['products'=>$previous['products']] : inventoryNeonCall('inventory/mobile/catalog/sync', ['barcodes'=>[], 'lots'=>[]], $token);
         $programs = inventoryNeonCall('inventory/programs', null, $token);
         if (!is_array($context['structures'] ?? null) || !is_array($cat['products'] ?? null) || !is_array($programs['programs'] ?? null)) throw new RuntimeException('Catalogue Neon incomplet.');
         $structures = $context['structures'];
         if (!in_array((string)$context['user']['id'], array_map(fn($s)=>(string)$s['id'], $structures), true)) $structures[] = $context['user'];
-        $snapshot = ['products'=>$cat['products'], 'structures'=>$structures, 'programs'=>$programs['programs']];
+        $snapshot = ['version'=>$version, 'products'=>$cat['products'], 'structures'=>$structures, 'programs'=>$programs['programs']];
         $stmt = $pdo->prepare('INSERT INTO inventaire_neon.catalogue(id,payload) VALUES(1,CAST(:p AS jsonb)) ON CONFLICT (id) DO UPDATE SET payload=EXCLUDED.payload,updated_at=now()');
         $stmt->execute(['p'=>json_encode($snapshot, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)]);
         $sent=0; $pending=0;
@@ -106,12 +108,18 @@ function inventoryNeonSync(PDO $pdo, string $token): string {
         $upsert=$pdo->prepare('INSERT INTO inventaire_neon.inventories(id,payload,revision) VALUES(:id,CAST(:p AS jsonb),:r)
           ON CONFLICT (id) DO UPDATE SET payload=EXCLUDED.payload,revision=EXCLUDED.revision,updated_at=now()
           WHERE inventaire_neon.inventories.revision<=EXCLUDED.revision');
+        $revision = $pdo->prepare('SELECT revision FROM inventaire_neon.inventories WHERE id=:id');
         do {
-            $r=inventoryNeonCall('inventory/inventories/pull?limit=25'.($cursor?'&cursor='.rawurlencode($cursor):''),null,$token);
+            $r=inventoryNeonCall('inventory/inventories/manifest?limit=200'.($cursor?'&cursor='.rawurlencode($cursor):''),null,$token);
             if (!is_array($r['inventories']??null) || !array_key_exists('next_cursor',$r) || ($cursor && $r['next_cursor']===$cursor)) throw new RuntimeException('Historique Neon incomplet.');
             $pdo->beginTransaction();
             try {
                 foreach($r['inventories'] as $i) {
+                    if (!isset($i['id'],$i['sync_revision'])) throw new RuntimeException('Version d’inventaire incomplète.');
+                    $revision->execute(['id'=>$i['id']]);
+                    if ((string)$revision->fetchColumn() === (string)$i['sync_revision']) continue;
+                    $detail=inventoryNeonCall('inventory/inventories/'.rawurlencode($i['id']),null,$token);
+                    $i=$detail['inventory']??[];
                     if (!isset($i['id'],$i['sync_revision']) || !is_array($i['lines']??null)) throw new RuntimeException('Inventaire reçu incomplet.');
                     $upsert->execute(['id'=>$i['id'],'r'=>$i['sync_revision'],'p'=>json_encode($i,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)]); $received++;
                 }

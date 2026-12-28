@@ -10,6 +10,7 @@ module.exports=function installClinical(app,pool,databaseUrl,legacyTables){
  const signingKey=crypto.createHash('sha256').update('clinical-session:'+(process.env.SESSION_SECRET||databaseUrl)).digest();let legacyPool;
  const fail=(message,status=400)=>Object.assign(new Error(message),{status});
  const ready=(async()=>{
+  if(process.env.ARCHIVE_READ_ONLY==='1'){legacyPool=pool;return;}
   await pool.query(`ALTER TABLE entites ADD COLUMN IF NOT EXISTS code_dhis2 text;
    CREATE TABLE IF NOT EXISTS clinical_reports(code_dhis2 text NOT NULL,mois integer NOT NULL,annee integer NOT NULL,rows_json jsonb NOT NULL DEFAULT '[]',summary_json jsonb,status text NOT NULL DEFAULT 'BROUILLON',revision integer NOT NULL DEFAULT 1,updated_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(code_dhis2,mois,annee));
    ALTER TABLE clinical_reports ADD COLUMN IF NOT EXISTS pnls_review jsonb;
@@ -21,7 +22,7 @@ module.exports=function installClinical(app,pool,databaseUrl,legacyTables){
   await pool.query(`DO $$ BEGIN CREATE ROLE ${role} LOGIN NOINHERIT; EXCEPTION WHEN duplicate_object THEN NULL; END $$; ALTER ROLE ${role} PASSWORD '${pw}'; GRANT USAGE ON SCHEMA public TO ${role};`);
   for(const table of legacyTables){if(['entites','parametres'].includes(table))continue;if(!(await pool.query('SELECT to_regclass($1) AS name',[table])).rows[0].name)continue;await pool.query(`GRANT SELECT ON TABLE public.${table} TO ${role}`);if(['rapports','rapport_stock_details','rapport_indicateurs'].includes(table)){await pool.query(`GRANT INSERT,UPDATE,DELETE ON TABLE public.${table} TO ${role}`);const q=await pool.query('SELECT pg_get_serial_sequence($1,$2) AS seq',[table,'id']);if(q.rows[0]?.seq)await pool.query(`GRANT USAGE,SELECT ON SEQUENCE ${q.rows[0].seq} TO ${role}`);}}
   await pool.query(`GRANT SELECT(id,nom_entite,login,role,code_structure,code_dhis2) ON entites TO ${role}; REVOKE ALL ON inventory_devices,clinical_reports,clinical_options,pnls_dhis2_links FROM PUBLIC,${role};`);
-  const url=new URL(databaseUrl);url.username=role;url.password=pw;legacyPool=new Pool({connectionString:url.toString(),ssl:{rejectUnauthorized:false}});
+  const url=new URL(databaseUrl);url.username=role;url.password=pw;legacyPool=new Pool({connectionString:url.toString(),ssl:process.env.DATABASE_SSL==='disable'?false:{rejectUnauthorized:false}});
  })();ready.catch(e=>console.error('Clinical initialization failed:',e.message));
  const allowed=s=>s&&s.role==='ADMIN'||s&&s.role==='USER'&&!/ICCM/i.test((s.nom_entite||'')+' '+(s.code_structure||''));
  const actorById=async id=>(await pool.query('SELECT id,nom_entite,role,code_structure,code_dhis2 FROM entites WHERE id=$1',[id])).rows[0];

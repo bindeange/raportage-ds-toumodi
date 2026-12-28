@@ -36,7 +36,9 @@ CREATE TABLE IF NOT EXISTS ds_valuations (
 );
 CREATE INDEX IF NOT EXISTS ds_valuations_entity ON ds_valuations(entity_id,inventory_day);
 REVOKE ALL ON ds_ledger,ds_valuations FROM PUBLIC;
-`+reconciliation.schema+finance.schema;
+`+reconciliation.schema+finance.schema+require('./fiscal-archive').schema+`
+ALTER TABLE ds_ledger ADD COLUMN IF NOT EXISTS carry_year integer;
+ALTER TABLE inventories ADD COLUMN IF NOT EXISTS archival_baseline boolean NOT NULL DEFAULT false;`;
 const error=(message,status=400)=>Object.assign(new Error(message),{status});
 const str=(v,n)=>{if(typeof v!=='string'||v.trim().length>n)throw error('Texte absent ou trop long.');return v.trim()};
 const identifier=v=>{if(!/^[1-9][0-9]{0,15}$/.test(String(v)))throw error('Identifiant incorrect.');return String(v)};
@@ -97,7 +99,7 @@ SELECT i.id::text,i.inventory_date::text AS day,i.agent,i.validated,i.updated_at
 function installAccounting(app,pool,inventoryReady){
  const base='/api/inventory/accounts';
  let init;
- const prepare=()=>init||(init=Promise.resolve(inventoryReady).then(()=>pool.query(schema)).catch(e=>{init=null;throw e}));
+ const prepare=()=>init||(init=Promise.resolve(inventoryReady).then(()=>process.env.ARCHIVE_READ_ONLY==='1'?undefined:pool.query(schema)).catch(e=>{init=null;throw e}));
  const wrap=(write,fn)=>async(req,res)=>{
   res.set('Cache-Control','no-store');
   let db;
@@ -113,11 +115,12 @@ function installAccounting(app,pool,inventoryReady){
    db=await pool.connect();
    await db.query(write?'BEGIN':'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
    if(write)await db.query('SELECT pg_advisory_xact_lock($1::bigint)',[id]);
+   if(!write)await require('./fiscal-archive').readable(db,input.from||input.day);
    const entities=(await db.query(`SELECT id::text,nom_entite AS name FROM entites e WHERE ${reconciliation.accountingEntity('e')} AND ($1::bigint IS NULL OR id=$1) ORDER BY nom_entite,id`,[id])).rows;
    if(id&&!entities.length)throw error('Compte comptable introuvable. Les ICCM ne disposent pas d’un compte indépendant ; consultez la structure de rattachement.',404);
    const result=await fn({db,admin,actor,id,entities,input});
    await db.query('COMMIT');res.json({ok:true,...result});
-  }catch(e){
+  }catch(e){if(e.code==='P0001'&&e.message.startsWith('Exercice clôturé'))e.status=409;
    if(db)await db.query('ROLLBACK').catch(()=>{});
    const duplicate=e.code==='23505';
    if(!e.status&&!duplicate)console.error('Comptabilité du district',e.code,e.message);
@@ -129,6 +132,8 @@ function installAccounting(app,pool,inventoryReady){
  require('./district-accounting').install(app,base,{pool,prepare,day});
  require('./npsp').install(app,base,{pool,prepare});
  require('./billing-api').install(app,{pool,prepare});
+ require('./billing-attachments').install(app,{pool,prepare});
+ require('./fiscal-archive').install(app,{pool,prepare});
  app.get(base,wrap(false,async({db,id,admin,entities,input})=>{
   if(!/^20\d{2}$/.test(input.year))throw error('Exercice invalide.');
   const start=input.year+'-01-01',end=(Number(input.year)+1)+'-01-01',params=[id,start,end];
@@ -243,4 +248,4 @@ function installAccounting(app,pool,inventoryReady){
    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,[id,i.id,i.day,i.agent,b.scope,i.physical,theory,i.mi,i.cmu,i.modified,actor.id,note]);
  }));
 }
-module.exports={installAccounting};
+module.exports={installAccounting,schema};
