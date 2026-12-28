@@ -37,6 +37,9 @@ function install(app,{pool,prepare}){
   let customer;
   if(entity){if(!/^[1-9]\d{0,15}$/.test(entity))throw C.fail('Structure requise.');customer=(await db.query("SELECT id::text,nom_entite AS name FROM entites WHERE id=$1 AND role='USER' AND nom_entite!~*'(^|[^[:alnum:]])ICCM([^[:alnum:]]|$)'",[entity])).rows[0];if(!customer)throw C.fail('ESPC introuvable.',404)}
   const normalized={id,kind,day,entity,payer:C.text(b.payer,100),collector:C.text(b.collector,100),memo:C.text(b.memo,250),external_reference:C.text(b.external_reference,100),fund:b.fund==='CMU'?'CMU':'MI',delivery:b.delivery===true,remittance:b.remittance?String(b.remittance):null};
+  // A payment may stand alone. This reference is descriptive, not an invoice allocation.
+  // Omit empty references to preserve request hashes for documents created by older clients.
+  if(kind!=='CLIENT_INVOICE'&&b.invoice_reference){const reference=C.text(b.invoice_reference,100);if(reference)normalized.invoice_reference=reference;}
   if(kind==='CLIENT_INVOICE'){
    if(!Array.isArray(b.lines)||!b.lines.length||b.lines.length>500)throw C.fail('Ajoutez au moins une ligne.');
    normalized.lines=b.lines.map(l=>{if(!C.uuid(l.product_id))throw C.fail('Choisissez un article du catalogue.');const quantity=C.qty(l.quantity),unit_price=C.money(l.unit_price);if(quantity<=0)throw C.fail('Quantité positive requise.');return {product_id:l.product_id,lot:C.text(l.lot,100),quantity,unit_price,barcode:C.text(l.barcode,300)}});
