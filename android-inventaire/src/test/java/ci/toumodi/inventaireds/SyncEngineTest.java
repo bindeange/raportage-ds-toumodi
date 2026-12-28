@@ -46,4 +46,17 @@ public class SyncEngineTest {
   engine.run(request,progress,auth(),p->saved.add(p.toString()));engine.run(request,progress,auth(),p->saved.add(p.toString()));
   assertEquals(1,ids.size());assertEquals(2,calls[0]);assertTrue(progress.has("receipt"));assertTrue(saved.get(0).contains("receivedAt"));
  }
+ @Test public void supplierPaymentRequiresArchiveAcknowledgmentAndAcceptsLinkedExistingDocument()throws Exception{
+  JSONObject request=new JSONObject().put("receipt",new JSONObject().put("id","new-local-receipt").put("kind","SUPPLIER_PAYMENT").put("source_id","pdf-sha").put("amount",300).put("day","2026-01-02"));
+  int[] calls={0};DistrictTransport transport=new DistrictTransport(){@Override public JSONObject post(String path,JSONObject body,String token)throws Exception{
+   assertEquals("inventory/billing/supplier-receipts",path);calls[0]++;
+   JSONObject result=new JSONObject().put("document",new JSONObject().put("id","existing-payment").put("number","VFN-DS-1").put("amount",300).put("day","2026-01-02"));
+   if(calls[0]>1)result.put("attachment",new JSONObject().put("id","archive-id").put("sha256","pdf-sha"));return result;
+  }};
+  JSONObject progress=new JSONObject();SyncEngine engine=new SyncEngine(transport);
+  try{engine.run(request,progress,auth(),p->{});fail("archive not confirmed");}catch(IOException expected){}
+  assertFalse(progress.has("receivedAt"));
+  engine.run(request,progress,auth(),p->{});engine.run(request,progress,auth(),p->{});
+  assertEquals(2,calls[0]);assertEquals("existing-payment",progress.getJSONObject("receipt").getString("id"));assertEquals("pdf-sha",progress.getJSONObject("attachment").getString("sha256"));
+ }
 }

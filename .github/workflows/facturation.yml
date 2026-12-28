@@ -41,6 +41,7 @@ jobs:
       - run: node tests/facturation.cjs
       - run: node tests/facturation-ui.cjs
       - run: node tests/inventaire-native-runtime.cjs
+      - run: node tests/inventaire-supplier-receipts.cjs
       - run: node tests/inventaire-bureau.cjs
       - run: node tests/inventaire-mobile.cjs
       - run: node tests/inventaire-collaboratif.cjs

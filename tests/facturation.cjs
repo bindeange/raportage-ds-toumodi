@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict'),{randomUUID}=require('node:crypto'),{Pool}=require('pg');
 const pool=new Pool(),routes={},app={get:(p,f)=>routes['GET '+p]=f,post:(p,f)=>routes['POST '+p]=f};
 const admin={id:'9',role:'ADMIN',nom_entite:'District test'};
-async function call(path,body={},status=200,options={}){let code=200,result;await routes[(options.method||'POST')+' /api/inventory/'+path]({clinicalActor:options.actor||admin,inventoryDevice:options.device,body,query:body},{set(){},status(n){code=n;return this},json(d){result=d}});if(status==null)return {code,...result};assert.equal(code,status,JSON.stringify(result));return result}
+async function call(path,body={},status=200,options={}){let code=200,result;await routes[(options.method||'POST')+' /api/inventory/'+path]({clinicalActor:options.actor||admin,inventoryDevice:options.device,body,query:body,params:options.params||{}},{set(){},status(n){code=n;return this},json(d){result=d}});if(status==null)return {code,...result};assert.equal(code,status,JSON.stringify(result));return result}
 const scalar=async sql=>Object.values((await pool.query(sql)).rows[0])[0];
 async function run(){
  await pool.query(`CREATE TABLE entites(id bigint PRIMARY KEY,nom_entite text,role text);INSERT INTO entites VALUES(1,'ESPC test','USER'),(2,'ICCM Test','USER'),(9,'District test','ADMIN');
@@ -51,6 +51,28 @@ async function run(){
  await call('accounts/npsp',{...supplier,id:randomUUID(),bl:'BL01-REC-2612-9000',date_bl:'2023-12-01'},400);
  const {summary}=require('../district-accounting');const ops=[{day:'2025-12-01',kind:'BL',amount:9999},{day:'2026-01-01',kind:'REPORT',amount:1000},{day:'2026-01-02',kind:'BL',amount:920},{day:'2026-01-03',kind:'VERSEMENT',amount:300},{day:'2026-01-04',kind:'AVOIR',amount:100}];
  assert.equal(summary(ops,[],'2026-01-31').rate,40);assert.equal(summary(ops,[],'2026-02-01').rate,20.83);assert.equal(summary(ops,[],'2026-02-01').balance,1520);
+ // Shared supplier PDF: archive and payment commit together, including duplicate receipts and existing manual payments.
+ const attachment=n=>{const bytes=Buffer.from('%PDF-1.4\nSynthetic test receipt '+n+'\n%%EOF\n');return {name:'Recu-test-'+n+'.pdf',sha256:require('node:crypto').createHash('sha256').update(bytes).digest('hex'),data:bytes.toString('base64')}};
+ const shared={id:randomUUID(),kind:'SUPPLIER_PAYMENT',day:'2026-01-20',amount:75,external_reference:'BANK-SHARED-TEST',collector:'NPSP',confirmed:true,payment_status:'COMPLETED',link_existing:true,attachment:attachment(1)};shared.source_id=shared.attachment.sha256;
+ const countBefore=+await scalar("SELECT count(*) FROM ds_district_ops WHERE kind='VERSEMENT'");
+ const imported=await call('billing/supplier-receipts',shared,200,{device:{id:'device-test',operator_name:'Alice'}});
+ assert.equal(imported.attachment.sha256,shared.source_id);assert.equal(+await scalar("SELECT count(*) FROM ds_district_ops WHERE kind='VERSEMENT'"),countBefore+1);
+ assert((await call('billing/supplier-receipts',shared)).already);
+ assert((await call('billing/supplier-receipts',{...shared,id:randomUUID()})).already);
+ await call('billing/supplier-receipts',{...shared,id:randomUUID(),amount:76},409);
+ await call('billing/supplier-receipts',{...shared,id:randomUUID(),payment_status:'PENDING'},400);
+ await call('billing/supplier-receipts',shared,403,{actor:{id:'1',role:'USER'}});
+ const secondFile=attachment(2),linked=await call('billing/supplier-receipts',{...shared,id:randomUUID(),attachment:secondFile,source_id:secondFile.sha256});
+ assert(linked.linked_existing);assert.equal(linked.document.id,imported.document.id);
+ const manualFile=attachment(3);assert((await call('billing/supplier-receipts',{...shared,id:randomUUID(),day:payment.day,amount:payment.amount,external_reference:payment.external_reference,attachment:manualFile,source_id:manualFile.sha256})).linked_existing);
+ assert.equal(+await scalar("SELECT count(*) FROM ds_district_ops WHERE kind='VERSEMENT'"),countBefore+1);
+ const downloaded=await call('billing/supplier-receipts/:id',{},200,{method:'GET',params:{id:imported.attachment.id}});assert.equal(downloaded.file.data,shared.attachment.data);
+ assert.equal((await call('billing/supplier-receipts',{document:imported.document.id},200,{method:'GET'})).files.length,2);
+ await pool.query("CREATE FUNCTION test_fail_pdf_archive() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.name='trigger-fail.pdf' THEN RAISE EXCEPTION 'test archive unavailable'; END IF; RETURN NEW; END $$; CREATE TRIGGER test_archive_failure BEFORE INSERT ON ds_supplier_receipt_files FOR EACH ROW EXECUTE FUNCTION test_fail_pdf_archive()");
+ const failedFile={...attachment(4),name:'trigger-fail.pdf'},failedId=randomUUID();
+ await call('billing/supplier-receipts',{...shared,id:failedId,external_reference:'BANK-ARCHIVE-FAIL',attachment:failedFile,source_id:failedFile.sha256},500);
+ assert.equal(+await scalar("SELECT count(*) FROM ds_district_ops WHERE kind='VERSEMENT'"),countBefore+1);assert.equal(+(await pool.query('SELECT count(*) FROM ds_billing_documents WHERE id=$1',[failedId])).rows[0].count,0);
+ console.log('PDF fournisseur : versement + archivage atomiques, appareil autorisé, paiements existants rattachés, doublons et échecs bloqués, original relu.');
  // API contract, no paid API call, no real financial documents in fixtures.
  const fetchOriginal=global.fetch;process.env.ANTHROPIC_API_KEY='test-key-never-saved';global.fetch=async(url,options)=>{assert.equal(url,'https://api.anthropic.com/v1/messages');const b=JSON.parse(options.body);assert.equal(b.messages[0].content[0].type,'document');return {ok:true,json:async()=>({content:[{type:'text',text:JSON.stringify({factures:[supplier,partial]})}]})}};
  const ai=await require('../npsp').read({type:'application/pdf',data:'dGVzdA=='});assert.equal(ai.factures.length,2);global.fetch=fetchOriginal;delete process.env.ANTHROPIC_API_KEY;

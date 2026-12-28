@@ -3,7 +3,7 @@ S.billingDocuments ||= [];
 const receiptEntities=()=>S.str.filter(s=>s.districtId&&S.districtStructureKeys?.includes(s.id)&&!/(^|\W)ICCM(\W|$)/i.test(s.nom)&&String(s.districtId)!==String((NativeRuntime.getAuth(U?.n)||neonSession)?.user?.id));
 function clientReceipts(){
  if(!U)return;NativeRuntime.applyResults();closeM();
- const rows=S.billingDocuments.filter(d=>d.user===U.n);
+ const rows=S.billingDocuments.filter(d=>d.user===U.n&&d.receipt.kind==='CLIENT_RECEIPT');
  modal('<h3>Reçus clients</h3><p>Le reçu enregistre un versement dans le compte de la structure. Hors connexion, il garde un identifiant provisoire unique.</p><button class=b onclick="newClientReceipt()">+ Créer un reçu client</button>'
  +rows.map(d=>'<div class=cd><b>'+esc(d.result?.number||'PROV-'+d.id)+'</b><span>'+esc(d.structure)+' · '+Number(d.receipt.amount).toLocaleString('fr-FR')+' FCFA</span><small>'+esc(NativeRuntime.status(d))+'</small>'+(d.syncError?'<small class=ex>'+esc(d.syncError)+'</small>':'')+'<button class="b alt" onclick="printClientReceipt('+arg(d.id)+')">Imprimer / réimprimer</button></div>').join('')+'<button class="b secondary" onclick="closeM()">Fermer</button>');
 }
@@ -37,7 +37,7 @@ function printClientReceipt(id){
 let receiptSyncBusy=false;
 async function syncClientReceipts(){
  if(NativeRuntime.enabled||receiptSyncBusy||!U||!navigator.onLine)return;const owner=U.n,auth=neonSession;if(auth?.user?.role!=='ADMIN'||auth.owner!==U)return;receiptSyncBusy=true;
- try{for(const d of S.billingDocuments.filter(d=>d.user===owner&&!d.result&&d.nativeStatus!=='CONFLICT')){
+ try{for(const d of S.billingDocuments.filter(d=>d.user===owner&&d.receipt.kind!=='SUPPLIER_PAYMENT'&&!d.result&&d.nativeStatus!=='CONFLICT')){
   try{const r=await districtAPI('inventory/billing/receipts',d.receipt,auth.token);if(U?.n!==owner)return;d.result=r.document;d.nativeStatus='RECEIVED';delete d.syncError;save()}
   catch(e){d.syncError=e.message;d.nativeStatus=e.status===409?'CONFLICT':e.status===401?'AUTH':'RETRY';save();break}
  }}finally{receiptSyncBusy=false}

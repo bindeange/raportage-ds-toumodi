@@ -14,7 +14,10 @@ public final class AndroidBridge {
  private interface Read {Object value()throws Exception;}
  private String response(Read read){try{return new JSONObject().put("ok",true).put("value",read.value()).toString();}catch(Exception e){return "{\"ok\":false,\"error\":"+JSONObject.quote(e.getMessage()==null?"Opération locale indisponible.":e.getMessage())+"}";}}
  @JavascriptInterface public void printReceipt(String text,int width){activity.runOnUiThread(()->activity.thermal.send(text,width));}
- @JavascriptInterface public String runtimeVersion(){return "5.3";}
+ @JavascriptInterface public String runtimeVersion(){return "5.4";}
+ @JavascriptInterface public String sharedReceipts(String owner){return response(()->activity.sharedReceipts.list(owner));}
+ @JavascriptInterface public String claimSharedReceipt(String owner,String id){return response(()->activity.sharedReceipts.claim(owner,id));}
+ @JavascriptInterface public String openSharedReceipt(String owner,String id){return response(()->{java.io.File file=activity.sharedReceipts.file(owner,id);android.net.Uri uri=androidx.core.content.FileProvider.getUriForFile(activity,activity.getPackageName()+".receipts",file);activity.runOnUiThread(()->{try{activity.startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/pdf").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));}catch(android.content.ActivityNotFoundException failure){activity.note("Installez un lecteur PDF pour ouvrir le justificatif.");}});return true;});}
  @JavascriptInterface public String contentFingerprint(String text){try{if(text.length()>StateStore.MAX)throw new IllegalArgumentException();byte[] hash=java.security.MessageDigest.getInstance("SHA-256").digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));StringBuilder result=new StringBuilder(64);for(byte value:hash)result.append(String.format(java.util.Locale.ROOT,"%02x",value&255));return result.toString();}catch(Exception failure){throw new IllegalArgumentException("Impossible de vérifier la transmission.");}}
  @JavascriptInterface public boolean isPilot(){return activity.getPackageName().endsWith(".pilot");}
  @JavascriptInterface public String loadState(){return response(()->activity.stateStore.load());}

@@ -26,10 +26,11 @@ function install(app,{pool,prepare}){
   const rows=(await db.query('SELECT id::text,kind,entity_id::text,day::text,number,amount,body,actor::text,created::text FROM ds_billing_documents ORDER BY created DESC LIMIT 500')).rows;
   return {documents:rows};
  }));
- const save=async(req,db,receiptOnly=false)=>{
+ const save=async(req,db,receiptOnly=false,supplierReceipt=false)=>{
   const b=req.body||{},id=b.id,kind=b.kind;
   if(!C.uuid(id)||!['CLIENT_INVOICE','CLIENT_RECEIPT','SUPPLIER_PAYMENT'].includes(kind))throw C.fail('Type de document ou identifiant invalide.');
-  if((receiptOnly||req.inventoryDevice)&&kind!=='CLIENT_RECEIPT')throw C.fail('Cet appareil peut seulement transmettre des reçus clients.',403);
+  if((receiptOnly||req.inventoryDevice&&!supplierReceipt)&&kind!=='CLIENT_RECEIPT')throw C.fail('Cet appareil peut seulement transmettre des reçus clients.',403);
+  if(supplierReceipt&&kind!=='SUPPLIER_PAYMENT')throw C.fail('Versement fournisseur requis.');
   const day=C.date(b.day),entity=kind==='SUPPLIER_PAYMENT'?null:String(b.entity||'');
   if(kind!=='SUPPLIER_PAYMENT'&&!entity)throw C.fail('Choisissez une structure.');
   if(b.remittance&&!/^[1-9]\d{0,15}$/.test(String(b.remittance)))throw C.fail('Remise fournisseur invalide.');
@@ -86,5 +87,6 @@ function install(app,{pool,prepare}){
  };
  app.post(base+'/documents',run(true,(req,db)=>save(req,db)));
  app.post(base+'/receipts',run(true,(req,db)=>save(req,db,true)));
+ require('./billing-supplier-receipts').install(app,{run,save});
 }
 module.exports={install};
