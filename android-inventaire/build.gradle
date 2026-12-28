@@ -20,6 +20,7 @@ android {
  testOptions {
   unitTests.includeAndroidResources = true
   unitTests.all {
+   testLogging.exceptionFormat = 'full'
    systemProperty 'robolectric.dependency.repo.url','https://repo.maven.apache.org/maven2'
    ['javax.net.ssl.trustStore','javax.net.ssl.trustStorePassword','http.proxyHost','http.proxyPort','https.proxyHost','https.proxyPort'].each { key -> if(System.getProperty(key))systemProperty key,System.getProperty(key) }
   }

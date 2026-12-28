@@ -27,3 +27,16 @@ assert.equal(jobs.filter(j=>j.key==='receipt:receipt-test').length,1);const rece
 Object.assign(receiptJob,{status:'RECEIVED',receivedAt:2000,progress:{receipt:{id:'receipt-test',number:'REC-DS-0000001'},receivedAt:2000}});vm.runInContext('NativeRuntime.applyResults();save()',ctx);assert.equal(native.billingDocuments[0].result.number,'REC-DS-0000001');
 reject=true;assert.throws(()=>vm.runInContext("S.billingDocuments.push({id:'receipt-fail',user:'Alice',receipt:{id:'receipt-fail'}});save()",ctx),/disk full/);assert.equal(vm.runInContext("S.billingDocuments.find(d=>d.id==='receipt-fail').nativeQueuedFingerprint",ctx),undefined);assert.equal(native.billingDocuments.length,1);
 console.log('Reçus Android : file distincte, propriétaire, rejeu stable, accusé serveur conservé et échec local vérifiés.');
+
+reject=false;
+bridge.sharedReceipts=()=>reply([{id:'a'.repeat(64),name:'recu-test.pdf',text:'NPSP\nDate : 20/01/2026\nMontant : 300 FCFA\nReference : BANK-PDF-1\nTransaction reussie',created:1}]);
+bridge.claimSharedReceipt=(owner,id)=>reply({id,name:'recu-test.pdf',text:'NPSP\nDate : 20/01/2026\nMontant : 300 FCFA\nReference : BANK-PDF-1\nTransaction reussie'});
+vm.runInContext("stockSheet=html=>{window.lastReceiptSheet=html};reviewSupplierReceipt('a'.repeat(64));",ctx);
+assert.match(ctx.window.lastReceiptSheet,/Vérifier le versement/);assert.equal(jobs.filter(j=>j.receipt?.kind==='SUPPLIER_PAYMENT').length,0,'Receiving or reviewing a PDF does not book a payment');
+for(const [name,value] of Object.entries({'supplier-amount':'300','supplier-day':'2026-01-20','supplier-reference':'BANK-PDF-1','supplier-beneficiary':'NPSP','supplier-currency':'XOF','supplier-status':'PENDING','supplier-method':'VIREMENT','supplier-invoice':'FAC-TEST','supplier-memo':''}))element('#'+name).value=value;
+element('#supplier-confirm').checked=true;
+vm.runInContext("validateSupplierReceipt('a'.repeat(64))",ctx);assert.match(element('#supplier-error').textContent,/paiement réussi/);assert.equal(jobs.filter(j=>j.receipt?.kind==='SUPPLIER_PAYMENT').length,0);
+element('#supplier-status').value='COMPLETED';vm.runInContext("validateSupplierReceipt('a'.repeat(64))",ctx);
+assert.equal(jobs.filter(j=>j.receipt?.kind==='SUPPLIER_PAYMENT').length,1);const supplierJob=jobs.find(j=>j.receipt?.kind==='SUPPLIER_PAYMENT');assert.equal(supplierJob.receipt.source_id,'a'.repeat(64));assert.equal(supplierJob.owner,'Alice');assert.equal(supplierJob.receipt.attachment,undefined,'PDF bytes stay in native storage, outside state backups');
+vm.runInContext("validateSupplierReceipt('a'.repeat(64))",ctx);assert.equal(jobs.filter(j=>j.receipt?.kind==='SUPPLIER_PAYMENT').length,1);
+console.log('Partage PDF : examen sans écriture, paiement en attente refusé, validation explicite et file persistante sans doublon vérifiés.');

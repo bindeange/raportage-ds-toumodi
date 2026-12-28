@@ -29,7 +29,7 @@ public class SharedReceiptStoreTest {
    public Cursor query(Uri u,String[] p,String s,String[] a,String o){MatrixCursor c=new MatrixCursor(new String[]{OpenableColumns.DISPLAY_NAME});c.addRow(new String[]{"Recu-test.pdf"});return c;}
    public Uri insert(Uri u,ContentValues v){throw new UnsupportedOperationException();}public int delete(Uri u,String s,String[] a){return 0;}public int update(Uri u,ContentValues v,String s,String[] a){return 0;}
    @Override public ParcelFileDescriptor openFile(Uri u,String mode)throws FileNotFoundException{return ParcelFileDescriptor.open(source,ParcelFileDescriptor.MODE_READ_ONLY);}
-  };ShadowContentResolver.registerProviderInternal("receipt-fixture",provider);
+  };android.content.pm.ProviderInfo info=new android.content.pm.ProviderInfo();info.authority="receipt-fixture";info.exported=true;provider.attachInfo(context,info);ShadowContentResolver.registerProviderInternal("receipt-fixture",provider);
  }
  @Test public void sharedFileSurvivesSenderRemovalAndKeepsOwnerAndOriginalBytes()throws Exception{
   SharedReceiptStore store=new SharedReceiptStore(context,file->"NPSP Montant 300 FCFA");JSONObject entry=store.receive(uri);String id=entry.getString("id");
