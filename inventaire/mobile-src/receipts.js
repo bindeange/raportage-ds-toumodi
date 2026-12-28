@@ -42,4 +42,3 @@ async function syncClientReceipts(){
   catch(e){d.syncError=e.message;d.nativeStatus=e.status===409?'CONFLICT':e.status===401?'AUTH':'RETRY';save();break}
  }}finally{receiptSyncBusy=false}
 }
-if(typeof setInterval==='function')setInterval(()=>{if(U){if(NativeRuntime.enabled)NativeRuntime.applyResults();else void syncClientReceipts()}},15000);

@@ -126,6 +126,8 @@ public final class Main extends ComponentActivity {
    }
    public void onPermissionRequestCanceled(PermissionRequest r){if(camera==r)camera=null;}
   });
+  androidx.work.WorkManager.getInstance(this).getWorkInfosForUniqueWorkLiveData(SyncWorker.WORK_NAME).observe(this,work->web.evaluateJavascript("window.invNativeSyncChanged&&window.invNativeSyncChanged()",null));
+  lanClient.execute(()->SyncWorker.recover(getApplicationContext()));
   web.loadUrl(BASE+"index.html");
  }
  public void onRequestPermissionsResult(int id,String[] p,int[] g){

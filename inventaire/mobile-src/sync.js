@@ -23,15 +23,22 @@ function districtInventory(s,structure){
 function restoreDeviceAuth(){
  const auth=U&&(NativeRuntime.enabled?NativeRuntime.getAuth(U.n):S.deviceAuth[U.n]);neonSession=auth?{token:auth.token,user:auth.user,owner:U}:null;
 }
-async function automaticSync(){
+function hasPendingSync(){
+ return !!U&&(S.sess.some(s=>s.user===U.n&&s.val&&!s.oms&&s.lines.length&&(!s.sy||s.accountPending))
+  ||(S.billingDocuments||[]).some(d=>d.user===U.n&&!d.result&&d.nativeStatus!=='CONFLICT')
+  ||Object.keys(S.pendingArticles).length>0||Object.keys(S.pendingCodes).length>0||Object.keys(S.pendingLots).length>0
+  ||(S.audit||[]).some(e=>!e.sent&&e.by===U.n));
+}
+async function automaticSync(force=false){
  if(NativeRuntime.recovery())return;
  if(NativeRuntime.enabled){NativeRuntime.applyResults();if(U)save();}
  if(!U||!navigator.onLine||neonBusy)return;
+ if(!force&&!hasPendingSync())return;
  restoreDeviceAuth();if(!neonSession)return;
  try{await syncNeon(neonSession.token,neonSession.user);if(!document.querySelector('.md'))R()}
  catch(e){for(const s of S.sess.filter(s=>s.val&&(!s.sy||s.accountPending))){s.syncError=e.status===401?'Autorisation de l’appareil à renouveler.':e.message}save()}
 }
-async function syncAll(){return neonSession?automaticSync():districtCatalogueSync()}
+async function syncAll(){return neonSession?automaticSync(true):districtCatalogueSync()}
 /* Les prix du District sont prioritaires. Les lignes déjà comptées restent intactes. */
 function mergeDistrictProducts(products){
  let updated=0,added=0,conflicts=0;
@@ -213,12 +220,13 @@ async function syncNeon(token,user){
   }
   message+='\n'+p.created+' article(s) créé(s) · '+(NativeRuntime.enabled?'Transmissions prises en charge par Android.':sent+' inventaire(s) transmis.');
   try{await flushAudit(token)}catch(e){errors.push(e.message)}
+  try{await syncClientReceipts()}catch(e){errors.push(e.message)}
   try{message+='\n'+await pullNeonInventories(token)}catch(e){errors.push(e.message)}
   return message+(errors.length?'\nÀ vérifier / en attente :\n'+errors.join('\n'):'');
  }finally{neonBusy=false}
 }
 async function districtCatalogueSync(){
- if(neonSession?.owner===U)return automaticSync();
+ if(neonSession?.owner===U)return automaticSync(true);
  if(!navigator.onLine)return alert('Hors ligne. Les structures, programmes, articles, prix et lots téléchargés restent disponibles.');
  const owner=U;
  try{

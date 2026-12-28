@@ -48,7 +48,5 @@ function exportScannerTrials(){
  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(rows),'Essais DataMatrix');
  if(window.InventaireAndroid)InventaireAndroid.exportExcel(XLSX.write(wb,{bookType:'xlsx',type:'base64'}));else XLSX.writeFile(wb,'Essais-DataMatrix-Inventaire-DS.xlsx');
 }
-if(typeof window.addEventListener==='function'){
- window.addEventListener('focus',()=>{if(NativeRuntime.enabled&&U)try{NativeRuntime.applyResults()}catch{}});
- if(NativeRuntime.enabled)setInterval(()=>{if(U&&document.visibilityState==='visible')try{const modal=document.querySelector('.md');NativeRuntime.applyResults();if(!modal&&view==='h')R()}catch{}},15000);
-}
+window.invNativeSyncChanged=()=>{if(NativeRuntime.enabled&&U)try{NativeRuntime.applyResults();if(document.visibilityState==='visible'&&!document.querySelector('.md')&&view==='h')R()}catch{}};
+if(typeof window.addEventListener==='function')window.addEventListener('focus',window.invNativeSyncChanged);

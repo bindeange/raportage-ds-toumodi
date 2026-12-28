@@ -7,12 +7,18 @@ import org.json.*;
 import java.util.concurrent.TimeUnit;
 
 public final class SyncWorker extends Worker {
+ static final String WORK_NAME="inventory-outbox";
  public SyncWorker(@NonNull Context context,@NonNull WorkerParameters parameters){super(context,parameters);}
+ // Called off the UI thread at startup, including after an application upgrade.
+ public static void recover(Context context){
+  WorkManager.getInstance(context).cancelUniqueWork("inventory-outbox-recovery");
+  if(LocalDatabase.open(context).queries().next()!=null)schedule(context);
+ }
  public static void schedule(Context context){
   Constraints constraints=new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build();
-  OneTimeWorkRequest request=new OneTimeWorkRequest.Builder(SyncWorker.class).setConstraints(constraints).setBackoffCriteria(BackoffPolicy.EXPONENTIAL,30,TimeUnit.SECONDS).build();
-  WorkManager manager=WorkManager.getInstance(context);manager.enqueueUniqueWork("inventory-outbox",ExistingWorkPolicy.APPEND_OR_REPLACE,request);
-  manager.enqueueUniquePeriodicWork("inventory-outbox-recovery",ExistingPeriodicWorkPolicy.KEEP,new PeriodicWorkRequest.Builder(SyncWorker.class,15,TimeUnit.MINUTES).setConstraints(constraints).build());
+  OneTimeWorkRequest request=new OneTimeWorkRequest.Builder(SyncWorker.class).setConstraints(constraints).setBackoffCriteria(BackoffPolicy.EXPONENTIAL,5,TimeUnit.MINUTES).build();
+  WorkManager manager=WorkManager.getInstance(context);manager.cancelUniqueWork("inventory-outbox-recovery");
+  manager.enqueueUniqueWork(WORK_NAME,ExistingWorkPolicy.APPEND_OR_REPLACE,request);
  }
  @NonNull @Override public Result doWork(){
   LocalDatabase db=LocalDatabase.open(getApplicationContext());SecretStore secrets=new SecretStore(getApplicationContext());int processed=0;

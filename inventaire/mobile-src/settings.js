@@ -21,7 +21,6 @@ function delU(i){const u=S.users[i];if(u.n==U.n)return alert('Impossible de supp
 if(typeof window.addEventListener==='function'){
  window.addEventListener('online',()=>void automaticSync());
  window.addEventListener('focus',()=>void automaticSync());
- setInterval(()=>void automaticSync(),60000);
 }
 if(!NativeRuntime.recovery()&&recoverCountPrices())save();
 restoreDeviceAuth();if(NativeRuntime.enabled&&U&&!NativeRuntime.recovery()){NativeRuntime.applyResults();save()}if(neonSession)void automaticSync();
