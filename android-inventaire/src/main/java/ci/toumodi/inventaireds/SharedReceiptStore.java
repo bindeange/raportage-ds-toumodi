@@ -61,7 +61,7 @@ public final class SharedReceiptStore {
  }
  private String recognize(File file)throws Exception{
   StringBuilder text=new StringBuilder();TextRecognizer reader=TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
-  try(ParcelFileDescriptor fd=ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ);PdfRenderer pdf=new PdfRenderer(fd)){
+  try(ParcelFileDescriptor fd=ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY);PdfRenderer pdf=new PdfRenderer(fd)){
    if(pdf.getPageCount()>10)throw new IOException("Reçu de plus de dix pages.");
    for(int i=0;i<pdf.getPageCount();i++)try(PdfRenderer.Page page=pdf.openPage(i)){
     double scale=Math.min(3.0,2000.0/Math.max(page.getWidth(),page.getHeight()));
