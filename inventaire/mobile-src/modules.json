@@ -8,6 +8,7 @@
   "scanner.js",
   "sync.js",
   "msupply.js",
+  "msupply-flow.js",
   "catalogue.js",
   "professional.js",
   "receipts.js",

@@ -19,9 +19,9 @@ function saveLocalUser(index){
 function delU(i){const u=S.users[i];if(u.n==U.n)return alert('Impossible de supprimer votre propre compte');if(confirm('Supprimer '+u.n+' ?')){S.users.splice(i,1);save();R()}}
 
 if(typeof window.addEventListener==='function'){
- window.addEventListener('online',()=>void automaticSync());
+ window.addEventListener('online',()=>{void automaticSync();void resumeOms()});
  window.addEventListener('focus',()=>void automaticSync());
 }
 if(!NativeRuntime.recovery()&&recoverCountPrices())save();
-restoreDeviceAuth();if(NativeRuntime.enabled&&U&&!NativeRuntime.recovery()){NativeRuntime.applyResults();save()}if(neonSession)void automaticSync();
+restoreDeviceAuth();void resumeOms();if(NativeRuntime.enabled&&U&&!NativeRuntime.recovery()){NativeRuntime.applyResults();save()}if(neonSession)void automaticSync();
 R();if(!window.InventaireAndroid && 'serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
