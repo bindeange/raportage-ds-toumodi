@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const nodes={},store={},element=id=>nodes[id]??={value:'',insertAdjacentHTML(){},remove(){}};
-const ctx={window:{},navigator:{onLine:false},document:{getElementById:id=>element('#'+id),querySelector:element,querySelectorAll:()=>[]},localStorage:{getItem:k=>store[k]??null,setItem:(k,v)=>store[k]=v},sessionStorage:{getItem:()=>null,setItem(){}},crypto:require('node:crypto').webcrypto,structuredClone,console,alert:m=>{throw Error(m)},confirm:()=>true};
+const ctx={window:{},navigator:{onLine:false},document:{getElementById:id=>element('#'+id),querySelector:element,querySelectorAll:()=>[]},localStorage:{getItem:k=>store[k]??null,setItem:(k,v)=>store[k]=v},sessionStorage:{getItem:()=>null,setItem(){}},crypto:require('node:crypto').webcrypto,structuredClone,URL,setTimeout,clearTimeout,console,alert:m=>{throw Error(m)},confirm:()=>true};
 vm.createContext(ctx);vm.runInContext(fs.readFileSync('inventaire/mobile.html','utf8').split('<script>')[1].split('</script>')[0],ctx);
 vm.runInContext(`U={n:'Agent',r:'user'};S.cat={};S.sess=[];S.progs=['PNLP','CMU'];S.units=[];S.items={};S.pendingLots={};S.pendingCodes={};S.codeDetails={};S.bc={};S.oms={store:'STORE'};
  const item=(id,code)=>({id,code,name:'Article '+code,unitName:'UN'}),a=item('a','001'),b=item('b','002'),c=item('c','003'),d=item('d','004');
@@ -21,6 +21,13 @@ assert(ctx.proposals.proposals.some(p=>p.code==='LOT-ZERO'&&p.product_id==='dist
 assert(ctx.proposals.lotProposals.some(p=>p.product_id==='district-d'&&p.lot_number==='ZERO'));
 assert(JSON.parse(ctx.persisted).pendingCodes['LOT-ZERO']);
 (async()=>{
+ assert.equal(vm.runInContext("omsCloudConfig('https://ci-web.msupply.org/51D5E6E0858F994EAC2EA2BA9CF50574/distribution/outbound-shipment').store",ctx),'51D5E6E0858F994EAC2EA2BA9CF50574');
+ for(const url of ['https://ci-web.msupply.org.evil.test/51D5E6E0858F994EAC2EA2BA9CF50574','http://ci-web.msupply.org/51D5E6E0858F994EAC2EA2BA9CF50574','https://user:pass@ci-web.msupply.org/51D5E6E0858F994EAC2EA2BA9CF50574','https://ci-web.msupply.org/'])assert.throws(()=>vm.runInContext('omsCloudConfig('+JSON.stringify(url)+')',ctx));
+ vm.runInContext(`S.oms.mode='CLOUD';S.oms.token='fixture';globalThis.cloudRequests=[];window.InventaireAndroid={omsGraphql:(id,body,token)=>{cloudRequests.push({body:JSON.parse(body),token});window.invOmsResponse(id,200,JSON.stringify({data:{stocktakes:{totalCount:1}}}),'')}}`,ctx);
+ assert.equal((await vm.runInContext("gql('query{stocktakes{totalCount}}',{})",ctx)).stocktakes.totalCount,1);assert.equal(ctx.cloudRequests[0].token,'fixture');assert.equal(vm.runInContext('omsPending.size',ctx),0);
+ vm.runInContext(`window.InventaireAndroid.omsGraphql=(id)=>window.invOmsResponse(id,401,'{}','')`,ctx);await assert.rejects(()=>vm.runInContext("gql('query{me}',{})",ctx),/AUTH/);
+ vm.runInContext(`window.InventaireAndroid=undefined;delete S.oms.mode;S.oms.token=''`,ctx);
+
  vm.runInContext(`
  globalThis.requests=[];globalThis.header={id:'S1',status:'NEW',isLocked:false};globalThis.serverLines=new Map(lines.map(l=>[l.id,structuredClone(l)]));
  session.lines[3].omsJustification='Recomptage confirmé';session.lines[3].omsComment='Observation antérieure';session.lines[3].omsBase.comment='Observation antérieure';serverLines.get('l4').comment='Observation antérieure';

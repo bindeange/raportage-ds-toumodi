@@ -23,6 +23,7 @@ public final class Main extends ComponentActivity {
  WebView web;
  LocalCount localCount;
  final ExecutorService lanClient=Executors.newSingleThreadExecutor();
+ final ExecutorService omsClient=Executors.newSingleThreadExecutor();
  final ConcurrentHashMap<String,CompletableFuture<String>> lanReplies=new ConcurrentHashMap<>();
  void lanStop(){if(localCount!=null){localCount.close();localCount=null;}getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);}
  String lanHandle(String hostId,String raw)throws Exception{
@@ -60,7 +61,7 @@ public final class Main extends ComponentActivity {
  @Override protected void onResume(){super.onResume();if(appLock!=null)appLock.resume();}
  @Override public void onConfigurationChanged(android.content.res.Configuration config){super.onConfigurationChanged(config);if(scanner!=null)scanner.rotationChanged();}
  @Override public void onUserInteraction(){super.onUserInteraction();if(appLock!=null)appLock.touch();}
- @Override protected void onDestroy(){if(thermal!=null)thermal.close();if(scanner!=null)scanner.close();if(appLock!=null)appLock.close();lanStop();lanClient.shutdownNow();super.onDestroy();}
+ @Override protected void onDestroy(){if(thermal!=null)thermal.close();if(scanner!=null)scanner.close();if(appLock!=null)appLock.close();lanStop();lanClient.shutdownNow();omsClient.shutdownNow();super.onDestroy();}
  // Même origine HTTPS, cache privé de la dernière interface valide, puis version embarquée.
  // Les comptages restent dans le stockage WebView, indépendamment des mises à jour d'interface.
  boolean validPage(byte[] bytes){String html=new String(bytes,StandardCharsets.UTF_8);return html.contains("name=\"inventaire-app\"")&&html.contains("id=\"app\"")&&html.trim().endsWith("</html>");}
