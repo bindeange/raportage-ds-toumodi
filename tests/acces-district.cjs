@@ -39,14 +39,12 @@ async function main(){
  for(const kind of ['CLIENT_RECEIPT','SUPPLIER_PAYMENT','SUPPLIER_INVOICE','CLIENT_INVOICE']){
   await page.goto(url+kind);await page.waitForSelector('#editor');assert(!await page.isVisible('#access'));
  }
- await page.evaluate(async context=>{await BillingVault.unlock('legacy-test',{auth:{token:'demo-session'},context,documents:[],summary:null});BillingVault.lock()},context);
- await page.goto(url);await page.waitForSelector('#previous');await page.click('#previous');
- await page.fill('#local-code','legacy-test');await page.click('#unlock');await page.waitForSelector('#workspace');
+ await page.goto(url);await page.waitForSelector('#workspace');assert.equal(await page.locator('#local-code').count(),0);
  await page.click('#lock');await page.waitForSelector('#login');
  await page.evaluate(()=>sessionStorage.setItem('toumodi_inventory_auth',JSON.stringify({token:'expired',user:{role:'ADMIN'}})));
  await page.goto(url);await page.waitForFunction(()=>!document.querySelector('#login').disabled&&!sessionStorage.getItem('toumodi_inventory_auth'));
  assert(!await page.isVisible('#workspace'));assert.deepEqual(errors,[]);
- console.log('Connexion unique, création des quatre pièces, droits, session expirée et ancienne copie vérifiés.');
+ console.log('Connexion unique, création des quatre pièces, droits, session expirée et verrouillage vérifiés.');
  }catch(e){console.error(e);throw e}finally{await browser.close()}
 }
 main().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>pool.end());

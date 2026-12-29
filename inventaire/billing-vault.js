@@ -8,8 +8,8 @@ window.createBillingVault=(DB)=>{
  async function unlock(pass,initial){
   if(!crypto.subtle)throw Error('Ouvrez cette application en HTTPS.');
   const row=await read();
-  if(!row){if(!initial)throw Error('Connectez-vous une première fois avec Internet.');if(pass.length<8)throw Error('Choisissez un code local de 8 caractères au moins.');const salt=crypto.getRandomValues(new Uint8Array(16));owner=String(initial.context.user.id);key=await derive(pass,salt);revision=0;await write(initial,salt);return initial}
-  const candidate=await derive(pass,row.salt);let data;try{data=JSON.parse(dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:row.iv,additionalData:enc.encode('ds-billing-v1:'+row.owner)},candidate,row.bytes)))}catch{throw Error('Code local incorrect ou copie locale illisible. Aucune donnée effacée.')}
+  if(!row){if(!initial)throw Error('Connectez-vous une première fois avec Internet.');if(!pass||pass.length<32)throw Error('Stockage du compte non disponible.');const salt=crypto.getRandomValues(new Uint8Array(16));owner=String(initial.context.user.id);key=await derive(pass,salt);revision=0;await write(initial,salt);return initial}
+  const candidate=await derive(pass,row.salt);let data;try{data=JSON.parse(dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:row.iv,additionalData:enc.encode('ds-billing-v1:'+row.owner)},candidate,row.bytes)))}catch{throw Error('Copie du compte illisible. Aucune donnée effacée.')}
   if(initial&&String(initial.context.user.id)!==row.owner)throw Error('Cette copie locale appartient à un autre compte District.');
   key=candidate;owner=row.owner;revision=row.revision;if(initial){data.auth=initial.auth;data.context=initial.context;await write(data)}return data;
  }
@@ -23,4 +23,4 @@ window.createBillingVault=(DB)=>{
  }
  return {exists:async()=>!!await read(),unlock,write,lock:()=>{key=null;owner=null;revision=0}};
 };
-window.BillingVault=window.createBillingVault('ds-billing-v1');
+
