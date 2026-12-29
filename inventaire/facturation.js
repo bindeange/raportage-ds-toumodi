@@ -52,7 +52,30 @@
  $('password').onkeydown=e=>{if(e.key==='Enter')$('login').click()};
  $('lock').onclick=()=>{if(current&&!confirm('Les changements non enregistrés seront perdus. Verrouiller ?'))return;generation++;data=null;current=null;vault.lock();sessionStorage.removeItem(sessionKey);$('password').value='';$('workspace').hidden=true;$('access').hidden=false;$('lock').hidden=true;$('editor').hidden=true;$('print-area').replaceChildren();msg('Session verrouillée.');location.reload();};
  const label=p=>`${p.name} · ${p.cip||''} · ${p.program_name||''} [${p.id}]`;
- const productFor=v=>data?.context.products.find(p=>p.id===v||label(p)===v);
+ // Même affectation que le contrôle des factures ESPC dans billing-api.js.
+ function allowedProduct(p){
+  if(current?.kind!=='CLIENT_INVOICE')return true;
+  const name=String(p.program_name||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+  return $('fund').value==='CMU'?name.includes('cmu'):$('fund').value==='MI'&&/^recouvrables?$/.test(name);
+ }
+ const productFor=v=>data?.context.products.find(p=>(p.id===v||label(p)===v)&&allowedProduct(p));
+ function updateCatalog(){
+  const available=data.context.products.filter(allowedProduct);
+  $('catalog-options').innerHTML=available.map(p=>`<option value="${esc(label(p))}"></option>`).join('');
+  const info=$('program-count');
+  info.hidden=current?.kind!=='CLIENT_INVOICE';
+  if(!info.hidden)info.textContent=$('fund').selectedOptions[0].textContent+' · '+available.length+' article'+(available.length>1?'s':'');
+ }
+ $('fund').addEventListener('change',()=>{
+  if(current?.kind!=='CLIENT_INVOICE'||current.fund===$('fund').value)return;
+  const rows=[...$('lines').rows].filter(tr=>!emptyRow(tr));
+  if(rows.length&&!confirm('Changer de programme retirera les articles déjà saisis sur cette facture. Continuer ?')){
+   $('fund').value=current.fund;checkLines();return;
+  }
+  current.fund=$('fund').value;$('search').value='';msg('');updateCatalog();
+  if(rows.length){$('lines').replaceChildren();addLine()}
+  checkLines();
+ });
  const navigation={view:'overview',kind:'CLIENT_RECEIPT',limit:50};
  const viewInfo={overview:['PILOTAGE','Vue d’ensemble','Les actions essentielles et vos derniers documents.'],clients:['ENCAISSEMENTS ET FACTURATION','Clients / ESPC','Retrouvez les reçus et les factures de vos structures.'],npsp:['ACHATS ET RÈGLEMENTS','NPSP','Suivez vos factures, bons de livraison et versements fournisseur.'],stock:['INVENTAIRE','Stocks du district','Lots reçus et sorties confirmées dans le module de facturation.']};
  const kindsFor=view=>view==='clients'?['CLIENT_RECEIPT','CLIENT_INVOICE']:view==='npsp'?['SUPPLIER_INVOICE','SUPPLIER_PAYMENT']:[];
@@ -118,6 +141,7 @@
    for(const d of docs.documents){const old=s.documents.find(x=>x.id===d.id);if(old&&old.status!=='SENT')continue;const row={id:d.id,kind:d.kind,status:'SENT',body:{...d.body,day:d.day},result:d};if(old)Object.assign(old,row);else s.documents.push(row)}
    for(const d of npsp.factures){if(!d.document_id)continue;const old=s.documents.find(x=>x.id===d.document_id);if(old&&old.status==='QUEUED')continue;const row={id:d.document_id,kind:'SUPPLIER_INVOICE',status:d.posted?'SENT':'DRAFT',body:{...d.data,day:d.data.date_fac||d.data.date_bl,id:d.document_id,revision:d.revision},stock_posted:d.stock_posted,reconciliation:d.reconciliation.status};if(old)Object.assign(old,row);else s.documents.push(row)}
   });
+  if(current&&data&&expected===generation)updateCatalog();
  }
  async function sync(){
   if(!data||syncing||!navigator.onLine)return;syncing=true;const expected=generation;
@@ -148,7 +172,7 @@
    if(key==='barcode_type')input.innerHTML='<option value="PRODUCT">DCI</option><option value="LOT">Lot</option>';
    else if(key==='product_id'){input.setAttribute('list','catalog-options');input.placeholder='Rechercher la DCI'}else if(key==='peremption')input.type='date';else if(/^(quantite|quantity|facteur|prix_achat|prix_vente|unit_price)$/.test(key)){input.type='number';input.step=/quant|facteur/.test(key)?'.001':'.01';input.min='0'}
    input.value=key==='product_id'?(productFor(value[key])?label(productFor(value[key])):''):value[key]??(key==='facteur'?1:key==='barcode_type'?'PRODUCT':'');target.append(input);
-   input.addEventListener('change',run(()=>{if(key==='product_id'){const p=productFor(input.value);if(!p)throw Error('Choisissez un article proposé dans la liste.');fillProduct(tr,p)}if(key==='barcode')scanCode(input.value,tr);checkLines()}));
+   input.addEventListener('change',run(()=>{if(key==='product_id'){const p=productFor(input.value);if(!p){if(current.kind==='CLIENT_INVOICE'){input.value='';put(tr,'lot','');put(tr,'unit_price','');checkLines()}throw Error('Choisissez un article proposé dans la liste.');}fillProduct(tr,p)}if(key==='barcode')scanCode(input.value,tr);checkLines()}));
   }
   const remove=document.createElement('button');remove.textContent='Retirer';remove.onclick=()=>{tr.remove();checkLines()};tr.insertCell().append(remove);$('lines').append(tr);checkLines();return tr;
  }
@@ -157,11 +181,13 @@
  function scanCode(raw,tr){
   const parsed=BillingBarcode.parse(raw);if(parsed.error)throw Error(parsed.error);if(parsed.legacyDay&&!confirm('Péremption mensuelle : utiliser le dernier jour du mois '+parsed.exp+' ?'))return;
   const keys=[parsed.code,parsed.lotCode,parsed.payload,raw].filter(Boolean),same=(a,b)=>a===b||/^\d+$/.test(a||'')&&/^\d+$/.test(b||'')&&a.replace(/^0+(?=\d)/,'')===b.replace(/^0+(?=\d)/,''),has=code=>keys.some(k=>same(k,code)),matches=data.context.products.filter(p=>has(p.cip)||(p.barcodes||[]).some(b=>has(b.code)));
-  if(matches.length>1)throw Error('Plusieurs DCI correspondent au code. Choisissez la DCI manuellement.');
-  tr||=freeRow();if(matches.length===1){fillProduct(tr,matches[0]);const quantityKey=current.kind==='SUPPLIER_INVOICE'?'quantite':'quantity';if(!tr.querySelector('[data-k="'+quantityKey+'"]').value)put(tr,quantityKey,1)}else if(current.kind==='CLIENT_INVOICE')throw Error('Code inconnu. Choisissez un article du catalogue.');
+  const eligible=matches.filter(allowedProduct);
+  if(current.kind==='CLIENT_INVOICE'&&!eligible.length)throw Error(matches.length?'Ce médicament ne relève pas du programme sélectionné.':'Code inconnu. Choisissez un article du catalogue.');
+  if(eligible.length>1)throw Error('Plusieurs DCI correspondent au code. Choisissez la DCI manuellement.');
+  tr||=freeRow();if(eligible.length===1){fillProduct(tr,eligible[0]);const quantityKey=current.kind==='SUPPLIER_INVOICE'?'quantite':'quantity';if(!tr.querySelector('[data-k="'+quantityKey+'"]').value)put(tr,quantityKey,1)}
   put(tr,'barcode',parsed.gs1?parsed.lotCode||parsed.code:raw);if(parsed.lot)put(tr,'lot',parsed.lot);if(parsed.exp)put(tr,'peremption',parsed.exp);put(tr,'barcode_type',parsed.lot?'LOT':'PRODUCT');
-  if(matches.length===1){const b=(matches[0].barcodes||[]).find(b=>has(b.code));if(b?.lot){if(parsed.lot&&parsed.lot!==b.lot)throw Error('Le lot du code diffère du lot enregistré.');put(tr,'lot',b.lot);if(b.expiry)put(tr,'peremption',b.expiry)}}
-  checkLines();if(!matches.length)msg('Nouveau code : associez la DCI, vérifiez le lot et le prix avant validation.');
+  if(eligible.length===1){const b=(eligible[0].barcodes||[]).find(b=>has(b.code));if(b?.lot){if(parsed.lot&&parsed.lot!==b.lot)throw Error('Le lot du code diffère du lot enregistré.');put(tr,'lot',b.lot);if(b.expiry)put(tr,'peremption',b.expiry)}}
+  checkLines();if(!eligible.length)msg('Nouveau code : associez la DCI, vérifiez le lot et le prix avant validation.');
  }
  function checkLines(){if(!current)return;const supplier=current.kind==='SUPPLIER_INVOICE',total=[...$('lines').rows].reduce((n,tr)=>{const l=rowValues(tr);return n+(Number(l[supplier?'quantite':'quantity'])||0)*(Number(l[supplier?'prix_achat':'unit_price'])||0)},0);$('line-total').textContent='Total des lignes : '+fmt(Math.round(total*100)/100)+(supplier&&Number(head('remise').value)!==8?' — ALERTE : remise NPSP de 8 % absente ou différente':'');renderPreview();}
  $('supplier-head').oninput=checkLines;$('lines').oninput=checkLines;
@@ -174,7 +200,7 @@
   $('collector-label').textContent=payment?'Bénéficiaire':'Collecteur';$('reference-label').textContent=payment?'Référence bancaire / reçu fournisseur':'Référence de transaction (facultatif)';$('memo-label').textContent=receipt||payment?'Objet du versement (facultatif)':supplier?'Observation / motif de l’écart':'Observations';$('invoice-reference').value=b.invoice_reference||'';$('entity').innerHTML='<option value="">Choisir une structure</option>'+data.context.entities.map(e=>`<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('');
   $('remittance').innerHTML='<option value="">Nouveau versement</option>'+(data.context.remittances||[]).map(r=>`<option value="${esc(r.id)}">${esc(r.day+' · '+r.reference+' · '+fmt(r.amount))}</option>`).join('');
   for(const k of ['entity','fund','payer','collector','amount'])$(k).value=b[k]??(k==='fund'?'MI':k==='collector'?(payment?'NPSP':data.context.user.name):'');$('reference').value=b.external_reference||'';$('remittance').value=b.remittance||'';$('day').value=b.day||today();$('memo').value=b.exception_reason||b.memo||'';$('received').checked=current.receiveMode||b.received!==false;$('delivery').checked=b.delivery===true;
-  $('catalog-options').innerHTML=data.context.products.map(p=>`<option value="${esc(label(p))}"></option>`).join('');
+  current.fund=$('fund').value;$('search').value='';updateCatalog();
   for(const [k] of HEAD)head(k).value=b[k]??(k==='remise'?8:k==='programme'?'Recouvrables':k==='date_bl'?today():'');
   $('line-table').dataset.kind=kind;$('line-head').innerHTML='<tr>'+(supplier?SUP.filter(([k])=>['product_id','lot','peremption','quantite','prix_achat','prix_vente'].includes(k)):CLI).map(([,t])=>'<th>'+esc(t)+'</th>').join('')+(supplier?'<th>Détails</th>':'')+'<th></th></tr>';$('lines').replaceChildren();if(supplier||invoice)(supplier?b.lignes:b.lines)?.forEach(addLine);if((supplier||invoice)&&!$('lines').rows.length)addLine();
   $('draft').hidden=current.receiveMode;$('validate').textContent=current.receiveMode?'Confirmer la réception des lots':'Valider le document';renderNavigation();$('editor').scrollIntoView({behavior:'smooth'});
@@ -193,7 +219,8 @@
   if(validate&&(!b.day||b.day>today()))throw Error('Date incorrecte ou future.');return b;
  }
  async function save(validate){
-  if(!current)return;const c={...current},body=collect(validate);if(validate&&!confirm('Confirmer ce document ? Il sera conservé et transmis sans modification automatique.'))return;
+  if(!current)return;if(current.kind==='CLIENT_INVOICE'&&[...$('lines').querySelectorAll('[data-k="product_id"]')].some(i=>i.value&&!productFor(i.value)))throw Error('Vérifiez les médicaments du programme sélectionné avant l’enregistrement.');
+  const c={...current},body=collect(validate);if(validate&&!confirm('Confirmer ce document ? Il sera conservé et transmis sans modification automatique.'))return;
   await mutate(s=>{const old=s.documents.find(d=>d.id===c.id);if(old&&old.status!=='DRAFT'&&!c.receiveMode)throw Error('Cette pièce est déjà en attente ou validée.');const row={id:c.id,kind:c.kind,body,status:validate?'QUEUED':'DRAFT',receiveMode:c.receiveMode};if(old)Object.assign(old,row);else s.documents.push(row)});
   current=null;$('editor').hidden=true;render();msg(validate?'Document enregistré sur cet appareil. Envoi automatique dès que possible.':'Brouillon enregistré sur cet appareil.');if(validate)void sync();if(titles[requestedKind]){edit({kind:requestedKind});requestedKind=null}
  }
