@@ -9,9 +9,11 @@ const omsPending=new Map();
 window.invOmsResponse=(id,status,body,error)=>{const job=omsPending.get(id);if(!job)return;clearTimeout(job.timer);omsPending.delete(id);if(error)job.reject(Error(error));else job.resolve({status,ok:status>=200&&status<300,json:async()=>JSON.parse(body)})};
 function omsNativeRequest(body){return new Promise((resolve,reject)=>{const id=guid(),timer=setTimeout(()=>{omsPending.delete(id);reject(Error('Délai mSupply dépassé. Le comptage reste conservé.'));},45000);omsPending.set(id,{resolve,reject,timer});try{window.InventaireAndroid.omsGraphql(id,body,S.oms.token||'')}catch(e){clearTimeout(timer);omsPending.delete(id);reject(Error('Connexion Android mSupply indisponible.'))}})}
 async function gql(q,v){
- const endpoint=omsEndpoint();if(!endpoint)throw Error('Configurez mSupply en ligne ou son relais local dans Paramètres.');
+ const endpoint=omsEndpoint(),connection=endpoint+'\0'+S.oms.store;if(!endpoint)throw Error('Configurez mSupply en ligne ou son relais local dans Paramètres.');
+ if(S.oms.mode==='CLOUD'&&window.InventaireAndroid&&typeof window.InventaireAndroid.omsGraphql!=='function')throw Error('Installez la version Android 5.5.1 pour la connexion mSupply en ligne.');
  const body=JSON.stringify({query:q,variables:v}),native=S.oms.mode==='CLOUD'&&typeof window.InventaireAndroid?.omsGraphql==='function';
  const r=native?await omsNativeRequest(body):await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json',...(S.oms.token?{Authorization:'Bearer '+S.oms.token}:{})},body});
+ if(connection!==omsEndpoint()+'\0'+S.oms.store)throw Error('La connexion mSupply a changé pendant la requête. Recommencez avec la connexion actuelle.');
  if(r.status===401)throw Error('AUTH');let j;try{j=await r.json()}catch{throw Error('Réponse mSupply non lisible (HTTP '+r.status+').');}
  if(j.errors?.length){const m=j.errors[0].message||'';if(/auth|unauthor|token/i.test(m))throw Error('AUTH');throw Error(m)}
  if(!r.ok)throw Error('HTTP '+r.status);if(!j.data)throw Error('Réponse mSupply incomplète.');return j.data;

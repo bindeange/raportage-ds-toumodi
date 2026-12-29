@@ -26,6 +26,7 @@ assert(JSON.parse(ctx.persisted).pendingCodes['LOT-ZERO']);
  vm.runInContext(`S.oms.mode='CLOUD';S.oms.token='fixture';globalThis.cloudRequests=[];window.InventaireAndroid={omsGraphql:(id,body,token)=>{cloudRequests.push({body:JSON.parse(body),token});window.invOmsResponse(id,200,JSON.stringify({data:{stocktakes:{totalCount:1}}}),'')}}`,ctx);
  assert.equal((await vm.runInContext("gql('query{stocktakes{totalCount}}',{})",ctx)).stocktakes.totalCount,1);assert.equal(ctx.cloudRequests[0].token,'fixture');assert.equal(vm.runInContext('omsPending.size',ctx),0);
  vm.runInContext(`window.InventaireAndroid.omsGraphql=(id)=>window.invOmsResponse(id,401,'{}','')`,ctx);await assert.rejects(()=>vm.runInContext("gql('query{me}',{})",ctx),/AUTH/);
+ vm.runInContext(`window.InventaireAndroid.omsGraphql=(id)=>{S.oms.store='OTHER';window.invOmsResponse(id,200,'{"data":{"authToken":{"token":"old-connection"}}}','')}`,ctx);await assert.rejects(()=>vm.runInContext("gql('query{me}',{})",ctx),/connexion mSupply a changé/);vm.runInContext("S.oms.store='STORE'",ctx);
  vm.runInContext(`window.InventaireAndroid=undefined;delete S.oms.mode;S.oms.token=''`,ctx);
 
  vm.runInContext(`
