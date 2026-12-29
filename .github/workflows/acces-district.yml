@@ -40,7 +40,7 @@ jobs:
         run: |
           base=https://raportage-ds-toumodi.onrender.com
           for n in {1..16}; do
-            if curl -fsSL --max-time 12 "$base/inventaire/facturation.html?create=CLIENT_INVOICE" -o page && grep -q 'facturation.js?v=compte1' page && curl -fsSL --max-time 12 "$base/inventaire/facturation.js?v=compte1" -o script && grep -q 'billing/account-storage' script; then
+            if curl -fsSL --max-time 12 "$base/inventaire/facturation.html?create=CLIENT_INVOICE" -o page && grep -q 'facturation.js?v=compte1' page && curl -fsSL --max-time 12 "$base/inventaire/facturation.js?v=compte1" -o script && grep -q 'billing/account-storage' script && grep -q 'program-count' page && grep -q 'function allowedProduct' script; then
               echo "Facturation par compte District en ligne"
               exit 0
             fi
