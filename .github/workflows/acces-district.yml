@@ -1,0 +1,49 @@
+name: Acces facturation par compte District
+on:
+  pull_request:
+    paths: ['inventaire/facturation*','inventaire/billing-vault.js','billing-api.js','billing-common.js','tests/acces-district.cjs','.github/workflows/acces-district.yml']
+  push:
+    branches: [main]
+    paths: ['inventaire/facturation*','inventaire/billing-vault.js','billing-api.js','billing-common.js','tests/acces-district.cjs','.github/workflows/acces-district.yml']
+permissions:
+  contents: read
+jobs:
+  verification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci_only
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 3s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: ci_only
+      PGDATABASE: postgres
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node --check inventaire/facturation.js && node --check inventaire/billing-vault.js
+      - run: npm install --prefix "$RUNNER_TEMP/check" --ignore-scripts --no-fund --no-audit pg@8.16.3 playwright-core@1.55.1
+      - run: NODE_PATH="$RUNNER_TEMP/check/node_modules" node tests/acces-district.cjs
+  render:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Vérifier la page publique
+        run: |
+          base=https://raportage-ds-toumodi.onrender.com
+          for n in {1..16}; do
+            if curl -fsSL --max-time 12 "$base/inventaire/facturation.html?create=CLIENT_INVOICE" -o page && grep -q 'facturation.js?v=compte1' page && curl -fsSL --max-time 12 "$base/inventaire/facturation.js?v=compte1" -o script && grep -q 'billing/account-storage' script; then
+              echo "Facturation par compte District en ligne"
+              exit 0
+            fi
+            sleep 10
+          done
+          exit 1

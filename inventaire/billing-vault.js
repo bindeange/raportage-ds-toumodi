@@ -1,15 +1,15 @@
 /* Financial offline store: encrypted data, local unlock, compare-and-swap writes. */
 'use strict';
-window.BillingVault=(()=>{
- const DB='ds-billing-v1',enc=new TextEncoder(),dec=new TextDecoder();let db,key,owner,revision=0;
+window.createBillingVault=(DB)=>{
+ const enc=new TextEncoder(),dec=new TextDecoder();let db,key,owner,revision=0;
  const open=()=>new Promise((resolve,reject)=>{if(db)return resolve(db);const r=indexedDB.open(DB,1);r.onupgradeneeded=()=>r.result.createObjectStore('vault');r.onsuccess=()=>{db=r.result;resolve(db)};r.onerror=()=>reject(Error('Stockage local indisponible.'))});
  const read=async()=>{await open();return new Promise((resolve,reject)=>{const r=db.transaction('vault').objectStore('vault').get('main');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(Error('Lecture locale impossible.'))})};
  const derive=async(pass,salt)=>crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:310000,hash:'SHA-256'},await crypto.subtle.importKey('raw',enc.encode(pass),'PBKDF2',false,['deriveKey']),{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
  async function unlock(pass,initial){
   if(!crypto.subtle)throw Error('Ouvrez cette application en HTTPS.');
   const row=await read();
-  if(!row){if(!initial)throw Error('Connectez-vous une première fois avec Internet.');if(pass.length<8)throw Error('Choisissez un code local de 8 caractères au moins.');const salt=crypto.getRandomValues(new Uint8Array(16));owner=String(initial.context.user.id);key=await derive(pass,salt);revision=0;await write(initial,salt);return initial}
-  const candidate=await derive(pass,row.salt);let data;try{data=JSON.parse(dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:row.iv,additionalData:enc.encode('ds-billing-v1:'+row.owner)},candidate,row.bytes)))}catch{throw Error('Code local incorrect ou copie locale illisible. Aucune donnée effacée.')}
+  if(!row){if(!initial)throw Error('Connectez-vous une première fois avec Internet.');if(!pass||pass.length<32)throw Error('Stockage du compte non disponible.');const salt=crypto.getRandomValues(new Uint8Array(16));owner=String(initial.context.user.id);key=await derive(pass,salt);revision=0;await write(initial,salt);return initial}
+  const candidate=await derive(pass,row.salt);let data;try{data=JSON.parse(dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:row.iv,additionalData:enc.encode('ds-billing-v1:'+row.owner)},candidate,row.bytes)))}catch{throw Error('Copie du compte illisible. Aucune donnée effacée.')}
   if(initial&&String(initial.context.user.id)!==row.owner)throw Error('Cette copie locale appartient à un autre compte District.');
   key=candidate;owner=row.owner;revision=row.revision;if(initial){data.auth=initial.auth;data.context=initial.context;await write(data)}return data;
  }
@@ -22,4 +22,5 @@ window.BillingVault=(()=>{
   });if(key===activeKey&&owner===activeOwner)revision=expected+1;
  }
  return {exists:async()=>!!await read(),unlock,write,lock:()=>{key=null;owner=null;revision=0}};
-})();
+};
+
