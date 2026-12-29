@@ -35,6 +35,7 @@ async function pushOms(s){
    const itemId=l.ii||S.cat[l.ic]?.omsId||S.items[l.ic]?.id;if(!itemId)throw Error('Article inconnu de mSupply : '+l.name);
    const target={countedNumberOfPacks:Number(l.q)/Number(l.ol?l.packSize||1:1),comment:omsComment(s,l),reasonOptionId:l.reasonOptionId||''};
    if(l.ol&&!found)throw Error('Ligne supprimée dans mSupply : '+l.name);
+   if(!found&&remote.some(row=>row.item.id===itemId&&String(row.batch||'')===String(l.lot||'')))throw Error('Ce lot existe déjà dans mSupply sous une autre ligne : '+l.name+'. Vérifiez le comptage pour éviter un doublon.');
    if(found){const base=l.omsBase||{countedNumberOfPacks:null,comment:'',note:'',reasonOptionId:''},now=omsLineVersion(found),sameTarget=now.countedNumberOfPacks===target.countedNumberOfPacks&&now.comment===target.comment&&now.reasonOptionId===target.reasonOptionId;
     if(found.item.id!==itemId||Number(found.packSize)!==Number(l.ol?l.packSize||1:1)||found.batch!==(l.lot||null)&&String(found.batch||'')!==String(l.lot||'')||l.ol&&Number(found.snapshotNumberOfPacks)!==Number(l.sn))throw Error('Lot ou stock théorique modifié dans mSupply : '+l.name);
     if(!sameTarget&&!omsSameVersion(now,base)&&!omsSameVersion(now,l.omsSent))throw Error('Comptage ou commentaire modifié dans mSupply : '+l.name+'. Vérifiez avant de poursuivre.');
@@ -51,10 +52,10 @@ async function pushOms(s){
   }
   const confirmed=await omsReadLines(s.oms.store,s.oms.id),confirmedById=new Map(confirmed.map(l=>[l.id,l]));
   for(const l of lines){const found=confirmedById.get(l.omsLineId),now=found&&omsLineVersion(found);if(!now||now.countedNumberOfPacks!==l.omsTarget.countedNumberOfPacks||now.comment!==l.omsTarget.comment||now.reasonOptionId!==l.omsTarget.reasonOptionId)throw Error('Comptage ou justification non confirmé : '+l.name)}
-  s.oms.transmissionStatus='SENT';s.oms.sentAt=new Date().toISOString();s.oms.remoteStatus=(await omsHeader(s)).status;delete s.oms.error;save();return {n,sk:[]};
+  s.oms.transmissionStatus='SENT';s.oms.sentAt=new Date().toISOString();s.oms.remoteStatus=(await omsHeader(s)).status;delete s.oms.error;save();return {n,total:lines.length,sk:[]};
  }catch(e){s.oms.error=e.message;save();throw e}finally{omsSending=false}
 }
-async function finish(s){if(!S.server){s.oms.error='Serveur mSupply non configuré. Comptage conservé sur cet appareil.';save();return alert(s.oms.error)}try{const r=await pushOms(s);alert('Comptage transmis à mSupply : '+r.n+' ligne(s) envoyée(s). La validation définitive doit être faite dans mSupply.')}catch(e){alert('Envoi mSupply en attente : '+e.message)}R()}
+async function finish(s){if(!S.server){s.oms.error='Serveur mSupply non configuré. Comptage conservé sur cet appareil.';save();return alert(s.oms.error)}try{const r=await pushOms(s);alert('Comptage transmis à mSupply : '+r.total+' ligne(s) confirmée(s), dont '+r.n+' envoyée(s) maintenant. La validation définitive doit être faite dans mSupply.')}catch(e){alert('Envoi mSupply en attente : '+e.message)}R()}
 async function syncOmsCurrent(){const s=SS();if(!s?.oms)return;try{if(s.val&&s.oms.transmissionStatus!=='SENT'&&!s.fin&&s.oms.remoteStatus!=='FINALISED')await finish(s);else{const h=await omsHeader(s);s.oms.remoteStatus=h.status;s.oms.finalisedAt=h.finalisedDatetime||null;delete s.oms.error;save();R();if(h.status==='NEW')alert('Inventaire encore en attente de validation dans mSupply.')}}catch(e){s.oms.error=e.message;save();R();alert('mSupply : '+e.message)}}
 let omsBackground=false;
 async function resumeOms(){if(!U||!navigator.onLine||!S.server||!S.oms.token||omsSending)return;for(const s of S.sess.filter(s=>s.user===U.n&&s.oms&&s.val&&!s.fin&&s.oms.remoteStatus!=='FINALISED'&&s.oms.transmissionStatus!=='SENT')){try{omsBackground=true;await pushOms(s)}catch{return}finally{omsBackground=false}}if(view==='s'&&SS()?.oms)R()}

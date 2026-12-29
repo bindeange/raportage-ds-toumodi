@@ -46,6 +46,7 @@ assert(JSON.parse(ctx.persisted).pendingCodes['LOT-ZERO']);
  await assert.rejects(()=>vm.runInContext('pushOms(session)',ctx),/Accusé perdu/);const stable=vm.runInContext('session.lines.at(-1).omsLineId',ctx),before=mutations().length;
  assert(stable);assert.equal(ctx.serverLines.get(stable).countedNumberOfPacks,3);
  await vm.runInContext('pushOms(session)',ctx);assert.equal(mutations().length,before);assert.equal(vm.runInContext('session.lines.at(-1).omsLineId',ctx),stable);
+ vm.runInContext(`session.lines.push({id:'collision',ic:'004',ii:'d',name:'Article 004',u:'UN',lot:'NEW-LOT',q:3,omsJustification:'Vérifié',reasonOptionId:'POS'})`,ctx);await assert.rejects(()=>vm.runInContext('pushOms(session)',ctx),/éviter un doublon/);assert.equal(mutations().length,before);vm.runInContext('session.lines.pop()',ctx);
  vm.runInContext(`serverLines.get('l4').comment='Correction depuis mSupply'`,ctx);await assert.rejects(()=>vm.runInContext('pushOms(session)',ctx),/modifié dans mSupply/);assert.equal(mutations().length,before);
  ctx.header.isLocked=true;await assert.rejects(()=>vm.runInContext('pushOms(session)',ctx),/contrôle/);ctx.header.isLocked=false;ctx.header.status='FINALISED';
  await assert.rejects(()=>vm.runInContext('pushOms(session)',ctx),/déjà validé/);assert.equal(mutations().length,before);
