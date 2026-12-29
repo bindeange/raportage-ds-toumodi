@@ -11,6 +11,14 @@ function install(app,{pool,prepare}){
    const result=await fn(req,db);await db.query('COMMIT');res.json({ok:true,...result});
   }catch(e){if(db)await db.query('ROLLBACK').catch(()=>{});if(!e.status)console.error('Facturation',e.code||e.name);res.status(e.status||(e.code==='23505'?409:500)).json({ok:false,error:e.status?e.message:e.code==='23505'?'Référence déjà utilisée. Actualisez pour vérifier.':'Facturation momentanément indisponible.'})}finally{db?.release()}
  };
+ // Clé indépendante pour les nouveaux brouillons de chaque administrateur.
+ app.post(base+'/account-storage',run(true,async(req,db)=>{
+  const actor=String(req.clinicalActor.id);
+  const secret=require('node:crypto').randomBytes(32).toString('base64');
+  await db.query('INSERT INTO ds_billing_account_storage(actor,secret) VALUES($1,$2) ON CONFLICT(actor) DO NOTHING',[actor,secret]);
+  const result=await db.query('SELECT secret FROM ds_billing_account_storage WHERE actor=$1',[actor]);
+  return {actor,secret:result.rows[0].secret};
+ }));
  app.get(base+'/context',run(false,async(req,db)=>{
   const entities=(await db.query("SELECT id::text,nom_entite AS name FROM entites WHERE role='USER' AND nom_entite!~*'(^|[^[:alnum:]])ICCM([^[:alnum:]]|$)' ORDER BY nom_entite")).rows;
   const products=(await db.query(`SELECT p.id::text,p.cip,p.name,p.unit,p.unit_price_fcfa,p.program_id::text,ip.name AS program_name,

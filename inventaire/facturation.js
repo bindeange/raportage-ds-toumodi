@@ -3,24 +3,59 @@
  const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),today=()=>new Date().toISOString().slice(0,10),fmt=n=>Number(n||0).toLocaleString('fr-FR')+' FCFA';
  const titles={CLIENT_INVOICE:'Facture client',SUPPLIER_INVOICE:'Facture / BL NPSP',CLIENT_RECEIPT:'Reçu client',SUPPLIER_PAYMENT:'Versement NPSP'};
  let requestedKind=new URLSearchParams(location.search).get('create');
+ const sessionKey='toumodi_inventory_auth';
+ let vault=BillingVault,opening=false,legacyExists=false;
  let data=null,current=null,syncing=false,serial=Promise.resolve(),generation=0,aiInvoices=[],statementId=crypto.randomUUID(),installer;
  const msg=(text,error=false)=>{$('message').textContent=text;$('message').className=error?'error':''};
  const run=fn=>async(...args)=>{try{return await fn(...args)}catch(e){msg(e.message||'Opération interrompue.',true)}};
- const mutate=fn=>{const expected=generation;const result=serial.catch(()=>{}).then(async()=>{if(!data||expected!==generation)throw Error('La copie locale est verrouillée.');const next=structuredClone(data);fn(next);await BillingVault.write(next);if(expected!==generation)throw Error('Session fermée.');data=next;render();return data});serial=result;return result};
+ const mutate=fn=>{const expected=generation;const result=serial.catch(()=>{}).then(async()=>{if(!data||expected!==generation)throw Error('La copie locale est verrouillée.');const next=structuredClone(data);fn(next);await vault.write(next);if(expected!==generation)throw Error('Session fermée.');data=next;render();return data});serial=result;return result};
  async function api(path,body,token=data?.auth?.token){
   if(!token)throw Object.assign(Error('Renouvelez la connexion du compte District.'),{status:401});
   const r=await fetch('/api/inventory/'+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,cache:'no-store'}),d=await r.json().catch(()=>({}));
   if(!r.ok||d.ok===false)throw Object.assign(Error(d.error||'Service indisponible.'),{status:r.status});return d;
  }
  async function accounts(){const r=await fetch('/api/clinical/bootstrap',{cache:'no-store'});if(!r.ok)return;const d=await r.json();$('account').innerHTML='<option value="">Choisir le compte District</option>'+(d.structures||[]).filter(x=>x.role==='ADMIN').map(x=>`<option value="${esc(x.id)}">${esc(x.nom_entite)}</option>`).join('')}
- async function enter(initial){
+ async function enter(initial,store,pass){
   if(current)throw Error('Fermez le document avant de changer de connexion.');
   const [initialView,initialKind]=location.hash.slice(1).split('/');if(viewInfo[initialView]){navigation.view=initialView;navigation.kind=kindsFor(initialView).includes(initialKind)?initialKind:kindsFor(initialView)[0]||navigation.kind;}
-  data=await BillingVault.unlock($('local-code').value,initial);generation++;$('local-code').value='';$('password').value='';$('unlock').disabled=false;$('access').hidden=true;$('workspace').hidden=false;$('lock').hidden=false;render();msg('Copie locale ouverte. Les documents en attente seront envoyés au retour du réseau.');void sync();if(titles[requestedKind]){edit({kind:requestedKind});requestedKind=null}
+  data=await store.unlock(pass,initial);vault=store;generation++;$('previous').hidden=!legacyExists||store===BillingVault;$('local-code').value='';$('password').value='';$('unlock').disabled=false;$('access').hidden=true;$('workspace').hidden=false;$('lock').hidden=false;render();msg(store===BillingVault?'Ancienne copie locale ouverte.':'Compte District connecté.');void sync();if(titles[requestedKind]){edit({kind:requestedKind});requestedKind=null}
  }
- $('login').onclick=run(async()=>{if(data)throw Error('Verrouillez la page avant de renouveler la connexion.');const id=Number($('account').value),password=$('password').value;if(!id||!password)throw Error('Choisissez le compte et saisissez son mot de passe.');const r=await fetch('/api/clinical/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,password})}),a=await r.json();if(!r.ok||a.user?.role!=='ADMIN'||!a.token)throw Error(a.error||'Compte District requis.');const context=await api('billing/context',null,a.token);await enter({auth:{token:a.token,user:a.user},context,documents:[],summary:null});});
- $('unlock').onclick=run(()=>enter());
- $('lock').onclick=()=>{if(current&&!confirm('Les changements non enregistrés seront perdus. Verrouiller ?'))return;generation++;data=null;current=null;BillingVault.lock();$('workspace').hidden=true;$('access').hidden=false;$('lock').hidden=true;$('editor').hidden=true;$('print-area').replaceChildren();msg('Copie locale verrouillée.');};
+ async function start(mode){
+  if(opening||data)return;
+  opening=true;$('login').disabled=$('unlock').disabled=true;
+  try{
+   const legacy=mode==='legacy';
+   let a;
+   if(mode==='session'){
+    try{a=JSON.parse(sessionStorage.getItem(sessionKey))}catch{}
+    if(!a?.token||a.user?.role!=='ADMIN')return;
+   }else if(!legacy||$('password').value){
+    const id=Number($('account').value),password=$('password').value;
+    if(!id||!password)throw Error('Choisissez le compte et saisissez son code d’accès.');
+    const r=await fetch('/api/clinical/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,password})});
+    a=await r.json();if(!r.ok||a.user?.role!=='ADMIN'||!a.token)throw Error(a.error||'Compte District requis.');
+   }
+   if(legacy&&!a)return await enter(undefined,BillingVault,$('local-code').value);
+   const context=await api('billing/context',null,a.token);
+   if(context.user?.role!=='ADMIN'||!context.user.id)throw Error('Compte District requis.');
+   const initial={auth:{token:a.token,user:a.user},context,documents:[],summary:null};
+   if(legacy)return await enter(initial,BillingVault,$('local-code').value);
+   const storage=await api('billing/account-storage',{},a.token);
+   if(String(context.user.id)!==String(storage.actor)||!storage.secret)throw Error('Stockage du compte indisponible.');
+   const personal=createBillingVault('ds-billing-account-v1-'+storage.actor);
+   await enter(initial,personal,storage.secret);
+   sessionStorage.setItem(sessionKey,JSON.stringify(initial.auth));
+  }catch(e){
+   if(mode==='session'&&[401,403].includes(e.status))sessionStorage.removeItem(sessionKey);
+   throw e;
+  }finally{opening=false;$('login').disabled=false;$('unlock').disabled=!legacyExists}
+ }
+ $('login').onclick=run(()=>start('account'));
+ $('password').onkeydown=e=>{if(e.key==='Enter')$('login').click()};
+ $('unlock').onclick=run(()=>start('legacy'));
+ let showPrevious=false;
+ $('previous').onclick=()=>{showPrevious=true;$('lock').click();showPrevious=false;if(!data){$('legacy').open=true;$('local-code').focus()}};
+ $('lock').onclick=()=>{if(current&&!confirm('Les changements non enregistrés seront perdus. Verrouiller ?'))return;generation++;data=null;current=null;vault.lock();sessionStorage.removeItem(sessionKey);$('legacy').open=false;$('password').value='';$('local-code').value='';$('workspace').hidden=true;$('access').hidden=false;$('lock').hidden=true;$('editor').hidden=true;$('print-area').replaceChildren();msg('Session verrouillée.');if(!showPrevious)location.reload();};
  const label=p=>`${p.name} · ${p.cip||''} · ${p.program_name||''} [${p.id}]`;
  const productFor=v=>data?.context.products.find(p=>p.id===v||label(p)===v);
  const navigation={view:'overview',kind:'CLIENT_RECEIPT',limit:50};
@@ -198,5 +233,9 @@
  $('statement-save').onclick=run(async()=>{if(!$('statement-confirm').checked)throw Error('Vérifiez puis confirmez le relevé.');const r=JSON.parse($('statement-json').value);const result=await api('accounts/npsp/statements',{...r,id:statementId,day:$('statement-day').value,confirmed:true});msg(result.added+' écriture(s) ajoutée(s), pièces déjà présentes conservées.');await sync()});
  $('export').onclick=()=>{if(!data)return;const file=new Blob([JSON.stringify({format:'Toumodi-facturation-export-v1',date:new Date().toISOString(),documents:data.documents},null,2)],{type:'application/json'}),url=URL.createObjectURL(file),a=document.createElement('a');a.href=url;a.download='Facturation-Toumodi-'+today()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);msg('Sauvegarde exportée sans mot de passe ni clé API. Conservez ce fichier dans un emplacement privé.');};
  addEventListener('beforeunload',e=>{if(current){e.preventDefault();e.returnValue=''}});addEventListener('beforeinstallprompt',e=>{e.preventDefault();installer=e;$('install').hidden=false});$('install').onclick=async()=>{await installer?.prompt();installer=null;$('install').hidden=true};
- if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>msg('Installation hors connexion indisponible. Vérifiez la connexion et rechargez la page.',true));accounts().catch(()=>{});BillingVault.exists().then(exists=>{$('online-login').open=!exists;$('unlock').disabled=!exists}).catch(e=>msg(e.message,true));
+ if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>msg('Installation hors connexion indisponible. Vérifiez la connexion et rechargez la page.',true));accounts().catch(()=>{});
+ BillingVault.exists().then(exists=>{
+  legacyExists=exists;$('legacy').hidden=!exists;$('previous').hidden=!exists||vault===BillingVault;
+ }).catch(()=>{}).finally(run(()=>start('session')));
+ addEventListener('pageshow',e=>{if(e.persisted&&data&&vault!==BillingVault){let a;try{a=JSON.parse(sessionStorage.getItem(sessionKey))}catch{}if(a?.token!==data.auth.token)location.reload()}});
 })();

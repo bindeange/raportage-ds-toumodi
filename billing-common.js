@@ -12,6 +12,8 @@ const lineTotal=(quantity,price)=>{const n=(BigInt(scaled(quantity,3))*BigInt(sc
 const canonical=v=>Array.isArray(v)?v.map(canonical):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
 const hash=v=>createHash('sha256').update(JSON.stringify(canonical(v))).digest('hex');
 const schema=`
+CREATE TABLE IF NOT EXISTS ds_billing_account_storage(actor BIGINT PRIMARY KEY,secret TEXT NOT NULL);
+REVOKE ALL ON ds_billing_account_storage FROM PUBLIC;
 CREATE TABLE IF NOT EXISTS ds_billing_documents(
  id UUID PRIMARY KEY,kind TEXT NOT NULL,entity_id BIGINT,day DATE NOT NULL,number TEXT UNIQUE NOT NULL,
  amount NUMERIC(14,2) NOT NULL,body JSONB NOT NULL,request_hash TEXT NOT NULL,actor BIGINT NOT NULL,created TIMESTAMPTZ NOT NULL DEFAULT now());

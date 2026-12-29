@@ -1,7 +1,7 @@
 /* Financial offline store: encrypted data, local unlock, compare-and-swap writes. */
 'use strict';
-window.BillingVault=(()=>{
- const DB='ds-billing-v1',enc=new TextEncoder(),dec=new TextDecoder();let db,key,owner,revision=0;
+window.createBillingVault=(DB)=>{
+ const enc=new TextEncoder(),dec=new TextDecoder();let db,key,owner,revision=0;
  const open=()=>new Promise((resolve,reject)=>{if(db)return resolve(db);const r=indexedDB.open(DB,1);r.onupgradeneeded=()=>r.result.createObjectStore('vault');r.onsuccess=()=>{db=r.result;resolve(db)};r.onerror=()=>reject(Error('Stockage local indisponible.'))});
  const read=async()=>{await open();return new Promise((resolve,reject)=>{const r=db.transaction('vault').objectStore('vault').get('main');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(Error('Lecture locale impossible.'))})};
  const derive=async(pass,salt)=>crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:310000,hash:'SHA-256'},await crypto.subtle.importKey('raw',enc.encode(pass),'PBKDF2',false,['deriveKey']),{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
@@ -22,4 +22,5 @@ window.BillingVault=(()=>{
   });if(key===activeKey&&owner===activeOwner)revision=expected+1;
  }
  return {exists:async()=>!!await read(),unlock,write,lock:()=>{key=null;owner=null;revision=0}};
-})();
+};
+window.BillingVault=window.createBillingVault('ds-billing-v1');
