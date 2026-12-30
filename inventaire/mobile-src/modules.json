@@ -8,9 +8,11 @@
   "scanner.js",
   "sync.js",
   "msupply.js",
+  "msupply-flow.js",
   "catalogue.js",
   "professional.js",
   "receipts.js",
   "supplier-receipts.js",
+  "app-update.js",
   "settings.js"
 ]

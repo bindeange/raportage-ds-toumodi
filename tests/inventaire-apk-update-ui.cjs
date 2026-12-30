@@ -1,0 +1,20 @@
+'use strict';
+const {chromium}=require('playwright-core'),assert=require('node:assert/strict');
+(async()=>{const browser=await chromium.launch({...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{channel:'chrome'}),headless:true,args:['--no-sandbox']});
+try{
+ const page=await browser.newPage({viewport:{width:390,height:844},serviceWorkers:'block'}),errors=[];page.on('pageerror',e=>errors.push(e.message));
+ let published={version:'5.6',versionCode:21,package:'ci.toumodi.inventaireds.unified'},fail=false,requests=0;
+ await page.addInitScript(()=>{window.updateOpens=0;window.InventaireAndroid={runtimeVersion:()=> '5.5.2',runtimeVersionCode:()=>20,runtimePackage:()=> 'ci.toumodi.inventaireds.unified',openApkDownload:()=>{window.updateOpens++}}});
+ await page.route('**/*',route=>{const u=new URL(route.request().url()),name=u.pathname.split('/').pop();if(name==='android-release.json'){requests++;assert.equal(route.request().headers().authorization,undefined);return fail?route.fulfill({status:503,body:'unavailable'}):route.fulfill({json:published,headers:{'Cache-Control':'no-store'}})}return ['mobile.html','xlsx.min.js','collaboratif.js'].includes(name)?route.fulfill({path:'inventaire/'+name}):route.fulfill({json:{ok:true,structures:[]}})});
+ await page.goto('https://raportage-ds-toumodi.onrender.com/inventaire/mobile.html');
+ await page.evaluate(()=>{U={n:'Agent',r:'user'};S.sess=[{id:'pending',user:'Agent',name:'En cours',prog:'PNLP',date:'2026-12-30',lines:[{id:'lot',ic:'001',q:12,lot:'LOT-A'}]}];window.stateBefore=JSON.stringify(S);view='h';R()});
+ await page.getByRole('button',{name:'Mettre à jour l’APK',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#apk-update-status').textContent.includes('Nouvelle version'));
+ assert.match(await page.getByRole('dialog').innerText(),/Version installée : 5.5.2/);assert.match(await page.getByRole('dialog').innerText(),/réservé à l’administrateur/);
+ const download=page.getByRole('button',{name:'Ouvrir le téléchargement administrateur',exact:true});await download.click();assert.equal(await page.evaluate(()=>window.updateOpens),1);assert.equal(await page.evaluate(()=>JSON.stringify(S)===window.stateBefore),true);
+ published={...published,version:'5.1',versionCode:14};await page.getByRole('button',{name:'Vérifier les mises à jour',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#apk-update-status').textContent.includes('plus récente'));assert.equal(await download.isVisible(),false);
+ fail=true;await page.getByRole('button',{name:'Vérifier les mises à jour',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#apk-update-status').textContent.includes('503'));assert.equal(await download.isVisible(),false);
+ fail=false;await page.context().setOffline(true);await page.getByRole('button',{name:'Vérifier les mises à jour',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#apk-update-status').textContent.includes('Internet'));assert.equal(await download.isVisible(),false);await page.context().setOffline(false);
+ await page.getByRole('button',{name:'Fermer',exact:true}).click();await page.evaluate(()=>{view='set';R()});assert.equal(await page.getByRole('button',{name:'Mettre à jour l’APK',exact:true}).count(),1);
+ assert.equal(await page.evaluate(()=>JSON.stringify(S)===window.stateBefore),true);assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));assert.deepEqual(errors,[]);assert(requests>=3);
+ console.log('Bouton APK : accueil et paramètres, versions, ouverture explicite, restriction administrateur, erreurs réseau et conservation intégrale des comptages vérifiés sur écran mobile.');
+}finally{await browser.close()}})().catch(e=>{console.error(e);process.exitCode=1});

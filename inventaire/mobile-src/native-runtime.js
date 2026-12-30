@@ -82,7 +82,7 @@ const NativeRuntime=(()=>{
    if(changed)save();return jobs;
   }finally{busy=false;}
  }
- function status(s){const names={QUEUED:'En attente d’envoi',SENDING:'Transmission en cours',RETRY:'En attente de réseau',RECEIVED:'Reçu par le District',REVIEW:'À confirmer par le District',CONFLICT:'Conflit à examiner',AUTH:'Autorisation à renouveler'};return names[s.nativeStatus]||(s.sy?'Reçu par le District':s.val?'En attente d’envoi':'Enregistré sur le téléphone');}
+ function status(s){if(s.oms)return omsStatus(s);const names={QUEUED:'En attente d’envoi',SENDING:'Transmission en cours',RETRY:'En attente de réseau',RECEIVED:'Reçu par le District',REVIEW:'À confirmer par le District',CONFLICT:'Conflit à examiner',AUTH:'Autorisation à renouveler'};return names[s.nativeStatus]||(s.sy?'Reçu par le District':s.val?'En attente d’envoi':'Enregistré sur le téléphone');}
  function recovery(){return issue||(health.recovery?'Une copie de secours a été retrouvée. Confirmez sa restauration avant de poursuivre.':'')}
  function restore(){if(!enabled)return;if(!confirm('Reprendre la dernière copie de secours ? La base actuelle sera conservée à part sur cet appareil.'))return;call('restoreSnapshot');location.reload();}
  const verify=state=>JSON.stringify(canonical(strip(state)))===JSON.stringify(canonical(strip(JSON.parse(call('loadState')))));

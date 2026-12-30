@@ -29,7 +29,7 @@ function scanInto(id){scan(raw=>{if(!raw)return;const input=$('#'+id);if(!input)
  })}
 
  /* Synchronisation serveur local */
-function scanSrv(){if(U.r!='admin'&&S.server){return syncAll()}scan(v=>{if(v&&/^https?:\/\//.test(v)){S.server=v.replace(/\/+$/,'');save();alert('Serveur mSupply : '+S.server)}else if(v)alert('QR non valide (URL attendue)')})}
+function scanSrv(){if(U.r!='admin'&&S.server){return syncAll()}scan(v=>{if(v&&/^https?:\/\//.test(v)){configureOmsProxy(v)}else if(v)alert('QR non valide (URL attendue)')})}
 
 window.nativeBarcodeCandidate=raw=>{
  const p=parseScan(raw);

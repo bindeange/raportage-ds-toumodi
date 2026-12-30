@@ -60,6 +60,8 @@ app.use('/inventaire', (req,res,next)=>{
  if(requested==='/telecharger-apk'||/\.apk(?:\/|$)/i.test(requested))return res.status(403).send('Téléchargement réservé à l’administration du rapportage.');
  next();
 });
+const androidRelease=require('./inventaire/android-release.json');
+app.get('/inventaire/android-release.json', (_req,res)=>res.set('Cache-Control','no-store').json(androidRelease));
 app.use('/inventaire', express.static(path.join(__dirname, 'inventaire'), { index: 'index.html' }));
 for(const asset of ['delivery-archive-ui.js','clinical-ui.js','clinical-fields.js','dashboard.js','portal.css','dispensation_summary.js','requisitions-ui.js','requisitions-filters.js',
     'stock-information-ui.js','inventory-admin.js','pnls-download.js','requisition-comparison.js','requisition-comparison-export.js','requisition-comparison.css'])app.get('/'+asset,(_req,res)=>res.sendFile(path.join(__dirname,asset)));
@@ -131,7 +133,7 @@ const clinical=require('./clinical-api')(app,pool,DATABASE_URL,Object.keys(NEON_
 require('./inventory-api').installInventoryApi(app, pool);
 app.get('/api/inventory/apk', (req,res)=>{
  if(req.clinicalActor?.role!=='ADMIN'||req.inventoryDevice)return res.status(403).json({ok:false,error:'Accès réservé à l’administration du rapportage.'});
- const file=req.query.caisse==='1'?'Caisse-DS-1.0.apk':'Inventaire-DS-5.1.apk';
+ const file=req.query.caisse==='1'?'Caisse-DS-1.0.apk':androidRelease.file;
  res.set('Cache-Control','no-store');res.download(path.join(__dirname,'inventaire','telechargements',file),file);
 });
 
