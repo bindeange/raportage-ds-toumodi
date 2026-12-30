@@ -5,7 +5,7 @@ cd "$root"
 node scripts/build-mobile.cjs --check
 ./gradlew --no-daemon :android-inventaire:assembleRelease
 candidate="$root/android-inventaire/build/outputs/apk/release/android-inventaire-release-unsigned.apk"
-target="$root/Inventaire-DS-5.5.1-unsigned.apk"
+target="$root/Inventaire-DS-5.5.2-unsigned.apk"
 cp "$candidate" "$target"
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 if [[ -n "$sdk" ]]; then
@@ -13,7 +13,7 @@ if [[ -n "$sdk" ]]; then
  cp "$bt/lib/apksigner.jar" "$root/apksigner.jar"
  if [[ -n ${INVENTAIRE_KEYSTORE:-} ]]; then
   : "${INVENTAIRE_KS_PASSWORD:?Mot de passe du keystore requis}"
-  target="$root/Inventaire-DS-5.5.1.apk"
+  target="$root/Inventaire-DS-5.5.2.apk"
   "$bt/apksigner" sign --ks "$INVENTAIRE_KEYSTORE" --ks-key-alias inventaire --ks-pass env:INVENTAIRE_KS_PASSWORD --out "$target" "$candidate"
   "$bt/apksigner" verify --verbose --print-certs "$target"
  fi

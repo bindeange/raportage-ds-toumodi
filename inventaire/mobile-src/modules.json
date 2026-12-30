@@ -13,5 +13,6 @@
   "professional.js",
   "receipts.js",
   "supplier-receipts.js",
+  "app-update.js",
   "settings.js"
 ]
