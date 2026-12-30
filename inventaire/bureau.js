@@ -25,7 +25,7 @@ window.login=run(async()=>{const id=Number($('account').value),password=$('passw
 window.logout=(silent)=>{window.clearInventoryFinance?.();closePhone(true);countDraft=null;countLoadedOwner='';clearCountLine();$('count-rows').textContent='';$('count-title').textContent='';$('count-value').textContent='';$('count-work').hidden=true;$('count-start').hidden=false;cancelImport();resetArticleEditor();tick++;auth=null;all=[];inventories=[];products=[];programs=[];for(const id of ['metrics','chart','recent','alerts','team','inv-body','detail-body','art-body','prog-body','who','syncstate'])$(id).textContent='';$('art-form').hidden=true;clearInv();sessionStorage.removeItem(AUTH_KEY);$('admin').hidden=true;$('login-card').hidden=false;if(silent!==true)msg('Déconnecté.')};
 async function show(){if(auth?.user?.role==='ADMIN'&&auth.user.id==null){sessionStorage.removeItem(AUTH_KEY);auth=null}
  if(auth?.user?.role!=='ADMIN'){$('admin').hidden=true;$('login-card').hidden=false;return}
- $('login-card').hidden=true;$('admin').hidden=false;$('who').textContent=auth.user.nom_entite||'';await refresh()}
+ $('login-card').hidden=true;$('admin').hidden=false;$('who').textContent=auth.user.nom_entite||'';refreshApkRelease();await refresh()}
 window.refresh=run(async()=>{$('syncstate').textContent='Synchronisation Neon en cours…';
  const seq=++tick;await loadAccounts();if(seq!==tick)return;const [s,p,c,h]=await Promise.all([api('/settings'),api('/programs'),api('/catalog'),api('/inventories')]);if(seq!==tick)return;all=h.inventories;
  programs=p.programs;products=c.products;prepareCount();renderSettings(s.settings||{});renderPrograms();renderProducts();renderArticlePrograms();overview();window.loadInventoryFinance?.();await loadInventories();
@@ -667,13 +667,35 @@ $('install-bureau').onclick=run(async()=>{if(!installPrompt){msg('Dans Chrome ou
 
 loadAccounts().then(run(show));
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/inventaire/sw.js',{scope:'/inventaire/'}).catch(()=>{});
+async function refreshApkRelease(){
+ try{
+  const r=await fetch('/inventaire/android-release.json',{cache:'no-store'});if(!r.ok)throw Error();
+  const release=await r.json();if(!/^\d+(?:\.\d+)+$/.test(release.version)||!Number.isInteger(release.versionCode))throw Error();
+  $('apk-release-title').textContent='Inventaire DS '+release.version+' — Android';
+  $('apk-release-status').textContent='Android 8 et plus · Version '+release.version+' actuellement distribuée'+(release.versionCode>=20?' · Mise à jour depuis l’APK · Connexion directe mSupply':'');
+  $('apk-publish').hidden=auth?.user?.role!=='ADMIN'||release.versionCode>=20;
+ }catch(e){$('apk-release-status').textContent='Impossible de vérifier la version actuellement distribuée.';$('apk-publish').hidden=true}
+}
+window.publishApk=async()=>{
+ const status=$('apk-publish-status'),button=$('apk-publish-button'),file=$('apk-publish-file').files?.[0];
+ if(auth?.user?.role!=='ADMIN'||!file||file.size!==29827191){status.textContent='Sélectionnez le fichier 5.5.2 signé (29 827 191 octets).';return}
+ if(!confirm('Publier la version 5.5.2 pour les administrateurs ?'))return;
+ button.disabled=true;status.textContent='Transmission sécurisée de l’APK en cours…';
+ try{
+  const r=await fetch('/api/inventory/apk/publish',{method:'POST',headers:{Authorization:'Bearer '+auth.token,'Content-Type':'application/vnd.android.package-archive'},body:file,cache:'no-store'});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok||!d.ok||d.release?.versionCode!==20)throw Error(d.error||'Publication non confirmée.');
+  status.textContent='Version 5.5.2 publiée.';await refreshApkRelease();msg('APK 5.5.2 publié avec succès.');
+ }catch(e){status.textContent=e.message}
+ finally{button.disabled=false;$('apk-publish-file').value=''}
+};
 window.downloadApk=async(caisse=false)=>{
  try{
   if(auth?.user?.role!=='ADMIN')throw Error('Connexion administrateur requise.');
   const response=await fetch(caisse?'/api/inventory/apk?caisse=1':'/api/inventory/apk',{headers:{Authorization:'Bearer '+auth.token},cache:'no-store'});
   if(!response.ok)throw Error('Téléchargement non autorisé ou indisponible.');
-  const url=URL.createObjectURL(await response.blob()),link=document.createElement('a');link.href=url;link.download=caisse?'Caisse-DS-1.0.apk':'Inventaire-DS-5.1.apk';link.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
- }catch(e){msg(e.message)}
+  const url=URL.createObjectURL(await response.blob()),link=document.createElement('a');link.href=url;const name=response.headers.get('Content-Disposition')?.match(/filename="?(Inventaire-DS-[0-9]+(?:\.[0-9]+)+\.apk|Caisse-DS-[0-9]+(?:\.[0-9]+)+\.apk)"?(?:;|$)/i)?.[1];link.download=name&&name.startsWith(caisse?'Caisse-DS-':'Inventaire-DS-')?name:(caisse?'Caisse-DS.apk':'Inventaire-DS.apk');link.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
+ }catch(e){msg(e.message,true)}
 };
 window.showAudit=run(async()=>{
  const data=await api('/audit');

@@ -11,3 +11,5 @@ Le bouton refuse les versions antérieures, un autre identifiant d’application
 L’ajout du bouton nécessite une première installation de la 5.5.2 ; les versions embarquées précédentes ne récupèrent pas ce code automatiquement. La compilation inclut les corrections mSupply 5.5.1 de la même branche. Le manifeste de distribution continue de désigner la 5.1 jusqu’à publication approuvée.
 
 Validation : `node tests/inventaire-apk-update.cjs`, `CHROMIUM_PATH=/usr/bin/chromium node tests/inventaire-apk-update-ui.cjs`, et test Android `AppUpdatesTest`. L’essai final d’installation sur un appareil réel reste nécessaire.
+
+La version 5.5.2 approuvée est identifiée par inventory-apk-candidate.json. L’administrateur connecté publie le fichier signé depuis la page mobile ; son SHA-256 et sa taille doivent correspondre exactement. Le binaire reste dans Neon (table inventory_android_apks) et ne figure pas dans GitHub public. Le manifeste public indique 5.1 jusqu’à stockage effectif, puis 5.5.2. La route de téléchargement refuse les utilisateurs ordinaires et les jetons d’appareil.
