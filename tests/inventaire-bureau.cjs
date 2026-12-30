@@ -39,10 +39,10 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
    posted=r.request().postDataJSON();
    return r.fulfill({json:{ok:true,token:'test',added:2,updated:0,unchanged:0,removed:0,before:{PNLP:1,CMU:1},after:{PNLP:2,CMU:2}}});
   }
-  if(path==='/api/inventory/apk'){assert.equal(r.request().headers().authorization,'Bearer test');return r.fulfill({body:Buffer.from('apk-test'),contentType:'application/vnd.android.package-archive'});}
+  if(path==='/api/inventory/apk'){assert.equal(r.request().headers().authorization,'Bearer test');return r.fulfill({body:Buffer.from('apk-test'),contentType:'application/vnd.android.package-archive',headers:{'Content-Disposition':'attachment; filename="Inventaire-DS-5.1.apk"'}});}
   if(path.startsWith('/api/'))return r.fulfill({json:{ok:true,...mock[path.slice(5)]}});
   const name=path.split('/').pop()||'index.html';
-  if(!['index.html','bureau.css','bureau.js','xlsx.min.js','mobile.html','bureau.webmanifest','apk-installation.svg'].includes(name))return r.abort();
+  if(!['index.html','bureau.css','bureau.js','xlsx.min.js','mobile.html','bureau.webmanifest','apk-installation.svg','android-release.json'].includes(name))return r.abort();
   return r.fulfill({path:'inventaire/'+name});
  });
  await page.goto('https://district.test/inventaire/');
