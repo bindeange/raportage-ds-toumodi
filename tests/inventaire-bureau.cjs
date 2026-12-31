@@ -4,21 +4,28 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  try{
  const page=await browser.newPage({viewport:{width:1440,height:900},serviceWorkers:'block'});
  page.setDefaultTimeout(6000);
- let posted,bulkPosted,pcInventory,validation,scannerPolls=0;const errors=[];
+ let posted,bulkPosted,pcInventory,validation,catalogSynced=[],scannerPolls=0;const errors=[];
  page.on('dialog',async d=>d.type()==='confirm'?d.accept():d.dismiss());
  page.on('pageerror',e=>{console.error(e.message);errors.push(e.message)});
  const user={id:1,role:'ADMIN',nom_entite:'District test'},structure='Centre de test',now=new Date().toISOString();
  const row={id:'abcd',structure,agent:'Agent test',updated_at:now,inventory_date:now.slice(0,10),line_count:1,validated:true,total_value_fcfa:600};
- const product={id:'article',cip:'101',name:'Article test',unit:'Boîte',unit_price_fcfa:100,lots:[{lot_number:'EXISTANT',expiry_date:'2028-12-31'}],program_id:1,program_name:'PNLP',barcodes:['101'],barcode_details:[{code:'101',type:'PRODUCT'}],lignes_inventaire:1,stock_disponible:0};
+ const product={id:'article',cip:'101',name:'Article test',unit:'Boîte',unit_price_fcfa:100,lots:[{lot_number:'EXISTANT',expiry_date:'2028-12-31'},{lot_number:'NOUVEAU',expiry_date:'2029-06-30'}],program_id:1,program_name:'PNLP',barcodes:['101','LOT-N'],barcode_details:[{code:'101',type:'PRODUCT'},{code:'LOT-N',type:'LOT',lot_number:'NOUVEAU',expiry_date:'2029-06-30'}],lignes_inventaire:1,stock_disponible:0};
  const productCMU={id:'article-cmu',cip:'101',name:'Article CMU sans code-barres',unit:'Boîte',program_id:2,program_name:'CMU',barcodes:[],barcode_details:[],lignes_inventaire:0};
  const productAlpha={id:'article-alpha',cip:'100',name:'Alpha',unit:'Comprimé',unit_price_fcfa:20,program_id:1,program_name:'PNLP',barcodes:[],barcode_details:[],lignes_inventaire:0};
  const mock={'clinical/bootstrap':{structures:[user,{id:2,nom_entite:structure,role:'USER'}]},'clinical/login':{token:'test',user},'inventory/inventories':{inventories:[row]},'inventory/inventories/abcd':{inventory:{...row,lines:[{product_name:product.name,quantity:2,unit_price_fcfa:300}]}},'inventory/settings':{settings:{}},'inventory/programs':{programs:[{name:'PNLP',id:1,product_count:2},{name:'CMU',id:2,product_count:1},{name:'Recouvrables',id:3,product_count:0}]},'inventory/catalog':{products:[product,productCMU,productAlpha]}};
  await page.route('**/*',async r=>{
   const u=new URL(r.request().url()),path=u.pathname;
+  if(path==='/api/inventory/count-reference'){
+   assert.equal(u.searchParams.get('structure'),structure);assert.equal(u.searchParams.get('program_id'),'1');
+   return r.fulfill({json:{ok:true,references:[
+    {product_id:'article',lot_number:'EXISTANT',expiry_date:'2028-12-31',unit:'Boîte',unit_price_fcfa:'200',same_structure:true},
+    {product_id:'article',lot_number:'NOUVEAU',expiry_date:'2029-06-30',unit:'Boîte',unit_price_fcfa:'210',same_structure:false}
+   ]}});
+  }
   if(path==='/api/inventory/scanner/create')return r.fulfill({json:{ok:true,id:'scanner-test',code:'12345678901234567890123456789012',expires:Date.now()+3600000}});
-  if(path==='/api/inventory/scanner/poll')return r.fulfill({json:{ok:true,paired:true,events:scannerPolls++===0?[{seq:1,raw:'101'}]:[]}});
+  if(path==='/api/inventory/scanner/poll')return r.fulfill({json:{ok:true,paired:true,events:scannerPolls++===0?[{seq:1,raw:'LOT-N'}]:[]}});
   if(path==='/api/inventory/scanner/close')return r.fulfill({json:{ok:true,closed:true}});
-  if(path==='/api/inventory/mobile/catalog/sync')return r.fulfill({json:{ok:true,conflicts:[],lot_conflicts:[],products:mock['inventory/catalog'].products}});
+  if(path==='/api/inventory/mobile/catalog/sync'){catalogSynced.push(r.request().postDataJSON());return r.fulfill({json:{ok:true,conflicts:[],lot_conflicts:[],products:mock['inventory/catalog'].products}})};
   if(path==='/api/inventory/inventories/sync'){
    pcInventory=r.request().postDataJSON().inventory;
    return r.fulfill({json:{ok:true,inventory_id:pcInventory.id,lines:pcInventory.lines.length,sync_revision:'1'}});
@@ -112,19 +119,53 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  // Le PWA du bureau conserve son menu et le comptage sur PC.
  assert.equal(await page.locator('link[rel="manifest"]').getAttribute('href'),'bureau.webmanifest');
  await click('nav a[href="#saisie"]');await page.selectOption('#count-structure',structure);await page.selectOption('#count-program','1');await page.fill('#count-agent','Agent PC');
- await click('#count-start button');await visible('#count-work');await page.fill('#count-code','101');await page.locator('#count-code').press('Enter');
- assert.equal(await page.inputValue('#count-product'),'article');assert.equal(await page.inputValue('#count-unit'),'Boîte');
- await page.selectOption('#count-known-lot','EXISTANT');assert.equal(await page.inputValue('#count-expiry'),'2028-12-31');
- await page.fill('#count-quantity','3');await page.fill('#count-price','200');await click('#count-add');
- await page.waitForFunction(()=>document.querySelector('#count-rows').innerText.includes('EXISTANT'));
- // Deuxième lot par lecteur téléphone simulé ; le total doit être 3*200+2*210.
- await click('#count-phone');await page.waitForFunction(()=>document.getElementById('count-product').value==='article');
- await page.fill('#count-lot','NOUVEAU');await page.fill('#count-expiry','2029-06-30');await page.fill('#count-quantity','2');await page.fill('#count-price','210');await click('#count-add');
- assert.equal(await page.locator('#count-rows tr').count(),2);
+ await click('#count-start button');await visible('#count-work');await page.waitForFunction(()=>!document.querySelector('#count-code').disabled);
+ const countRow=i=>page.locator('#count-rows tr[data-index="'+i+'"]');
+ const cell=(i,f)=>countRow(i).locator('[data-field="'+f+'"]');
+ // Recherche semi-automatique DCI dans le seul programme, puis lot et code.
+ await page.fill('#count-code','article');await visible('#count-suggestions button');assert.equal(await page.locator('#count-suggestions button').count(),1);
+ assert.doesNotMatch(await page.innerText('#count-suggestions'),/CMU/);
+ await click('#count-suggestions button');
+ assert.equal(await cell(0,'lot').inputValue(),'EXISTANT');assert.equal(await cell(0,'expiry').inputValue(),'2028-12-31');
+ assert.equal(await cell(0,'unit').inputValue(),'Boîte');assert.equal(await cell(0,'unitPriceFcfa').inputValue(),'200');
+ assert.equal(await cell(0,'quantity').inputValue(),'');
+ await page.fill('#count-code','EXIST');await visible('#count-suggestions button');assert.match(await page.innerText('#count-suggestions'),/Lot EXISTANT/);
+ await click('#count-suggestions button');assert.equal(await page.locator('#count-rows tr[data-index]').count(),1);
+ await cell(0,'quantity').fill('3');
+ await page.fill('#count-code','101');await page.locator('#count-code').press('Enter');assert.equal(await page.locator('#count-rows tr[data-index]').count(),1);
+ // Le téléphone ajoute un deuxième lot distinct ; pas d'incrément automatique.
+ await click('#count-phone');await page.waitForFunction(()=>document.querySelectorAll('#count-rows tr[data-index]').length===2);
+ assert.equal(await cell(1,'lot').inputValue(),'NOUVEAU');assert.equal(await cell(1,'expiry').inputValue(),'2029-06-30');assert.equal(await cell(1,'unitPriceFcfa').inputValue(),'210');
+ await cell(1,'quantity').fill('2');
+ // Ajout manuel d'un autre lot, sans fusionner ni modifier les quantités existantes.
+ await countRow(0).locator('[data-other]').click();
+ assert.equal(await page.locator('#count-rows tr[data-index]').count(),3);
+ await cell(2,'lot').fill('LOT-MANUEL');await cell(2,'lot').press('Tab');
+ assert.equal(await cell(2,'lot').inputValue(),'LOT-MANUEL');
+ await countRow(2).locator('[data-remove]').click();
+ assert.equal(await page.locator('#count-rows tr[data-index]').count(),2);
+ // Import Excel : ignorer explicitement un absent, reconnaître une DCI accentuée,
+ // ne pas dupliquer un article déjà présent et conserver la quantité vide.
+ await click('#count-paste-open');await page.fill('#count-paste-text','DCI\r\nArticle test\r\nA ALPHA ACTUALISE\r\nProduit inconnu');
+ await click('#count-paste-preview');await visible('#count-paste-review');
+ assert.equal(await page.locator('#count-paste-apply').isEnabled(),false);
+ await page.selectOption('#count-paste-rows select','__ignore__');await click('#count-paste-apply');
+ assert.equal(await page.locator('#count-rows tr[data-index]').count(),3);
+ assert.equal(await cell(2,'unit').inputValue(),'Comprimé');assert.equal(await cell(2,'unitPriceFcfa').inputValue(),'20');assert.equal(await cell(2,'quantity').inputValue(),'');
+ await click('#count-final');await page.waitForFunction(()=>document.querySelector('#msg').textContent.includes('quantité physique à renseigner'));
+ assert.equal(pcInventory,undefined);
+ await cell(2,'quantity').fill('0');
  assert.match(await page.innerText('#count-value'),/1\s?020/);
- await click('#phone-close');await click('#count-save');await page.waitForFunction(()=>document.querySelector('#count-sync').textContent.includes('version 1'));
- assert.equal(pcInventory.validated,false);assert.equal(pcInventory.lines.length,2);
- assert.equal(pcInventory.lines[0].lot,'EXISTANT');assert.equal(pcInventory.lines[1].expiry,'2029-06-30');
+ // Les données saisies restent après rechargement ; modifier la ligne reste possible.
+ await click('#phone-close');
+ await page.reload();await visible('#count-work');await page.waitForFunction(()=>!document.querySelector('#count-code').disabled);
+ assert.equal(await cell(2,'quantity').inputValue(),'0');assert.equal(await cell(0,'quantity').inputValue(),'3');
+ await cell(0,'unit').fill('Boîte');await cell(1,'unitPriceFcfa').fill('210');
+ await cell(1,'expiry').fill('2029-07-31');
+ if(process.env.COUNT_SCREENSHOT)await page.screenshot({path:process.env.COUNT_SCREENSHOT,fullPage:true});
+ await click('#count-save');await page.waitForFunction(()=>document.querySelector('#count-sync').textContent.includes('version 1'));
+ assert.equal(pcInventory.validated,false);assert.equal(pcInventory.lines.length,3);
+ assert.equal(pcInventory.lines[0].lot,'EXISTANT');assert.equal(pcInventory.lines[1].expiry,'2029-07-31');assert.equal(pcInventory.lines[2].quantity,0);assert.ok(catalogSynced.every(s=>s.lots.every(l=>l.lot_number!=='NOUVEAU')));
  await click('#count-final');await page.waitForFunction(()=>document.querySelector('#detail-title').textContent.includes('Agent PC'));
  assert.deepEqual(validation,{expected_revision:1,complete:true});assert.match(await page.innerText('#detail-state'),/Inventaire validé/);
  await click('footer button');await visible('#login-card');

@@ -261,9 +261,9 @@ function installInventoryApi(app, pool) {
                        st.peremption_proche::text AS peremption_proche,
                        COALESCE(array_agg(b.barcode ORDER BY b.barcode)
                            FILTER (WHERE b.barcode IS NOT NULL), ARRAY[]::text[]) AS barcodes,
-                       COALESCE(jsonb_agg(jsonb_build_object('code',b.barcode,'factor',b.factor::text,'label',b.label,'type',b.barcode_type,'lot_number',b.lot_number,'expiry_date',b.expiry_date::text) ORDER BY b.barcode)
+                       COALESCE(jsonb_agg(jsonb_build_object('code',b.barcode,'factor',b.factor::text,'label',b.label,'type',b.barcode_type,'lot_number',b.lot_number,'expiry_date',b.expiry_date::text,'updated_at',b.updated_at) ORDER BY b.barcode)
                            FILTER (WHERE b.barcode IS NOT NULL), '[]'::jsonb) AS barcode_details,
-                       COALESCE((SELECT jsonb_agg(jsonb_build_object('lot_number',l.lot_number,'expiry_date',l.expiry_date::text) ORDER BY l.lot_number)
+                       COALESCE((SELECT jsonb_agg(jsonb_build_object('lot_number',l.lot_number,'expiry_date',l.expiry_date::text,'updated_at',l.updated_at) ORDER BY l.lot_number)
                                  FROM inventory_product_lots l WHERE l.product_id=p.id),'[]'::jsonb) AS lots
                 FROM inventory_products p
                 LEFT JOIN inventory_programs ip ON ip.id = p.program_id
@@ -290,6 +290,39 @@ function installInventoryApi(app, pool) {
         } catch (error) {
             console.error('Inventory catalog:', error.message);
             fail(res, 'Catalogue indisponible.', 500);
+        }
+    });
+
+    // Références de saisie : dernier comptage validé par DCI/lot, en privilégiant
+    // la structure sélectionnée. Aucune quantité historique n'est proposée.
+    app.get('/api/inventory/count-reference', async (req, res) => {
+        if (!admin(req, res)) return;
+        const structure = cleanText(req.query.structure, 200);
+        const program = Number(req.query.program_id);
+        const date = validDate(req.query.date);
+        if (!structure || !Number.isSafeInteger(program) || program < 1 || !date)
+            return fail(res, 'Structure, programme et date requis.');
+        try {
+            await ready;
+            const result = await pool.query(`
+                SELECT * FROM (
+                    SELECT DISTINCT ON (l.product_id, l.lot)
+                        l.product_id::text AS product_id, l.lot AS lot_number,
+                        l.expiry_date::text, l.unit, l.unit_price_fcfa::text,
+                        i.inventory_date::text, i.updated_at, (i.structure = $1) AS same_structure
+                    FROM inventory_lines l
+                    JOIN inventories i ON i.id = l.inventory_id
+                    JOIN inventory_products p ON p.id = l.product_id
+                    WHERE p.program_id = $2 AND i.validated = TRUE AND i.inventory_date <= $3::date
+                    ORDER BY l.product_id, l.lot, (i.structure = $1) DESC,
+                             i.inventory_date DESC, i.updated_at DESC, i.id DESC, l.id DESC
+                ) recent
+                ORDER BY product_id, same_structure DESC, inventory_date DESC, updated_at DESC, lot_number
+            `, [structure, program, date]);
+            res.set('Cache-Control','no-store').json({ok:true, references:result.rows});
+        } catch (error) {
+            console.error('Count references:', error.message);
+            fail(res, 'Historique des lots indisponible.', 500);
         }
     });
 
