@@ -64,7 +64,7 @@ const {createApkReleaseService,APK_TYPE,candidate:apkCandidate}=require('./inven
 const apkRelease=createApkReleaseService(pool);
 app.get('/inventaire/android-release.json',apkRelease.publicManifest);
 app.use('/inventaire', express.static(path.join(__dirname, 'inventaire'), { index: 'index.html' }));
-for(const asset of ['delivery-archive-ui.js','clinical-ui.js','clinical-fields.js','dashboard.js','portal.css','dispensation_summary.js','requisitions-ui.js','requisitions-filters.js',
+for(const asset of ['delivery-archive-ui.js','delivery-msupply-ui.js','clinical-ui.js','clinical-fields.js','dashboard.js','portal.css','dispensation_summary.js','requisitions-ui.js','requisitions-filters.js',
     'stock-information-ui.js','inventory-admin.js','pnls-download.js','requisition-comparison.js','requisition-comparison-export.js','requisition-comparison.css'])app.get('/'+asset,(_req,res)=>res.sendFile(path.join(__dirname,asset)));
 const exportAssets = {
     'requisition-pdf.js': ['jspdf', 'jspdf.umd.min.js'],
@@ -136,6 +136,7 @@ app.get('/api/inventory/apk',apkRelease.admin,apkRelease.download);
 app.post('/api/inventory/apk/publish',apkRelease.admin,express.raw({type:APK_TYPE,limit:apkCandidate.size}),apkRelease.publish);
 
 const deliveryImport = require('./delivery-import');
+require('./delivery-msupply').installDeliveryMsupply(app, pool);
 require('./requisitions-api').installRequisitions(app, pool);
 require('./msupply-information-api').installMsupplyInformation(app, pool);
 require('./inventory-msupply-recouvrables').installRecouvrablesComparison(app, pool);
@@ -273,6 +274,7 @@ app.post('/api/sync/bulk-upsert', async (req, res) => {
             const batch = records.slice(i, i + 250);
             if (table === 'livraisons_district') await deliveryImport.reconcileLocal(client, batch);
             imported += await upsertRecordBatch(client, table, batch);
+            if (table === 'livraisons_district') await deliveryImport.reconcileMsupplyLocal(client, batch);
         }
         let cmmDistrictRecalculated = 0;
         if (table === 'cmm_structures' && records.length) {

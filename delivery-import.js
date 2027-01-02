@@ -128,10 +128,26 @@ async function reconcileLocal(client, records) {
     await client.query(`
         DELETE FROM livraisons_district d
         USING jsonb_to_recordset($1::jsonb) AS incoming(code_structure text,code_med text,date_livraison date,quantite_livree numeric)
-        WHERE d.id<0 AND ${norm('d.code_structure')}=${norm('incoming.code_structure')}
+        WHERE d.id<0 AND coalesce(strpos(d.reference_livraison,'MSUPPLY_OUT:'),0)=0 AND ${norm('d.code_structure')}=${norm('incoming.code_structure')}
           AND ${sameProduct('d.code_med','incoming.code_med')}
           AND d.date_livraison::date=incoming.date_livraison AND d.quantite_livree=incoming.quantite_livree
     `, [JSON.stringify(incoming)]);
 }
 
-module.exports = {importDeliveries, lock, reconcileLocal, readWorkbook, deliveryDate};
+
+async function reconcileMsupplyLocal(client, records) {
+    const incoming=records.filter(row=>row.date_livraison && code(row.code_med) && code(row.code_structure) && String(row.num_facture ?? '').trim());
+    if (!incoming.length) return;
+    await client.query(`DELETE FROM livraisons_district d
+      WHERE d.id<0 AND strpos(d.reference_livraison,'MSUPPLY_OUT:')=1
+        AND EXISTS (SELECT 1 FROM jsonb_to_recordset($1::jsonb) AS i(code_structure text,code_med text,date_livraison date,num_facture text)
+          WHERE ${norm('d.code_structure')}=${norm('i.code_structure')}
+            AND ${sameProduct('d.code_med','i.code_med')} AND d.date_livraison::date=i.date_livraison
+            AND trim(d.num_facture::text)=trim(i.num_facture))
+        AND d.quantite_livree=(SELECT SUM(p.quantite_livree) FROM livraisons_district p
+          WHERE p.id>0 AND ${norm('d.code_structure')}=${norm('p.code_structure')}
+            AND ${sameProduct('d.code_med','p.code_med')} AND d.date_livraison::date=p.date_livraison::date
+            AND trim(d.num_facture::text)=trim(p.num_facture::text))`,[JSON.stringify(incoming)]);
+}
+
+module.exports = {importDeliveries, lock, reconcileLocal, reconcileMsupplyLocal, readWorkbook, deliveryDate};

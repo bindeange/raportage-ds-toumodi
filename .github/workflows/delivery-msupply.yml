@@ -1,0 +1,33 @@
+name: Livraisons mSupply
+on:
+  pull_request:
+    paths: ['delivery-msupply*','delivery-import.js','server.js','index.html','tests/delivery-msupply*','.github/workflows/delivery-msupply.yml','msupply-information-api.js']
+  push:
+    branches: [main]
+    paths: ['delivery-msupply*','delivery-import.js','server.js','index.html','tests/delivery-msupply*','.github/workflows/delivery-msupply.yml','msupply-information-api.js']
+permissions:
+  contents: read
+jobs:
+  verification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci_only
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 3s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: ci_only
+      PGDATABASE: postgres
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node --check delivery-msupply.js && node --check delivery-msupply-ui.js && node --check server.js && node --test tests/delivery-msupply.cjs
+      - run: npm install --prefix "$RUNNER_TEMP/check" --ignore-scripts --no-fund --no-audit pg@8.16.3 exceljs@4.4.0 playwright-core@1.55.1
+      - run: NODE_PATH="$RUNNER_TEMP/check/node_modules" node tests/delivery-msupply-db.cjs
+      - run: NODE_PATH="$RUNNER_TEMP/check/node_modules" node tests/delivery-msupply-ui.cjs
