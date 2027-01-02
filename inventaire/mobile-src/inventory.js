@@ -75,7 +75,8 @@ function expCls(d){if(!d)return'';const m=(new Date(d)-Date.now())/864e5;return 
 function inventoryLine(l,locked){const theoretical=Number(l.sn||0)*Number(l.packSize||1),e=l.sn!=null&&l.q!==''?+(l.q-theoretical).toFixed(6):0;return `<div class="lotline" ${locked?'':`onclick="lineForm(${arg(l.id)})" role=button tabindex=0`}><div class=ln><b>${esc(l.lot||'Sans lot')}</b><b>${l.q===''?'—':esc(l.q)} ${esc(l.u)}</b></div><small> Péremption <span class="${expCls(l.exp)}">${esc(l.exp||'—')}</span>${l.sn!=null?' · Théorique '+esc(theoretical):''}${e?' · Écart '+esc(e):''}</small>${l.omsJustification?'<small>'+esc(l.omsJustification)+'</small>':''}</div>`}
 const countedLine=l=>l.q!==''&&l.q!=null&&Number.isFinite(Number(l.q))&&Number(l.q)>=0;
 const searchKey=v=>String(v??'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().trim();
-const sameCountUnit=(a,b)=>searchKey(a)===searchKey(b);
+// Les anciennes lignes sans unité renseignée héritent de l’unité du catalogue.
+const sameCountUnit=(a,b)=>!searchKey(a)||!searchKey(b)||searchKey(a)===searchKey(b);
 function countUnitTotals(lines){
  const totals=new Map();
  for(const l of lines){const unit=String(l.u||'').trim(),key=searchKey(unit);const t=totals.get(key)||{unit,quantity:0};t.quantity+=Number(l.q);totals.set(key,t)}

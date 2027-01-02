@@ -11,9 +11,9 @@ const run=s=>vm.runInContext(s,ctx);
 run(`S.cat={A:{cip:'A',districtId:'a',dci:'DCI fictive A',prog:'CMU',unit:'Boîte',prix:100,lots:{}},B:{cip:'B',dci:'Autre DCI',prog:'CMU',unit:'Boîte',prix:400,lots:{}}};
  S.sess=[{id:'active',prog:'CMU',lines:[],sy:0},{id:'validated',val:1,lines:[{ic:'A',pv:100,q:1,priceSource:'dci'}],sy:1}];
  U={n:'Agent fictif'};cur='active';R=()=>{};`);
-function enter(lot,price,scope='dci',id=''){
+function enter(lot,price,scope='dci',id='',unit='Boîte'){
  const initial=run(`lotCountPrice('A',${JSON.stringify(lot)},SS().lines.find(l=>l.id===${JSON.stringify(id)}))`);
- for(const [key,value] of Object.entries({li:'A',lnm:'DCI fictive A',lpg:'CMU',lu:'Boîte',ll:lot,le:'',lq:'2',lpv:String(price??initial??''),lc:'',ltype:'','lprice-scope':scope}))node('#'+key).value=value;
+ for(const [key,value] of Object.entries({li:'A',lnm:'DCI fictive A',lpg:'CMU',lu:unit,ll:lot,le:'',lq:'2',lpv:String(price??initial??''),lc:'',ltype:'','lprice-scope':scope}))node('#'+key).value=value;
  node('#lpv').dataset.initial=initial==null?'':String(initial);
  run(`saveLine(${JSON.stringify(id)})`);
  return run(`SS().lines.find(l=>l.lot===${JSON.stringify(lot)}).id`);
@@ -33,6 +33,14 @@ assert.equal(run("SS().lines.find(l=>l.lot==='LOT-D').pv"),200);
 assert.equal(run("SS().lines.find(l=>l.lot==='LOT-C').pv"),150);
 assert.equal(run("S.sess[1].lines[0].pv"),100);
 assert.equal(run("defaultCountPrice('B')"),400);
+const alternate=enter('LOT-UNITE',12,'dci','','Comprimé');
+assert.equal(run("SS().lines.find(l=>l.id==='"+alternate+"').u"),'Comprimé');
+assert.equal(run("defaultCountPrice('A')"),200,'unité différente : ne pas écraser le prix DCI');
+enter('LOT-A',201,'dci',a);
+assert.equal(run("SS().lines.find(l=>l.id==='"+alternate+"').pv"),12,'le prix d’une autre unité ne change pas');
+enter('LOT-A',200,'dci',a);
+assert.match(run("countUnitTotals(SS().lines.filter(l=>l.ic==='A'))"),/Boîte.*Comprimé|Comprimé.*Boîte/);
+
 assert.equal(run("S.cat.A.prix"),100,'prix central indépendant du prix local');
 run(`mergeDistrictProducts([{id:'a',cip:'A',name:'DCI fictive A',program_name:'CMU',unit:'Boîte',unit_price_fcfa:'90',lots:[],barcode_details:[]}]);save();S=JSON.parse(localStorage.getItem('inv'));`);
 assert.equal(run("lotCountPrice('A','LOT-C')"),150,'exception après rechargement et resynchronisation');
