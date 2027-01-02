@@ -1,8 +1,8 @@
 {
-  "version": "5.5.2",
-  "versionCode": 20,
+  "version": "5.5.3",
+  "versionCode": 21,
   "package": "ci.toumodi.inventaireds.unified",
-  "file": "Inventaire-DS-5.5.2.apk",
-  "sha256": "4ac81352fead99ebe118413a125be6a84a9f193c662a92e9b886278af27316f0",
+  "file": "Inventaire-DS-5.5.3.apk",
+  "sha256": "a885e31637cb41c21e4e12d2f234e9f991e4a538003590c3e1f3ac3a2f682b1d",
   "size": 29827191
 }

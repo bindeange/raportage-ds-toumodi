@@ -1,6 +1,7 @@
 'use strict';
 const crypto=require('node:crypto'),path=require('node:path');
 const candidate=require('./inventory-apk-candidate.json');
+const previous=require('./inventory-apk-previous.json');
 const fallback=require('./inventaire/android-release.json');
 const APK_TYPE='application/vnd.android.package-archive';
 function createApkReleaseService(pool,base=path.join(__dirname,'inventaire','telechargements')){
@@ -13,11 +14,14 @@ function createApkReleaseService(pool,base=path.join(__dirname,'inventaire','tel
   ); REVOKE ALL ON inventory_android_apks FROM PUBLIC;`).catch(e=>{ready=null;throw e});
   return ready;
  }
- const approved=bytes=>Buffer.isBuffer(bytes)&&bytes.length===candidate.size&&crypto.createHash('sha256').update(bytes).digest('hex')===candidate.sha256;
+ const approved=(bytes,release=candidate)=>Buffer.isBuffer(bytes)&&bytes.length===release.size&&crypto.createHash('sha256').update(bytes).digest('hex')===release.sha256;
  async function manifest(){
   await ensure();
-  const r=await pool.query('SELECT 1 FROM inventory_android_apks WHERE sha256=$1 AND size=$2',[candidate.sha256,candidate.size]);
-  return r.rows.length?candidate:fallback;
+  for(const release of [candidate,previous]){
+   const r=await pool.query('SELECT 1 FROM inventory_android_apks WHERE sha256=$1 AND size=$2',[release.sha256,release.size]);
+   if(r.rows.length)return release;
+  }
+  return fallback;
  }
  const admin=(req,res,next)=>{
   res.set('Cache-Control','no-store');
@@ -26,7 +30,7 @@ function createApkReleaseService(pool,base=path.join(__dirname,'inventaire','tel
  };
  const failed=(res,e)=>{console.error('APK release:',e.code||e.name);return res.status(503).json({ok:false,error:'Distribution momentanément indisponible. Réessayez plus tard.'})};
  async function publish(req,res){
-  if(!approved(req.body))return res.status(400).json({ok:false,error:'Le fichier ne correspond pas à l’APK 5.5.2 signé et approuvé.'});
+  if(!approved(req.body))return res.status(400).json({ok:false,error:'Le fichier ne correspond pas à l’APK 5.5.3 signé et approuvé.'});
   try{
    await ensure();
    await pool.query('INSERT INTO inventory_android_apks(sha256,size,apk,uploaded_by) VALUES($1,$2,$3,$4) ON CONFLICT(sha256) DO UPDATE SET size=EXCLUDED.size,apk=EXCLUDED.apk,uploaded_by=EXCLUDED.uploaded_by,uploaded_at=now()',[candidate.sha256,candidate.size,req.body,req.clinicalActor.id]);
@@ -46,10 +50,10 @@ function createApkReleaseService(pool,base=path.join(__dirname,'inventaire','tel
    if(!release.sha256)return res.download(path.join(base,release.file),release.file);
    const r=await pool.query('SELECT apk FROM inventory_android_apks WHERE sha256=$1 AND size=$2',[release.sha256,release.size]);
    const bytes=r.rows[0]?.apk;
-   if(!approved(bytes))throw Error('APK integrity failure');
+   if(!approved(bytes,release))throw Error('APK integrity failure');
    return res.attachment(release.file).type(APK_TYPE).set('Content-Length',String(bytes.length)).send(bytes);
   }catch(e){return failed(res,e)}
  }
  return {admin,publish,publicManifest,download,manifest};
 }
-module.exports={createApkReleaseService,APK_TYPE,candidate};
+module.exports={createApkReleaseService,APK_TYPE,candidate,previous};

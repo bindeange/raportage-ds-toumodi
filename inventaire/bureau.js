@@ -1127,19 +1127,19 @@ async function refreshApkRelease(){
   const release=await r.json();if(!/^\d+(?:\.\d+)+$/.test(release.version)||!Number.isInteger(release.versionCode))throw Error();
   $('apk-release-title').textContent='Inventaire DS '+release.version+' — Android';
   $('apk-release-status').textContent='Android 8 et plus · Version '+release.version+' actuellement distribuée'+(release.versionCode>=20?' · Mise à jour depuis l’APK · Connexion directe mSupply':'');
-  $('apk-publish').hidden=auth?.user?.role!=='ADMIN'||release.versionCode>=20;
+  $('apk-publish').hidden=auth?.user?.role!=='ADMIN'||release.versionCode>=21;
  }catch(e){$('apk-release-status').textContent='Impossible de vérifier la version actuellement distribuée.';$('apk-publish').hidden=true}
 }
 window.publishApk=async()=>{
  const status=$('apk-publish-status'),button=$('apk-publish-button'),file=$('apk-publish-file').files?.[0];
- if(auth?.user?.role!=='ADMIN'||!file||file.size!==29827191){status.textContent='Sélectionnez le fichier 5.5.2 signé (29 827 191 octets).';return}
- if(!confirm('Publier la version 5.5.2 pour les administrateurs ?'))return;
+ if(auth?.user?.role!=='ADMIN'||!file||file.size!==29827191){status.textContent='Sélectionnez le fichier 5.5.3 signé (29 827 191 octets).';return}
+ if(!confirm('Publier la version 5.5.3 pour les administrateurs ?'))return;
  button.disabled=true;status.textContent='Transmission sécurisée de l’APK en cours…';
  try{
   const r=await fetch('/api/inventory/apk/publish',{method:'POST',headers:{Authorization:'Bearer '+auth.token,'Content-Type':'application/vnd.android.package-archive'},body:file,cache:'no-store'});
   const d=await r.json().catch(()=>({}));
-  if(!r.ok||!d.ok||d.release?.versionCode!==20)throw Error(d.error||'Publication non confirmée.');
-  status.textContent='Version 5.5.2 publiée.';await refreshApkRelease();msg('APK 5.5.2 publié avec succès.');
+  if(!r.ok||!d.ok||d.release?.versionCode!==21)throw Error(d.error||'Publication non confirmée.');
+  status.textContent='Version 5.5.3 publiée.';await refreshApkRelease();msg('APK 5.5.3 publié avec succès.');
  }catch(e){status.textContent=e.message}
  finally{button.disabled=false;$('apk-publish-file').value=''}
 };
