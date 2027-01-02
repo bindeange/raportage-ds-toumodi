@@ -13,7 +13,7 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  const productCMU={id:'article-cmu',cip:'101',name:'Article CMU sans code-barres',unit:'Boîte',program_id:2,program_name:'CMU',barcodes:[],barcode_details:[],lignes_inventaire:0};
  const productAlpha={id:'article-alpha',cip:'100',name:'Alpha',unit:'Comprimé',unit_price_fcfa:20,program_id:1,program_name:'PNLP',barcodes:[],barcode_details:[],lignes_inventaire:0};
  const recLocal={id:'rec-local',cip:'R001',name:'Libellé local',unit:'Comprimé',unit_price_fcfa:50,program_id:3,program_name:'Recouvrables',barcodes:[],barcode_details:[],lots:[]};
- const msupply={store:'store-test',list:{id:'rec-test',name:'Recouvrables mSupply'},refreshedAt:now,items:[{id:'r1',code:'R001',name:'Paracétamol 500 mg comprimé',unit:'Comprimé'},{id:'r2',code:'R700',name:'Produit inconnu',unit:'Boîte'},{id:'r3',code:'R003',name:'Paracétamol 100 mg comprimé',unit:'Comprimé'}]};
+ const msupply={store:'store-test',scope:'all-items',list:{id:'all-items',name:'Catalogue complet mSupply'},refreshedAt:now,items:[{id:'r1',code:'R001',name:'Paracétamol 500 mg comprimé',unit:'Comprimé'},{id:'r2',code:'R700',name:'Produit inconnu',unit:'Boîte'},{id:'r3',code:'R003',name:'Paracétamol 100 mg comprimé',unit:'Comprimé'}]};
  const mock={'clinical/bootstrap':{structures:[user,{id:2,nom_entite:structure,role:'USER'}]},'clinical/login':{token:'test',user},'inventory/inventories':{inventories:[row]},'inventory/inventories/abcd':{inventory:{...row,lines:[{product_name:product.name,quantity:2,unit_price_fcfa:300}]}},'inventory/settings':{settings:{}},'inventory/programs':{programs:[{name:'PNLP',id:1,product_count:2},{name:'CMU',id:2,product_count:1},{name:'Recouvrables',id:3,product_count:1}]},'inventory/catalog':{products:[product,productCMU,productAlpha,recLocal]}};
  await page.route('**/*',async r=>{
   const u=new URL(r.request().url()),path=u.pathname;
@@ -143,7 +143,10 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  assert.equal(await cell(0,'quantity').inputValue(),'');
  await page.fill('#count-code','EXIST');await visible('#count-suggestions button');assert.match(await page.innerText('#count-suggestions'),/Lot EXISTANT/);
  await click('#count-suggestions button');assert.equal(await page.locator('#count-rows tr[data-index]').count(),1);
- await cell(0,'quantity').fill('3');
+ await cell(0,'quantity').fill('3');await cell(0,'unit').fill('Comprimé');
+ await countRow(0).locator('[data-barcode]').click();await page.fill('#count-barcode-value','CODE-AJOUTE');await page.locator('#count-barcode button[type=submit]').click();
+ await page.waitForFunction(()=>document.querySelector('#count-barcode').hidden);
+ assert.equal(await cell(0,'quantity').inputValue(),'3');assert.equal(await cell(0,'unit').inputValue(),'Comprimé');assert.equal(catalogSynced[0].barcodes[0].code,'CODE-AJOUTE');await cell(0,'unit').fill('Boîte');
  await page.fill('#count-code','101');await page.locator('#count-code').press('Enter');assert.equal(await page.locator('#count-rows tr[data-index]').count(),1);
  // Le téléphone ajoute un deuxième lot distinct ; pas d'incrément automatique.
  await click('#count-phone');await page.waitForFunction(()=>document.querySelectorAll('#count-rows tr[data-index]').length===2);
@@ -198,7 +201,8 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  await page.setViewportSize({width:1024,height:880});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'paste overflow 1024');
  if(process.env.PASTE_SCREENSHOT)await page.screenshot({path:process.env.PASTE_SCREENSHOT,fullPage:true});await page.setViewportSize({width:1440,height:900});
  assert.equal(await page.inputValue('#count-msupply-password'),'');
- await page.selectOption('[data-msupply="0"]','r1');await page.selectOption('[data-msupply="1"]','r2');await click('#count-paste-apply');
+ await page.selectOption('[data-msupply="0"]','r1');await click('[data-ms-all="1"]');await visible('#count-msupply-browser');
+ await page.fill('#count-msupply-search','R700');await page.selectOption('#count-msupply-browser-results','r2');await click('#count-msupply-choose');assert.equal(await page.inputValue('[data-msupply="1"]'),'r2');await click('#count-paste-apply');
  await page.waitForFunction(()=>document.querySelector('#count-paste').hidden);
  assert.equal(createdMsupply,1);assert.equal(await page.locator('#count-rows tr[data-index]').count(),2);
  assert.equal(await cell(0,'unitPriceFcfa').inputValue(),'50');assert.equal(await cell(1,'unitPriceFcfa').inputValue(),'');assert.equal(await cell(1,'quantity').inputValue(),'');assert.equal(await cell(1,'unit').inputValue(),'Boîte');

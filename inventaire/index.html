@@ -35,7 +35,7 @@
  <div class="line count-heading"><div><h3 id="count-title"></h3><span id="count-sync" class="mu" role="status"></span></div><div class="count-total"><small>Valeur du comptage</small><strong id="count-value">0 FCFA</strong><span id="count-size" class="mu"></span></div></div>
  <div class="count-scan"><form id="count-scan-form">
  <div class="count-lookup"><label for="count-code">Rechercher ou scanner un article</label><input id="count-code" role="combobox" aria-autocomplete="list" aria-controls="count-suggestions" aria-expanded="false" autocomplete="off" placeholder="DCI, CIP, code-barres ou numéro de lot"><div id="count-suggestions" role="listbox" hidden></div></div>
- <div class="bar"><button class="p" type="submit">Rechercher / scanner</button><button type="button" id="count-phone">Téléphone scanner</button><button type="button" id="count-next" hidden>Code suivant</button><button type="button" id="count-paste-open">Coller les DCI Excel</button></div></form>
+ <div class="bar"><button class="p" type="submit">Rechercher / scanner</button><button type="button" id="count-phone">Téléphone scanner</button><button type="button" id="count-next" hidden>Code suivant</button><button type="button" id="count-recall">Rappeler un produit inventorié</button><button type="button" id="count-paste-open">Coller les DCI Excel</button></div></form>
  <div id="phone-panel" hidden><p id="phone-state" role="status" class="mu"></p><div class="bar"><input id="phone-code" readonly aria-label="Code de liaison"><button id="phone-copy">Copier le code</button><button id="phone-link">Copier le lien</button><button id="phone-close">Déconnecter</button></div><p class="mu">Sur l’APK : choisissez « Lecteur pour ordinateur », puis collez le code. L’accès Internet du PC et du téléphone doit être actif.</p></div>
  <p id="count-scan-state" class="mu" role="status"></p><p id="count-reference-state" class="mu" role="status"></p></div>
  <section id="count-paste" class="count-paste" hidden>
@@ -45,28 +45,32 @@
  <div class="bar"><button type="button" id="count-paste-preview" class="p">Reconnaître et ajouter les DCI</button></div>
  <p id="count-paste-state" role="status" class="mu"></p>
  <div id="count-paste-review" hidden>
-  <div class="count-msupply"><div class="line"><h4>DCI non reconnues · liste Recouvrables mSupply</h4><button type="button" id="count-msupply-refresh">Actualiser la liste</button></div>
+  <div class="count-msupply"><div class="line"><h4>DCI non reconnues · catalogue complet mSupply</h4><button type="button" id="count-msupply-refresh">Actualiser le catalogue</button></div>
    <p id="count-msupply-state" class="mu" role="status"></p>
    <form id="count-msupply-login" hidden>
     <p class="mu">Connexion en lecture seule au magasin du District. Les identifiants ne sont pas mémorisés.</p>
     <label>Identifiant mSupply<input id="count-msupply-user" autocomplete="username" required maxlength="200"></label>
     <label>Mot de passe mSupply<input id="count-msupply-password" type="password" autocomplete="current-password" required maxlength="512"></label>
     <label id="count-msupply-list-label" hidden>Liste Recouvrables<select id="count-msupply-list"><option value="">Choisir la liste</option></select></label>
-    <button type="submit" class="p" id="count-msupply-sync">Synchroniser la liste</button>
+    <button type="submit" class="p" id="count-msupply-sync">Synchroniser le catalogue complet</button>
    </form>
    <p class="mu" id="count-msupply-program-note"></p>
   </div>
   <datalist id="count-paste-local-options"></datalist>
+  <section id="count-msupply-browser" class="count-paste" hidden><div class="line"><h4 id="count-msupply-browser-title"></h4><button type="button" id="count-msupply-browser-close">Fermer</button></div><label>Rechercher dans tous les produits mSupply<input id="count-msupply-search" type="search" placeholder="DCI, dosage, CIP"></label><p id="count-msupply-browser-state" class="mu"></p><select size="8" id="count-msupply-browser-results" aria-label="Produits du catalogue complet"></select><div class="bar"><button type="button" id="count-msupply-prev">Précédent</button><button type="button" id="count-msupply-next">Suivant</button><button class="p" type="button" id="count-msupply-choose">Choisir ce produit</button></div></section>
   <div class="tw count-paste-review"><table><thead><tr><th>DCI collée</th><th>Article du programme (manuel)</th><th>Comparaison Recouvrables mSupply</th><th>Action</th></tr></thead><tbody id="count-paste-rows"></tbody></table></div>
   <button type="button" id="count-paste-apply" class="p">Ajouter les rapprochements sélectionnés</button>
  </div>
  </section>
  <form id="count-line" hidden><h3>Associer un code non reconnu</h3><div class="count-fields">
  <label>Article<select id="count-product" required></select></label><label>Lot existant<select id="count-known-lot"></select></label><label>N° de lot<input id="count-lot" maxlength="120" autocomplete="off" placeholder="Nouveau lot ou lot existant"></label><label>Date de péremption<input type="date" id="count-expiry"></label>
- <label>Quantité comptée<input id="count-quantity" type="number" min="0" step="0.001" required></label><label>Unité<input id="count-unit" readonly></label><label>Prix unitaire FCFA<input id="count-price" type="number" min="0" step="0.01" required></label>
- </div><div class="bar"><label><input type="checkbox" id="count-price-all"> Appliquer ce prix aux autres lots de la DCI dans ce comptage</label></div>
+ <label>Quantité comptée<input id="count-quantity" type="number" min="0" step="0.001" required></label><label>Unité<input id="count-unit" maxlength="80" required></label><label>Prix unitaire FCFA<input id="count-price" type="number" min="0" step="0.01" required></label>
+ </div><div class="bar"><label><input type="checkbox" id="count-price-all"> Appliquer ce prix aux autres lots de la DCI ayant la même unité</label></div>
  <div id="count-association" hidden><label>Associer le code inconnu<select id="count-association-type"><option value="">Ne pas associer</option><option value="PRODUCT">À la DCI</option><option value="LOT">Au lot</option></select></label></div>
- <div class="bar"><button class="p" type="submit" id="count-add">Enregistrer la ligne</button><button type="button" id="count-clear">Annuler la ligne</button></div></form>
+ <div class="bar"><button type="button" id="count-associate-existing" hidden>Associer sans recompter</button><button class="p" type="submit" id="count-add">Enregistrer la ligne</button><button type="button" id="count-clear">Annuler la ligne</button></div></form>
+ <p class="mu">L’unité peut être modifiée par ligne. En cas de changement de conditionnement, vérifiez quantité et prix unitaire : aucune conversion automatique.</p>
+ <section id="count-recall-panel" class="count-paste" hidden><div class="line"><h3>Produits inventoriés</h3><button id="count-recall-close" type="button">Fermer</button></div><label>Rechercher la DCI, le CIP ou le lot<input type="search" id="count-recall-search"></label><label>Produit / lot<select id="count-recall-results" size="6"></select></label><p class="mu" id="count-recall-state"></p><button type="button" id="count-recall-choose" class="p">Associer un code-barres</button></section>
+ <form id="count-barcode" class="count-paste" hidden><h3>Associer un code sans recompter</h3><p id="count-barcode-title"></p><div class="count-fields"><label>Association<select id="count-barcode-type"><option value="PRODUCT">DCI (tous les lots)</option><option value="LOT">Ce lot uniquement</option></select></label><label>Code-barres<input id="count-barcode-value" required maxlength="512" autocomplete="off" placeholder="Scanner ou saisir le code"></label></div><p id="count-barcode-known" class="mu"></p><div class="bar"><button class="p" type="submit">Enregistrer le code-barres</button><button id="count-barcode-close" type="button">Annuler</button></div></form>
  <div class="tw count-table"><table><thead><tr><th>Article / CIP</th><th>Lot</th><th>DLC</th><th>Quantité physique</th><th>Unité</th><th>PU FCFA</th><th>Valeur FCFA</th><th>Action</th></tr></thead><tbody id="count-rows"></tbody></table></div>
  <div class="line"><span class="mu">Les cellules sont sauvegardées localement. Une quantité vide signifie « non compté » ; saisissez 0 si le stock est nul.</span><div class="bar"><button id="count-save">Transmettre le brouillon</button><button id="count-final" class="p">Valider tout l’inventaire</button></div></div>
  </div></section></div>

@@ -34,32 +34,46 @@ async function readRecouvrables(username,password,selectedId,open=connect){
  if(!unique.size)throw fail('La liste Recouvrables sélectionnée est vide.',404);
  return {snapshot:{store,list,refreshedAt:new Date().toISOString(),items:[...unique.values()]}};
 }
-function installRecouvrablesComparison(app,pool,{read=readRecouvrables,store=configuredStore}={}){
+// Sans filtre de liste principale : tous les articles accessibles au magasin.
+const catalogueQuery='query CatalogueComplet($s:String!,$page:PaginationInput){items(storeId:$s,page:$page){... on ItemConnector{totalCount nodes{id code name unitName}}}}';
+async function readFullCatalogue(username,password,_unused,open=connect){
+ const {store,query}=await open(username,password);
+ const rows=await collectPages(query,{s:store},'items',catalogueQuery),unique=new Map();
+ for(const item of rows){
+  const id=String(item?.id||''),code=String(item?.code||'').trim(),name=String(item?.name||'').trim(),unit=String(item?.unitName||'').trim();
+  if(!id||id.length>200||!code||code.length>120||!name||name.length>300||unit.length>80)throw fail('Un produit mSupply ne dispose pas d’une identité complète.',502);
+  const entry={id,code,name,unit};
+  if(unique.has(id))throw fail('Pagination mSupply : produit répété. Relancez la synchronisation.',502);
+  unique.set(id,entry);
+ }
+ if(!unique.size)throw fail('Le catalogue mSupply accessible à ce magasin est vide.',404);
+ return {snapshot:{store,scope:'all-items',list:{id:'all-items',name:'Catalogue complet mSupply'},refreshedAt:new Date().toISOString(),items:[...unique.values()]}};
+}
+function installRecouvrablesComparison(app,pool,{read=readFullCatalogue,store=configuredStore}={}){
  let ready;
- const prepare=()=>ready??=(pool.query(`CREATE TABLE IF NOT EXISTS inventory_msupply_recouvrables (
+ const prepare=()=>ready??=(pool.query(`CREATE TABLE IF NOT EXISTS inventory_msupply_catalogue_complet (
   store_id text PRIMARY KEY, payload jsonb NOT NULL, refreshed_at timestamptz NOT NULL
- ); REVOKE ALL ON inventory_msupply_recouvrables FROM PUBLIC;`).catch(e=>{ready=null;throw e}));
+ ); REVOKE ALL ON inventory_msupply_catalogue_complet FROM PUBLIC;`).catch(e=>{ready=null;throw e}));
  const admin=(req,res)=>{res.set('Cache-Control','no-store');if(req.clinicalActor?.role!=='ADMIN'||req.inventoryDevice){res.status(403).json({ok:false,error:'Accès réservé au District.'});return false}return true};
- const error=(res,e)=>res.status(e.status===401?422:e.status||500).json({ok:false,error:e.status?e.message:'Lecture du catalogue Recouvrables impossible.'});
+ const error=(res,e)=>res.status(e.status===401?422:e.status||500).json({ok:false,error:e.status?e.message:'Lecture du catalogue complet mSupply impossible.'});
  app.get('/api/inventory/msupply-recouvrables',async(req,res)=>{
   if(!admin(req,res))return;
-  try{await prepare();const {rows}=await pool.query('SELECT payload FROM inventory_msupply_recouvrables WHERE store_id=$1',[store()]);res.json({ok:true,snapshot:rows[0]?.payload||null})}catch(e){error(res,e)}
+  try{await prepare();const {rows}=await pool.query('SELECT payload FROM inventory_msupply_catalogue_complet WHERE store_id=$1',[store()]);res.json({ok:true,snapshot:rows[0]?.payload||null})}catch(e){error(res,e)}
  });
  app.post('/api/inventory/msupply-recouvrables',async(req,res)=>{
   if(!admin(req,res))return;
   try{
-   const [username,password]=credentials(req.body),listId=req.body?.listId;
-   if(listId!=null&&(typeof listId!=='string'||listId.length>200))throw fail('Liste invalide.');
-   const data=await read(username,password,listId||undefined);
+   const [username,password]=credentials(req.body);
+   const data=await read(username,password);
    if(!data.snapshot)return res.json({ok:true,...data});
    const s=data.snapshot;
    if(s.store!==store())throw fail('Magasin mSupply différent du magasin configuré.',409);
    await prepare();
-   await pool.query(`INSERT INTO inventory_msupply_recouvrables(store_id,payload,refreshed_at) VALUES($1,$2,$3)
+   await pool.query(`INSERT INTO inventory_msupply_catalogue_complet(store_id,payload,refreshed_at) VALUES($1,$2,$3)
     ON CONFLICT(store_id) DO UPDATE SET payload=EXCLUDED.payload,refreshed_at=EXCLUDED.refreshed_at
-    WHERE inventory_msupply_recouvrables.refreshed_at<=EXCLUDED.refreshed_at`,[s.store,JSON.stringify(s),s.refreshedAt]);
+    WHERE inventory_msupply_catalogue_complet.refreshed_at<=EXCLUDED.refreshed_at`,[s.store,JSON.stringify(s),s.refreshedAt]);
    res.json({ok:true,...data});
   }catch(e){error(res,e)}
  });
 }
-module.exports={installRecouvrablesComparison,readRecouvrables,isRecouvrables};
+module.exports={installRecouvrablesComparison,readRecouvrables,readFullCatalogue,isRecouvrables};
