@@ -1,10 +1,10 @@
 name: Bureau Inventaire DS
 on:
   pull_request:
-    paths: ['inventaire/**','inventory-scanner.js','tests/inventaire-scanner.cjs','tests/inventaire-bureau.cjs','tests/inventaire-mobile.cjs','tests/inventory-apk-private.cjs','inventory-apk-release.js','inventory-apk-candidate.json','inventory-msupply-recouvrables.js','msupply-information-api.js','tests/inventory-msupply-recouvrables.cjs','.github/workflows/bureau.yml']
+    paths: ['inventaire/**','inventory-scanner.js','tests/inventaire-scanner.cjs','tests/inventaire-bureau.cjs','tests/inventaire-mobile.cjs','tests/inventory-apk-private.cjs','inventory-apk-release.js','inventory-apk-candidate.json','inventory-apk-previous.json','inventory-msupply-recouvrables.js','msupply-information-api.js','tests/inventory-msupply-recouvrables.cjs','.github/workflows/bureau.yml']
   push:
     branches: [main]
-    paths: ['inventaire/**','inventory-scanner.js','tests/inventaire-scanner.cjs','tests/inventaire-bureau.cjs','tests/inventaire-mobile.cjs','tests/inventory-apk-private.cjs','inventory-apk-release.js','inventory-apk-candidate.json','inventory-msupply-recouvrables.js','msupply-information-api.js','tests/inventory-msupply-recouvrables.cjs','.github/workflows/bureau.yml']
+    paths: ['inventaire/**','inventory-scanner.js','tests/inventaire-scanner.cjs','tests/inventaire-bureau.cjs','tests/inventaire-mobile.cjs','tests/inventory-apk-private.cjs','inventory-apk-release.js','inventory-apk-candidate.json','inventory-apk-previous.json','inventory-msupply-recouvrables.js','msupply-information-api.js','tests/inventory-msupply-recouvrables.cjs','.github/workflows/bureau.yml']
 permissions:
   contents: read
 jobs:
