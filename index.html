@@ -341,9 +341,28 @@
                     <label><b>ESPC :</b><select id="livraisons-espc" onchange="loadDistrictLivraisons()"></select></label>
                     <label><b>PROGRAMME :</b><select id="livraisons-programme" onchange="loadDistrictLivraisons()"></select></label>
                     <button class="btn-small" style="background:var(--accent);" onclick="loadDistrictLivraisons()">Actualiser</button>
+                    <button class="btn-small" type="button" id="delivery-msupply-open" style="background:#17664e;color:white;">Synchroniser mSupply</button>
                     <button class="btn-small" type="button" id="delivery-import-open">Importer un fichier Excel</button>
                     <button class="btn-small" style="background:var(--danger);" onclick="deleteDistrictLivraisonsPeriod()">Supprimer livraisons periode</button>
                 </div>
+                <dialog id="delivery-msupply-dialog" aria-labelledby="delivery-msupply-heading">
+                    <form id="delivery-msupply-form" autocomplete="off">
+                        <div class="section-heading"><h3 id="delivery-msupply-heading">Synchroniser les livraisons sortantes mSupply</h3><button type="button" id="delivery-msupply-close">Fermer</button></div>
+                        <p id="delivery-msupply-range" style="font-weight:700;"></p>
+                        <p>Toutes les structures du district sont synchronisées pour ce mois, indépendamment des filtres d’affichage. Les quantités expédiées sont exprimées en unités.</p>
+                        <label>Identifiant mSupply <input id="delivery-msupply-username" required maxlength="200" autocomplete="username"></label>
+                        <label>Mot de passe mSupply <input id="delivery-msupply-password" type="password" required maxlength="512" autocomplete="current-password"></label>
+                        <p><small>Les identifiants servent uniquement à cette synchronisation. Aucun changement n’est envoyé à mSupply.</small></p>
+                        <p id="delivery-msupply-dialog-status" role="status"></p>
+                        <div class="form-actions"><button type="submit" id="delivery-msupply-submit" class="primary-action">Lancer la synchronisation</button></div>
+                    </form>
+                </dialog>
+                <p id="delivery-msupply-status" role="status" hidden></p>
+                <details id="delivery-msupply-issues" hidden style="margin:12px 0;">
+                    <summary id="delivery-msupply-issue-count"></summary>
+                    <p>Ces lignes n’ont pas été ajoutées afin de ne pas fausser les rapports. Vérifiez les correspondances dans le catalogue ou les livraisons existantes.</p>
+                    <div class="dashboard-wrap" style="max-height:360px;overflow:auto;"><table class="dashboard-table"><thead><tr><th>Structure</th><th>Code structure</th><th>Code produit</th><th>Produit</th><th>Facture</th><th>Date</th><th>Quantité</th><th>À vérifier</th></tr></thead><tbody id="delivery-msupply-issue-rows"></tbody></table></div>
+                </details>
                 <div class="dashboard-wrap">
                     <table class="dashboard-table">
                         <thead>
@@ -463,6 +482,7 @@
 <script src="/pnls-download.js"></script>
 <script src="/clinical-ui.js?v=20261208-base-excel"></script>
 <script src="/delivery-archive-ui.js"></script>
+<script src="/delivery-msupply-ui.js?v=1"></script>
 <script src="/requisitions-filters.js?v=1"></script>
 <script src="/requisitions-ui.js?v=filtres"></script>
 <script src="/stock-information-ui.js?v=20261216-inventaire-cmm-defaut"></script>
@@ -1024,7 +1044,8 @@ async function loadDistrictLivraisons() {
             ld.quantite_livree,
             ld.num_facture,
             ld.date_livraison,
-            COALESCE(ld.type_livraison, 'MENSUELLE') AS type_livraison
+            COALESCE(ld.type_livraison, 'MENSUELLE') AS type_livraison,
+            CASE WHEN ld.id < 0 AND strpos(ld.reference_livraison,'MSUPPLY_OUT:')=1 THEN 'mSupply' ELSE '' END AS source
         FROM normalized_livraisons ld
         LEFT JOIN entites e
           ON regexp_replace(upper(COALESCE(e.code_structure, '')), '[^A-Z0-9]', '', 'g') = ld.norm_structure
@@ -1048,7 +1069,7 @@ async function loadDistrictLivraisons() {
             <td>${formatBilanNumber(r.quantite_livree)}</td>
             <td>${htmlEscape(r.num_facture || '')}</td>
             <td>${htmlEscape(r.date_livraison || '')}</td>
-            <td>${htmlEscape(r.type_livraison || '')}</td>
+            <td>${htmlEscape(r.type_livraison || '')}${r.source ? '<br><small>mSupply</small>' : ''}</td>
         </tr>`).join('')
         : '<tr><td colspan="9">Aucune livraison trouvee pour cette periode.</td></tr>';
 }
