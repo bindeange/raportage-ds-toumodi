@@ -590,40 +590,207 @@ $('count-code').onkeydown=e=>{
 };
 $('count-suggestions').onclick=e=>{const b=e.target.closest('[data-result]');if(b)chooseCountSuggestion(countSuggestions[Number(b.dataset.result)])};
 document.addEventListener('click',e=>{if(!e.target.closest('.count-lookup'))hideCountSuggestions()});
+let countPasteEpoch=0,countPasteSnapshot=null,countPasteSummary=null,countPasteApplying=false,countMsupplyLoading=false,countPasteLabels=new Map();
+const isCurrentRecouvrables=()=>pk(countDraft?.program||'')==='recouvrables';
 function resetCountPaste(){
- countPasteRows=[];$('count-paste').hidden=true;$('count-paste-text').value='';$('count-paste-rows').textContent='';$('count-paste-state').textContent='';$('count-paste-review').hidden=true;
+ countPasteEpoch++;countPasteRows=[];countPasteSnapshot=null;countPasteSummary=null;countPasteApplying=false;countMsupplyLoading=false;countPasteLabels=new Map();
+ $('count-paste').hidden=true;$('count-paste-text').value='';$('count-paste-text').disabled=false;$('count-paste-preview').disabled=false;$('count-paste-close').disabled=false;
+ $('count-paste-rows').textContent='';$('count-paste-state').textContent='';$('count-paste-review').hidden=true;
+ $('count-msupply-state').textContent='';$('count-msupply-user').value='';$('count-msupply-password').value='';$('count-msupply-login').hidden=true;
+ $('count-msupply-list-label').hidden=true;$('count-msupply-list').innerHTML='<option value="">Choisir la liste</option>';
 }
-$('count-paste-open').onclick=()=>{if(countBusy||referenceLoading)return;hideCountSuggestions();if(!$('count-line').hidden){msg('Terminez l’association du code avant le collage.',true);return}$('count-paste').hidden=false;$('count-paste-text').focus()};
-$('count-paste-close').onclick=()=>{if(countPasteRows.length&&!confirm('Fermer sans ajouter les DCI préparées ?'))return;resetCountPaste()};
-$('count-paste-text').oninput=()=>{countPasteRows=[];$('count-paste-review').hidden=true;$('count-paste-state').textContent=''};
+$('count-paste-open').onclick=()=>{if(countBusy||referenceLoading||countPasteApplying)return;hideCountSuggestions();if(!$('count-line').hidden){msg('Terminez l’association du code avant le collage.',true);return}$('count-paste').hidden=false;$('count-paste-text').focus()};
+$('count-paste-close').onclick=()=>{
+ if(countPasteApplying)return;
+ if(countPasteRows.length&&!confirm(countPasteRows.length+' DCI restent à rapprocher. Fermer sans les ajouter ? Les lignes reconnues sont déjà conservées dans le brouillon.'))return;
+ resetCountPaste();
+};
+$('count-paste-text').oninput=()=>{
+ countPasteEpoch++;countPasteRows=[];countPasteSnapshot=null;countPasteSummary=null;countMsupplyLoading=false;
+ $('count-paste-review').hidden=true;$('count-paste-state').textContent='';$('count-msupply-password').value='';$('count-msupply-login').hidden=true;
+};
+function pasteSummary(){
+ const s=countPasteSummary;if(!s)return '';
+ return s.recognized+' DCI reconnue(s) automatiquement · '+s.added+' ligne(s) ajoutée(s) · '+s.present+' déjà présente(s) ou répétée(s) · '+countPasteRows.length+' à rapprocher'+(s.ignored?' · '+s.ignored+' ignorée(s)':'');
+}
+function finishCountPaste(){
+ const state=pasteSummary();resetCountPaste();renderCount();$('count-scan-state').textContent=state+'. Renseignez les quantités physiques.';
+}
+function renderPasteLabels(){
+ const ps=countProducts(),labels=new Map();
+ for(const p of ps){let label=CountRecognition.label(p);if(labels.has(label))label+=' · '+p.id;labels.set(label,p)}
+ countPasteLabels=labels;
+ $('count-paste-local-options').innerHTML=[...labels.keys()].map(label=>'<option value="'+esc(label)+'"></option>').join('');
+}
+function candidateLabel(r,localByCode){
+ const p=r.item,local=localByCode?.get(p.code)||[];
+ let target='';
+ if(localByCode)target=local.length>1?' · CIP local ambigu':local.length===1?' · Catalogue : '+local[0].name+(local[0].unit?' ('+local[0].unit+')':''):' · À créer dans le catalogue';
+ return (r.exact?'Concordance exacte':'Suggestion — vérifier '+(r.sameNumbers?'la présentation':'le dosage et la présentation'))+' : '+p.name+' · CIP '+p.code+(p.unit?' · '+p.unit:' · unité non renseignée')+target;
+}
+function renderCountPaste(){
+ renderPasteLabels();
+ const localByCode=new Map();
+ if(isCurrentRecouvrables())for(const p of countProducts())if(p.cip){const code=String(p.cip);if(!localByCode.has(code))localByCode.set(code,[]);localByCode.get(code).push(p)}
+ $('count-paste-rows').innerHTML=countPasteRows.map((r,i)=>{
+  const matches=countPasteSnapshot?CountRecognition.compare(r.name,countPasteSnapshot.items):[];
+  if(r.msId&&!matches.some(x=>x.item.id===r.msId))r.msId='';
+  const exact=matches.filter(m=>m.exact).length, status=!countPasteSnapshot?(countMsupplyLoading?'Recherche de la liste…':'Liste mSupply à synchroniser'):exact>1?'Plusieurs correspondances exactes':exact===1?'1 correspondance exacte à confirmer':matches.length?'Suggestions à vérifier':'Aucune correspondance dans cette liste';
+  let remote='<small>'+esc(status)+'</small>';
+  if(matches.length&&isCurrentRecouvrables()){
+   const top=matches.find(m=>m.item.id===r.msId)||matches[0];
+   remote+='<small class="count-msupply-best">'+esc(candidateLabel(top,localByCode))+'</small>';
+   remote+='<select data-msupply="'+i+'" aria-label="Correspondance mSupply '+esc(r.name)+'"><option value="">Choisir une correspondance…</option>'+matches.map(m=>'<option value="'+esc(m.item.id)+'"'+(r.msId===m.item.id?' selected':'')+'>'+esc(candidateLabel(m,localByCode))+'</option>').join('')+'</select>';
+  }else if(matches.length)remote+='<ul>'+matches.map(m=>'<li>'+esc(candidateLabel(m))+'</li>').join('')+'</ul><small>À traiter dans un inventaire Recouvrables.</small>';
+  return '<tr><td>'+esc(r.name)+(r.ambiguous?'<small>Plusieurs DCI locales identiques</small>':'')+(r.error?'<small class="err">'+esc(r.error)+'</small>':'')+'</td><td><input data-paste="'+i+'" list="count-paste-local-options" autocomplete="off" aria-label="Correspondance locale '+esc(r.name)+'" placeholder="Chercher dans ce programme" value="'+esc(r.localValue||'')+'"></td><td>'+remote+'</td><td><button type="button" data-paste-ignore="'+i+'">Ignorer</button></td></tr>';
+ }).join('');
+ $('count-msupply-program-note').textContent=isCurrentRecouvrables()?'Confirmez la DCI et le CIP proposés. Un article absent du catalogue pourra être créé dans Recouvrables ; quantité et prix inconnu restent à saisir.':'Les correspondances Recouvrables sont proposées à titre de comparaison ; elles ne sont pas ajoutées à un programme différent.';
+ $('count-paste-review').hidden=!countPasteRows.length;
+ updateCountPaste();
+}
+function updateCountPaste(){
+ $('count-paste-state').textContent=pasteSummary();
+ const selected=countPasteRows.filter(r=>r.localId||r.msId).length;
+ $('count-paste-apply').disabled=!selected||countBusy||countPasteApplying;
+ $('count-paste-apply').textContent='Ajouter les rapprochements sélectionnés'+(selected?' ('+selected+')':'');
+}
+function showCountMsupplySnapshot(snapshot){
+ countPasteSnapshot=snapshot&&Array.isArray(snapshot.items)&&snapshot.list&&snapshot.refreshedAt?snapshot:null;
+ if(countPasteSnapshot){
+  const s=countPasteSnapshot;
+  $('count-msupply-state').textContent=s.list.name+' · '+s.items.length+' produit(s) · synchronisée le '+new Date(s.refreshedAt).toLocaleString('fr-FR')+'. Comparaison avec cette liste sauvegardée.';
+  $('count-msupply-login').hidden=true;
+ }else{
+  $('count-msupply-state').textContent='Aucune liste Recouvrables mSupply synchronisée. Connectez-vous pour réaliser la comparaison.';
+  $('count-msupply-login').hidden=false;
+ }
+ renderCountPaste();
+}
+async function loadCountMsupply(epoch,draft){
+ countMsupplyLoading=true;$('count-msupply-state').textContent='Lecture de la liste Recouvrables mSupply sauvegardée…';renderCountPaste();
+ try{
+  const res=await api('/msupply-recouvrables');
+  if(epoch!==countPasteEpoch||countDraft!==draft)return;
+  countMsupplyLoading=false;showCountMsupplySnapshot(res.snapshot);
+ }catch(e){
+  if(epoch!==countPasteEpoch||countDraft!==draft)return;
+  countMsupplyLoading=false;showCountMsupplySnapshot(null);$('count-msupply-state').textContent='Liste mSupply indisponible : '+e.message+'. Les DCI reconnues restent dans le tableau.';
+ }
+}
+$('count-msupply-refresh').onclick=()=>{
+ $('count-msupply-login').hidden=!$('count-msupply-login').hidden;
+ if(!$('count-msupply-login').hidden)$('count-msupply-user').focus();else $('count-msupply-password').value='';
+};
+$('count-msupply-login').onsubmit=run(async e=>{
+ e.preventDefault();if(countMsupplyLoading||countPasteApplying||!countPasteRows.length)return;
+ const epoch=countPasteEpoch,draft=countDraft,username=$('count-msupply-user').value,password=$('count-msupply-password').value,listId=$('count-msupply-list').value;
+ if(!$('count-msupply-list-label').hidden&&!listId)throw Error('Choisissez la liste Recouvrables.');
+ if(!$('count-msupply-list-label').hidden&&!confirm('Confirmez que la liste sélectionnée est celle des produits Recouvrables.'))return;
+ countMsupplyLoading=true;$('count-msupply-sync').disabled=true;$('count-msupply-state').textContent='Connexion mSupply et téléchargement de la liste complète…';
+ try{
+  const res=await api('/msupply-recouvrables','POST',{username,password,...(listId?{listId}:{})});
+  if(epoch!==countPasteEpoch||countDraft!==draft)return;
+  if(Array.isArray(res.choices)){
+   $('count-msupply-list-label').hidden=false;
+   $('count-msupply-list').innerHTML='<option value="">Choisir la liste Recouvrables</option>'+res.choices.map(l=>'<option value="'+esc(l.id)+'">'+esc(l.name)+'</option>').join('');
+   $('count-msupply-state').textContent=res.explicit?'Le nom Recouvrables n’a pas été identifié automatiquement. Sélectionnez précisément sa liste et ressaisissez le mot de passe.':'Plusieurs listes Recouvrables : choisissez la bonne liste et ressaisissez le mot de passe.';
+  }else{
+   $('count-msupply-list-label').hidden=true;$('count-msupply-list').value='';countMsupplyLoading=false;showCountMsupplySnapshot(res.snapshot);
+  }
+ }catch(e){if(epoch===countPasteEpoch&&countDraft===draft)$('count-msupply-state').textContent='Synchronisation mSupply non effectuée : '+e.message+(countPasteSnapshot?' La liste sauvegardée reste affichée.':'')}
+ finally{if(epoch===countPasteEpoch&&countDraft===draft){$('count-msupply-password').value='';$('count-msupply-sync').disabled=false;countMsupplyLoading=false}}
+});
 $('count-paste-preview').onclick=run(async()=>{
- if(!countDraft||countBusy||referenceLoading)return;
+ if(!countDraft||countBusy||referenceLoading||countPasteApplying)return;
  const rows=$('count-paste-text').value.split(/\r?\n|\r/).map(row=>row.split('\t'));
  if(rows.some(r=>r.slice(1).some(c=>c.trim())))throw Error('Collez une seule colonne Excel, sans les autres cellules.');
  const names=rows.map(r=>r[0].trim()).filter(Boolean);
  if(['dci','designation','article','designation article','nom article'].includes(normDCI(names[0])))names.shift();
  if(!names.length||names.length>1500)throw Error('Collez entre 1 et 1 500 DCI à la fois.');
- const ps=countProducts(),opts=ps.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+(p.cip?' · '+esc(p.cip):'')+'</option>').join('');
- countPasteRows=names.map(name=>{const exact=ps.filter(p=>normDCI(p.name)===normDCI(name));return {name,productId:exact.length===1?exact[0].id:'',ambiguous:exact.length>1}});
- $('count-paste-rows').innerHTML=countPasteRows.map((r,i)=>'<tr><td>'+esc(r.name)+'</td><td>'+(r.productId?esc(ps.find(p=>p.id===r.productId).name):'<select data-paste="'+i+'" aria-label="Correspondance '+esc(r.name)+'"><option value="">Choisir…</option>'+opts+'<option value="__ignore__">Ignorer cette DCI volontairement</option></select>')+'</td><td>'+(r.productId?'Reconnue':r.ambiguous?'Plusieurs correspondances':'À rapprocher')+'</td></tr>').join('');
- $('count-paste-review').hidden=false;updateCountPaste();
+ const draft=countDraft,ps=countProducts(),epoch=++countPasteEpoch;
+ const recognized=names.map(name=>({name,...CountRecognition.recognizeLocal(name,ps)}));
+ const ids=new Set(recognized.filter(r=>r.product).map(r=>r.product.id));
+ if(draft.lines.length+[...ids].filter(id=>!draft.lines.some(l=>l.productId===id)).length>10000)throw Error('Limite de 10 000 lignes par inventaire.');
+ const before=draft.lines.length;
+ for(const id of ids)addCountProduct(ps.find(p=>p.id===id));
+ const added=draft.lines.length-before,known=recognized.filter(r=>r.product).length;
+ countPasteSummary={recognized:known,added,present:known-added,ignored:0};
+ countPasteRows=recognized.filter(r=>!r.product).map(r=>({name:r.name,ambiguous:r.ambiguous,localValue:'',localId:'',msId:'',error:''}));
+ countPasteSnapshot=null;countMsupplyLoading=false;$('count-msupply-password').value='';$('count-msupply-user').value='';$('count-msupply-list-label').hidden=true;$('count-msupply-list').value='';$('count-msupply-login').hidden=true;$('count-msupply-sync').disabled=false;
+ // Sauvegarder la partie reconnue avant toute connexion à mSupply.
+ saveCountLocal();renderCount();
+ if(!countPasteRows.length){finishCountPaste();return}
+ renderCountPaste();await loadCountMsupply(epoch,draft);
 });
-function updateCountPaste(){
- const unresolved=countPasteRows.filter(r=>!r.productId).length,ignored=countPasteRows.filter(r=>r.productId==='__ignore__').length;
- $('count-paste-state').textContent=countPasteRows.length+' DCI · '+unresolved+' à rapprocher · '+ignored+' ignorée(s)';
- $('count-paste-apply').disabled=unresolved>0||countBusy;
-}
-$('count-paste-rows').onchange=e=>{const el=e.target.closest('[data-paste]');if(el){countPasteRows[Number(el.dataset.paste)].productId=el.value;updateCountPaste()}};
+$('count-paste-rows').oninput=e=>{
+ const el=e.target.closest('[data-paste]');if(!el)return;
+ const r=countPasteRows[Number(el.dataset.paste)];if(!r)return;
+ r.localValue=el.value;
+ const product=countPasteLabels.get(el.value)||CountRecognition.recognizeLocal(el.value,countProducts()).product;
+ r.localId=product?.id||'';if(r.localId){r.msId='';const remote=$('count-paste-rows').querySelector('[data-msupply="'+el.dataset.paste+'"]');if(remote)remote.value=''}
+ updateCountPaste();
+};
+$('count-paste-rows').onchange=e=>{
+ const el=e.target.closest('[data-msupply]');if(!el||!isCurrentRecouvrables())return;
+ const r=countPasteRows[Number(el.dataset.msupply)];if(!r)return;
+ r.msId=el.value;if(r.msId){r.localId='';r.localValue='';const local=$('count-paste-rows').querySelector('[data-paste="'+el.dataset.msupply+'"]');if(local)local.value=''}
+ renderCountPaste();
+};
+$('count-paste-rows').onclick=e=>{
+ const el=e.target.closest('[data-paste-ignore]');if(!el||countPasteApplying)return;
+ countPasteRows.splice(Number(el.dataset.pasteIgnore),1);countPasteSummary.ignored++;
+ if(!countPasteRows.length)finishCountPaste();else renderCountPaste();
+};
 $('count-paste-apply').onclick=run(async()=>{
- if(!countDraft||countBusy||referenceLoading||countPasteRows.some(r=>!r.productId))return;
- const before=countDraft.lines.length,ps=countProducts();let first=-1;
- const accepted=countPasteRows.filter(r=>r.productId!=='__ignore__'),ids=[...new Set(accepted.map(r=>r.productId))];
- if(ids.some(id=>!ps.some(p=>p.id===id)))throw Error('Le catalogue a changé. Refaites le rapprochement.');
- if(before+ids.filter(id=>!countDraft.lines.some(l=>l.productId===id)).length>10000)throw Error('Limite de 10 000 lignes par inventaire.');
- for(const id of ids){const i=addCountProduct(ps.find(p=>p.id===id));if(first<0)first=i}
- const added=countDraft.lines.length-before;saveCountLocal();resetCountPaste();renderCount();
- $('count-scan-state').textContent=added+' nouvelle(s) ligne(s) · '+(accepted.length-added)+' DCI déjà présente(s) ou répétée(s). Renseignez les quantités physiques.';
- if(first>=0)focusCountRow(first);
+ if(!countDraft||countBusy||referenceLoading||countPasteApplying)return;
+ const draft=countDraft,epoch=countPasteEpoch,selected=countPasteRows.filter(r=>r.localId||r.msId);
+ if(!selected.length)return;
+ const remote=selected.filter(r=>r.msId);
+ if(remote.length){
+  if(!isCurrentRecouvrables())throw Error('Les articles Recouvrables doivent être ajoutés dans le programme Recouvrables.');
+  if(!countPasteSnapshot)throw Error('Actualisez la liste mSupply.');
+  if(!confirm('Confirmez les '+remote.length+' rapprochement(s) Recouvrables sélectionné(s), y compris les dosages, formes et CIP. Les articles absents seront créés dans le catalogue ; le prix et la quantité non connus resteront à renseigner.'))return;
+ }
+ if(draft.lines.length+selected.length>10000)throw Error('Limite de 10 000 lignes par inventaire.');
+ countPasteApplying=true;$('count-paste-text').disabled=true;$('count-paste-preview').disabled=true;$('count-paste-close').disabled=true;$('count-paste-rows').inert=true;renderCount();updateCountPaste();
+ try{
+  for(const r of selected){
+   if(epoch!==countPasteEpoch||countDraft!==draft)return;
+   r.error='';
+   try{
+    let p=r.localId?countProducts().find(p=>p.id===r.localId):null,created=false;
+    if(r.localId&&!p)throw Error('Article local indisponible. Actualisez le catalogue.');
+    if(r.msId){
+     const item=countPasteSnapshot.items.find(x=>x.id===r.msId);
+     if(!item)throw Error('Produit mSupply indisponible. Actualisez la liste.');
+     const candidates=countProducts().filter(p=>String(p.cip||'')===item.code);
+     if(candidates.length>1)throw Error('CIP ambigu dans le catalogue local.');
+     p=candidates[0];
+     if(!p){
+      if(!item.unit)throw Error('Unité absente dans mSupply : complétez d’abord la fiche du catalogue.');
+      const result=await api('/articles/create','POST',{article:{id:crypto.randomUUID(),name:item.name,cip:item.code,unit:item.unit,program_name:draft.program,unit_price_fcfa:0}});
+      if(epoch!==countPasteEpoch||countDraft!==draft)return;
+      if(!result.article||String(result.article.program_id)!==String(draft.programId)||result.article.cip!==item.code)throw Error('Création du produit non confirmée.');
+      p={...result.article,lots:[],barcodes:[],barcode_details:[]};
+      const existing=products.find(x=>x.id===p.id);if(existing)p=existing;else products.push(p);
+      created=result.created===true;
+     }
+    }
+    const before=draft.lines.length,i=addCountProduct(p);
+    if(i<0)throw Error('Ajout au brouillon impossible.');
+    if(draft.lines.length>before){
+     countPasteSummary.added++;
+     if(created){draft.lines[i].source='mSupply Recouvrables';draft.lines[i].unitPriceFcfa=null}
+    }else countPasteSummary.present++;
+    countPasteRows.splice(countPasteRows.indexOf(r),1);saveCountLocal();renderCount();
+   }catch(e){if(epoch!==countPasteEpoch||countDraft!==draft)return;r.error=e.message}
+  }
+ }finally{
+  if(epoch===countPasteEpoch&&countDraft===draft){
+   countPasteApplying=false;$('count-paste-text').disabled=false;$('count-paste-preview').disabled=false;$('count-paste-close').disabled=false;$('count-paste-rows').inert=false;
+   if(!countPasteRows.length)finishCountPaste();else {renderCountPaste();renderCount()}
+  }
+ }
 });
 function clearCountLine(){
  countEditing=null;countPendingScan=null;$('count-line').reset();$('count-line').hidden=true;$('count-code').value='';$('count-scan-state').textContent='';
@@ -650,7 +817,7 @@ function renderCount(){
   const p=ps.find(p=>p.id===l.productId),lots=[...countLots(p).entries()];
   return '<tr data-index="'+i+'" class="'+(!hasValue(l.quantity)?'count-unfilled':'')+'"><td>'+esc(l.productName)+'<small class="count-source">'+esc([l.cip?'CIP '+l.cip:'',l.source||''].filter(Boolean).join(' · '))+'</small></td><td>'+field(l,'lot','maxlength="120" list="count-lots-'+i+'" autocomplete="off"')+'<datalist id="count-lots-'+i+'">'+lots.map(([lot,expiry])=>'<option value="'+esc(lot)+'">'+esc(expiry)+'</option>').join('')+'</datalist></td><td>'+field(l,'expiry','type="date"')+'</td><td>'+field(l,'quantity','type="number" min="0" max="99999999999" step="0.001" placeholder="À compter"')+'</td><td>'+field(l,'unit','maxlength="80"')+'</td><td>'+field(l,'unitPriceFcfa','type="number" min="0" max="999999999999" step="0.01"')+'</td><td data-amount>'+((hasValue(l.quantity)&&hasValue(l.unitPriceFcfa))?fcfa(Number(l.quantity)*Number(l.unitPriceFcfa)):'—')+'</td><td><button type="button" data-other="'+i+'" '+(countBusy?'disabled':'')+'>Autre lot</button><button type="button" data-remove="'+i+'" '+(countBusy?'disabled':'')+'>Retirer</button></td></tr>';
  }).join('')||'<tr><td colspan="8" class="mu">Aucun article. Recherchez, scannez ou collez les DCI depuis Excel.</td></tr>';
- $('count-save').disabled=$('count-final').disabled=countBusy||referenceLoading||!d.lines.length;
+ $('count-save').disabled=$('count-final').disabled=countBusy||countPasteApplying||referenceLoading||!d.lines.length;
 }
 $('count-rows').onclick=run(async e=>{
  if(!countDraft||countBusy)return;
@@ -694,7 +861,7 @@ $('count-start').onsubmit=run(async e=>{
  saveCountLocal();resetCountReferences();resetCountPaste();clearCountLine();renderCount();await loadCountReferences(countDraft);$('count-code').focus();
 });
 $('count-new').onclick=run(async()=>{
- if(countBusy)return;
+ if(countBusy||countPasteApplying)return;
  if(!confirm('Abandonner ce brouillon local et commencer un nouveau comptage ? '+(countDraft.revision?'Le brouillon déjà transmis restera sur Neon.':'')))return;
  await closePhone();localStorage.removeItem(countKey());countDraft=null;resetCountReferences();resetCountPaste();clearCountLine();renderCount();
 });
@@ -814,7 +981,7 @@ async function transmitCount(){
  d.revision=result.sync_revision;d.dirty=false;saveCountLocal();renderCount();return d;
 }
 async function saveDesktopCount(finalize){
- if(countBusy||referenceLoading||!countDraft)return;
+ if(countBusy||countPasteApplying||referenceLoading||!countDraft)return;
  if(finalize&&!confirm('Attestez-vous que tout le stock de ce programme a été compté et valorisé ?'))return;
  countBusy=true;renderCount();$('count-line').inert=true;$('count-scan-form').inert=true;
  try{

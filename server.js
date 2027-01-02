@@ -138,6 +138,7 @@ app.post('/api/inventory/apk/publish',apkRelease.admin,express.raw({type:APK_TYP
 const deliveryImport = require('./delivery-import');
 require('./requisitions-api').installRequisitions(app, pool);
 require('./msupply-information-api').installMsupplyInformation(app, pool);
+require('./inventory-msupply-recouvrables').installRecouvrablesComparison(app, pool);
 
 function normalizeRecord(table, record) {
     const normalized = { ...record };

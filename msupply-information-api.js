@@ -87,8 +87,9 @@ async function graph(query, variables, token, signal) {
   }
   return data.data;
 }
+const configuredStore = () => process.env.MSUPPLY_STORE_ID || defaultStore;
 async function connect(username, password) {
-  const store = process.env.MSUPPLY_STORE_ID || defaultStore;
+  const store = configuredStore();
   const signal = AbortSignal.timeout(75000);
   const { authToken } = await graph(loginQuery, { username, password }, null, signal);
   if (!authToken?.token) throw fail('Identifiants mSupply refusés.', 401);
@@ -531,6 +532,6 @@ function installMsupplyInformation(app, pool) {
     }
   });
 }
-module.exports = { installMsupplyInformation, readDistrict };
+module.exports = { installMsupplyInformation, readDistrict, connect, collectPages, credentials, configuredStore };
 
 

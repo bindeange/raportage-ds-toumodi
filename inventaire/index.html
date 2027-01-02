@@ -1,5 +1,5 @@
 <!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Inventaire DS | District sanitaire de Toumodi</title>
-<meta name="theme-color" content="#0f766e"><link rel="manifest" href="bureau.webmanifest"><link rel="stylesheet" href="bureau.css"><script defer src="xlsx.min.js"></script><script defer src="bureau.js"></script><script defer src="finance.js"></script></head><body>
+<meta name="theme-color" content="#0f766e"><link rel="manifest" href="bureau.webmanifest"><link rel="stylesheet" href="bureau.css"><script defer src="xlsx.min.js"></script><script defer src="count-recognition.js"></script><script defer src="bureau.js"></script><script defer src="finance.js"></script></head><body>
 <div id="msg" role="status" hidden></div>
 <section id="login-card" hidden><aside><div class="brand"><i><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10 M8 4l9 5"/></svg></i><span>Inventaire <b>DS</b><small>DISTRICT DE TOUMODI</small></span></div><div><small>ESPACE DISTRICT</small><h1>Suivi des inventaires</h1><p>Retrouvez les comptages des agents, suivez les stocks et préparez le catalogue des structures sanitaires.</p>
 <svg viewBox="0 0 420 152" fill="none" stroke="#7de0c6" stroke-width="2" aria-hidden="true"><path d="M0 139H420M14 139V58h91v81m0 0V21h116v118m0 0V58h88v81M139 139V93h48v46M163 93v46M148 50h10V40h11v10h10v11h-10v10h-11V61h-10z" /><path d="M31 77h17v17H31zM66 77h17v17H66zM31 108h17v17H31zM66 108h17v17H66zM240 77h17v17h-17zM273 77h17v17h-17zM240 108h17v17h-17zM273 108h17v17h-17z" fill="#7de0c6" opacity=".35"/><path d="M362 139V75m0 36-18-19m18 7 14-16M362 45C334 45 318 116 362 116S390 45 362 45Z"/></svg></div>
@@ -38,7 +38,29 @@
  <div class="bar"><button class="p" type="submit">Rechercher / scanner</button><button type="button" id="count-phone">Téléphone scanner</button><button type="button" id="count-next" hidden>Code suivant</button><button type="button" id="count-paste-open">Coller les DCI Excel</button></div></form>
  <div id="phone-panel" hidden><p id="phone-state" role="status" class="mu"></p><div class="bar"><input id="phone-code" readonly aria-label="Code de liaison"><button id="phone-copy">Copier le code</button><button id="phone-link">Copier le lien</button><button id="phone-close">Déconnecter</button></div><p class="mu">Sur l’APK : choisissez « Lecteur pour ordinateur », puis collez le code. L’accès Internet du PC et du téléphone doit être actif.</p></div>
  <p id="count-scan-state" class="mu" role="status"></p><p id="count-reference-state" class="mu" role="status"></p></div>
- <section id="count-paste" class="count-paste" hidden><div class="line"><h3>Importer une colonne de DCI</h3><button type="button" id="count-paste-close">Fermer</button></div><label for="count-paste-text">Copiez la colonne des désignations dans Excel et collez-la ici.</label><textarea id="count-paste-text" rows="6" placeholder="Amoxicilline 500 mg gélule&#10;Paracétamol 500 mg comprimé"></textarea><div class="bar"><button type="button" id="count-paste-preview" class="p">Rechercher les correspondances</button></div><p id="count-paste-state" role="status" class="mu"></p><div id="count-paste-review" hidden><div class="tw"><table><thead><tr><th>DCI collée</th><th>Article du programme</th><th>Correspondance</th></tr></thead><tbody id="count-paste-rows"></tbody></table></div><button type="button" id="count-paste-apply" class="p">Ajouter au tableau</button></div></section>
+ <section id="count-paste" class="count-paste" hidden>
+ <div class="line"><h3>Importer une colonne de DCI</h3><button type="button" id="count-paste-close">Terminer</button></div>
+ <label for="count-paste-text">Collez les désignations copiées depuis Excel. Les DCI reconnues sont ajoutées immédiatement au tableau.</label>
+ <textarea id="count-paste-text" rows="6" placeholder="Amoxicilline 500 mg gélule&#10;Paracétamol 500 mg comprimé"></textarea>
+ <div class="bar"><button type="button" id="count-paste-preview" class="p">Reconnaître et ajouter les DCI</button></div>
+ <p id="count-paste-state" role="status" class="mu"></p>
+ <div id="count-paste-review" hidden>
+  <div class="count-msupply"><div class="line"><h4>DCI non reconnues · liste Recouvrables mSupply</h4><button type="button" id="count-msupply-refresh">Actualiser la liste</button></div>
+   <p id="count-msupply-state" class="mu" role="status"></p>
+   <form id="count-msupply-login" hidden>
+    <p class="mu">Connexion en lecture seule au magasin du District. Les identifiants ne sont pas mémorisés.</p>
+    <label>Identifiant mSupply<input id="count-msupply-user" autocomplete="username" required maxlength="200"></label>
+    <label>Mot de passe mSupply<input id="count-msupply-password" type="password" autocomplete="current-password" required maxlength="512"></label>
+    <label id="count-msupply-list-label" hidden>Liste Recouvrables<select id="count-msupply-list"><option value="">Choisir la liste</option></select></label>
+    <button type="submit" class="p" id="count-msupply-sync">Synchroniser la liste</button>
+   </form>
+   <p class="mu" id="count-msupply-program-note"></p>
+  </div>
+  <datalist id="count-paste-local-options"></datalist>
+  <div class="tw count-paste-review"><table><thead><tr><th>DCI collée</th><th>Article du programme (manuel)</th><th>Comparaison Recouvrables mSupply</th><th>Action</th></tr></thead><tbody id="count-paste-rows"></tbody></table></div>
+  <button type="button" id="count-paste-apply" class="p">Ajouter les rapprochements sélectionnés</button>
+ </div>
+ </section>
  <form id="count-line" hidden><h3>Associer un code non reconnu</h3><div class="count-fields">
  <label>Article<select id="count-product" required></select></label><label>Lot existant<select id="count-known-lot"></select></label><label>N° de lot<input id="count-lot" maxlength="120" autocomplete="off" placeholder="Nouveau lot ou lot existant"></label><label>Date de péremption<input type="date" id="count-expiry"></label>
  <label>Quantité comptée<input id="count-quantity" type="number" min="0" step="0.001" required></label><label>Unité<input id="count-unit" readonly></label><label>Prix unitaire FCFA<input id="count-price" type="number" min="0" step="0.01" required></label>
