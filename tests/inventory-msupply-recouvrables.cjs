@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict');
-const {readRecouvrables,isRecouvrables,installRecouvrablesComparison}=require('../inventory-msupply-recouvrables');
+const {readRecouvrables,readFullCatalogue,isRecouvrables,installRecouvrablesComparison}=require('../inventory-msupply-recouvrables');
 const {recognizeLocal,compare}=require('../inventaire/count-recognition');
 const entry=(i)=>({id:'line-'+i,item:{id:'item-'+i,code:'CIP-'+i,name:'Produit '+i,unitName:'Comprimé'}});
 const items=Array.from({length:102},(_,i)=>entry(i));
@@ -25,6 +25,8 @@ function response(){return{code:200,cached:'',set(k,v){if(k==='Cache-Control')th
  assert(recognizeLocal(local[0].name,[...local,{...local[0],id:'duplicate'}]).ambiguous);
  const suggested=compare('Paracetamol 500mg comprimé',local);assert.equal(suggested[0].item.id,'a');assert.equal(suggested[0].exact,false);assert.equal(suggested.find(r=>r.item.id==='b').sameNumbers,false);
  assert.equal(compare('INSULINE',local).length,0);
+ const all=await readFullCatalogue('test','pw',undefined,async()=>({store:'district',query:async(q,v)=>{assert.match(q,/items\(storeId:/);assert.doesNotMatch(q,/masterLists|masterListLines|filter:/);return {items:{totalCount:items.length,nodes:items.slice(v.page.offset,v.page.offset+v.page.first).map(x=>x.item)}}}}));
+ assert.equal(all.snapshot.scope,'all-items');assert.equal(all.snapshot.items.length,102);assert.equal(all.snapshot.items[101].code,'CIP-101');
  const handlers=new Map(),app={get:(p,h)=>handlers.set('GET',h),post:(p,h)=>handlers.set('POST',h)};
  let persisted=null,reads=0;
  const pool={query:async(sql,params)=>{
@@ -33,7 +35,7 @@ function response(){return{code:200,cached:'',set(k,v){if(k==='Cache-Control')th
   if(sql.startsWith('INSERT')){persisted=JSON.parse(params[1]);assert(!params[1].includes('motdepasse'));return {rows:[]}}
   throw Error(sql);
  }};
- installRecouvrablesComparison(app,pool,{store:()=> 'district',read:async(username,password)=>{reads++;assert.equal(username,'admin');assert.equal(password,'motdepasse');return result}});
+ installRecouvrablesComparison(app,pool,{store:()=> 'district',read:async(username,password)=>{reads++;assert.equal(username,'admin');assert.equal(password,'motdepasse');return all}});
  for(const actor of [{clinicalActor:{role:'USER'}},{clinicalActor:{role:'ADMIN'},inventoryDevice:{}},{}]){
   for(const method of ['GET','POST']){const res=response();await handlers.get(method)(actor,res);assert.equal(res.code,403)}
  }
