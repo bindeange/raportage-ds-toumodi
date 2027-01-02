@@ -4,7 +4,7 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  try{
  const page=await browser.newPage({viewport:{width:1440,height:900},serviceWorkers:'block'});
  page.setDefaultTimeout(6000);
- let posted,bulkPosted,pcInventory,validation,catalogSynced=[],scannerPolls=0;const errors=[];
+ let posted,bulkPosted,pcInventory,validation,catalogSynced=[],scannerPolls=0,cachedMsupply=true,createdMsupply=0;const errors=[];
  page.on('dialog',async d=>d.type()==='confirm'?d.accept():d.dismiss());
  page.on('pageerror',e=>{console.error(e.message);errors.push(e.message)});
  const user={id:1,role:'ADMIN',nom_entite:'District test'},structure='Centre de test',now=new Date().toISOString();
@@ -12,15 +12,27 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  const product={id:'article',cip:'101',name:'Article test',unit:'Boîte',unit_price_fcfa:100,lots:[{lot_number:'EXISTANT',expiry_date:'2028-12-31'},{lot_number:'NOUVEAU',expiry_date:'2029-06-30'}],program_id:1,program_name:'PNLP',barcodes:['101','LOT-N'],barcode_details:[{code:'101',type:'PRODUCT'},{code:'LOT-N',type:'LOT',lot_number:'NOUVEAU',expiry_date:'2029-06-30'}],lignes_inventaire:1,stock_disponible:0};
  const productCMU={id:'article-cmu',cip:'101',name:'Article CMU sans code-barres',unit:'Boîte',program_id:2,program_name:'CMU',barcodes:[],barcode_details:[],lignes_inventaire:0};
  const productAlpha={id:'article-alpha',cip:'100',name:'Alpha',unit:'Comprimé',unit_price_fcfa:20,program_id:1,program_name:'PNLP',barcodes:[],barcode_details:[],lignes_inventaire:0};
- const mock={'clinical/bootstrap':{structures:[user,{id:2,nom_entite:structure,role:'USER'}]},'clinical/login':{token:'test',user},'inventory/inventories':{inventories:[row]},'inventory/inventories/abcd':{inventory:{...row,lines:[{product_name:product.name,quantity:2,unit_price_fcfa:300}]}},'inventory/settings':{settings:{}},'inventory/programs':{programs:[{name:'PNLP',id:1,product_count:2},{name:'CMU',id:2,product_count:1},{name:'Recouvrables',id:3,product_count:0}]},'inventory/catalog':{products:[product,productCMU,productAlpha]}};
+ const recLocal={id:'rec-local',cip:'R001',name:'Libellé local',unit:'Comprimé',unit_price_fcfa:50,program_id:3,program_name:'Recouvrables',barcodes:[],barcode_details:[],lots:[]};
+ const msupply={store:'store-test',list:{id:'rec-test',name:'Recouvrables mSupply'},refreshedAt:now,items:[{id:'r1',code:'R001',name:'Paracétamol 500 mg comprimé',unit:'Comprimé'},{id:'r2',code:'R700',name:'Produit inconnu',unit:'Boîte'},{id:'r3',code:'R003',name:'Paracétamol 100 mg comprimé',unit:'Comprimé'}]};
+ const mock={'clinical/bootstrap':{structures:[user,{id:2,nom_entite:structure,role:'USER'}]},'clinical/login':{token:'test',user},'inventory/inventories':{inventories:[row]},'inventory/inventories/abcd':{inventory:{...row,lines:[{product_name:product.name,quantity:2,unit_price_fcfa:300}]}},'inventory/settings':{settings:{}},'inventory/programs':{programs:[{name:'PNLP',id:1,product_count:2},{name:'CMU',id:2,product_count:1},{name:'Recouvrables',id:3,product_count:1}]},'inventory/catalog':{products:[product,productCMU,productAlpha,recLocal]}};
  await page.route('**/*',async r=>{
   const u=new URL(r.request().url()),path=u.pathname;
   if(path==='/api/inventory/count-reference'){
-   assert.equal(u.searchParams.get('structure'),structure);assert.equal(u.searchParams.get('program_id'),'1');
+   assert.equal(u.searchParams.get('structure'),structure);if(u.searchParams.get('program_id')==='3')return r.fulfill({json:{ok:true,references:[]}});assert.equal(u.searchParams.get('program_id'),'1');
    return r.fulfill({json:{ok:true,references:[
     {product_id:'article',lot_number:'EXISTANT',expiry_date:'2028-12-31',unit:'Boîte',unit_price_fcfa:'200',same_structure:true},
     {product_id:'article',lot_number:'NOUVEAU',expiry_date:'2029-06-30',unit:'Boîte',unit_price_fcfa:'210',same_structure:false}
    ]}});
+  }
+  if(path==='/api/inventory/msupply-recouvrables'){
+   assert.equal(r.request().headers().authorization,'Bearer test');
+   if(r.request().method()==='POST'){const b=r.request().postDataJSON();assert.equal(b.username,'msupply-test');assert.equal(b.password,'secret-fictif');cachedMsupply=true}
+   return r.fulfill({json:{ok:true,snapshot:cachedMsupply?msupply:null}});
+  }
+  if(path==='/api/inventory/articles/create'){
+   const {article}=r.request().postDataJSON();assert.equal(article.cip,'R700');assert.equal(article.program_name,'Recouvrables');assert.equal(article.unit_price_fcfa,0);createdMsupply++;
+   const saved={...article,program_id:'3',lots:[],barcodes:[],barcode_details:[]};mock['inventory/catalog'].products.push(saved);
+   return r.fulfill({json:{ok:true,created:true,article:saved}});
   }
   if(path==='/api/inventory/scanner/create')return r.fulfill({json:{ok:true,id:'scanner-test',code:'12345678901234567890123456789012',expires:Date.now()+3600000}});
   if(path==='/api/inventory/scanner/poll')return r.fulfill({json:{ok:true,paired:true,events:scannerPolls++===0?[{seq:1,raw:'LOT-N'}]:[]}});
@@ -49,7 +61,7 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
   if(path==='/api/inventory/apk'){assert.equal(r.request().headers().authorization,'Bearer test');return r.fulfill({body:Buffer.from('apk-test'),contentType:'application/vnd.android.package-archive',headers:{'Content-Disposition':'attachment; filename="Inventaire-DS-5.1.apk"'}});}
   if(path.startsWith('/api/'))return r.fulfill({json:{ok:true,...mock[path.slice(5)]}});
   const name=path.split('/').pop()||'index.html';
-  if(!['index.html','bureau.css','bureau.js','xlsx.min.js','mobile.html','bureau.webmanifest','apk-installation.svg','android-release.json'].includes(name))return r.abort();
+  if(!['index.html','bureau.css','bureau.js','xlsx.min.js','mobile.html','bureau.webmanifest','apk-installation.svg','android-release.json','count-recognition.js'].includes(name))return r.abort();
   return r.fulfill({path:'inventaire/'+name});
  });
  await page.goto('https://district.test/inventaire/');
@@ -149,7 +161,11 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  await click('#count-paste-open');await page.fill('#count-paste-text','DCI\r\nArticle test\r\nA ALPHA ACTUALISE\r\nProduit inconnu');
  await click('#count-paste-preview');await visible('#count-paste-review');
  assert.equal(await page.locator('#count-paste-apply').isEnabled(),false);
- await page.selectOption('#count-paste-rows select','__ignore__');await click('#count-paste-apply');
+ assert.equal(await page.locator('#count-rows tr[data-index]').count(),3,'recognized rows added immediately');
+ await page.waitForFunction(()=>document.querySelector('#count-paste-rows').textContent.includes('R700'));
+ assert.match(await page.innerText('#count-paste-rows'),/À traiter dans un inventaire Recouvrables/);
+ assert.equal(await page.locator('[data-msupply]').count(),0,'no cross-program additions');
+ await click('[data-paste-ignore]');
  assert.equal(await page.locator('#count-rows tr[data-index]').count(),3);
  assert.equal(await cell(2,'unit').inputValue(),'Comprimé');assert.equal(await cell(2,'unitPriceFcfa').inputValue(),'20');assert.equal(await cell(2,'quantity').inputValue(),'');
  await click('#count-final');await page.waitForFunction(()=>document.querySelector('#msg').textContent.includes('quantité physique à renseigner'));
@@ -168,6 +184,26 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  assert.equal(pcInventory.lines[0].lot,'EXISTANT');assert.equal(pcInventory.lines[1].expiry,'2029-07-31');assert.equal(pcInventory.lines[2].quantity,0);assert.ok(catalogSynced.every(s=>s.lots.every(l=>l.lot_number!=='NOUVEAU')));
  await click('#count-final');await page.waitForFunction(()=>document.querySelector('#detail-title').textContent.includes('Agent PC'));
  assert.deepEqual(validation,{expected_revision:1,complete:true});assert.match(await page.innerText('#detail-state'),/Inventaire validé/);
+ // Une nouvelle saisie Recouvrables : la liste distante non synchronisée
+ // est téléchargée avec les identifiants mSupply, puis compare les DCI restantes.
+ cachedMsupply=false;await click('nav a[href="#saisie"]');await visible('#count-start');
+ await page.selectOption('#count-structure',{label:structure});await page.selectOption('#count-program','3');await page.fill('#count-agent','Agent PC');
+ await click('#count-start button');await page.waitForFunction(()=>!document.querySelector('#count-code').disabled);
+ await click('#count-paste-open');await page.fill('#count-paste-text','Libellé local\nParacetamol 500 mg comprimé\nProduit inconnu');
+ await click('#count-paste-preview');await visible('#count-msupply-login');
+ assert.equal(await page.locator('#count-rows tr[data-index]').count(),1);
+ await page.fill('#count-msupply-user','msupply-test');await page.fill('#count-msupply-password','secret-fictif');await click('#count-msupply-sync');
+ await page.waitForFunction(()=>document.querySelectorAll('[data-msupply]').length===2);
+ assert.match(await page.innerText('#count-paste-rows'),/R001/);assert.match(await page.innerText('#count-paste-rows'),/Catalogue : Libellé local/);assert.match(await page.innerText('#count-paste-rows'),/À créer dans le catalogue/);
+ await page.setViewportSize({width:1024,height:880});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'paste overflow 1024');
+ if(process.env.PASTE_SCREENSHOT)await page.screenshot({path:process.env.PASTE_SCREENSHOT,fullPage:true});await page.setViewportSize({width:1440,height:900});
+ assert.equal(await page.inputValue('#count-msupply-password'),'');
+ await page.selectOption('[data-msupply="0"]','r1');await page.selectOption('[data-msupply="1"]','r2');await click('#count-paste-apply');
+ await page.waitForFunction(()=>document.querySelector('#count-paste').hidden);
+ assert.equal(createdMsupply,1);assert.equal(await page.locator('#count-rows tr[data-index]').count(),2);
+ assert.equal(await cell(0,'unitPriceFcfa').inputValue(),'50');assert.equal(await cell(1,'unitPriceFcfa').inputValue(),'');assert.equal(await cell(1,'quantity').inputValue(),'');assert.equal(await cell(1,'unit').inputValue(),'Boîte');
+ await click('#count-paste-open');await page.fill('#count-paste-text','Produit inconnu\nProduit inconnu');await click('#count-paste-preview');
+ assert.equal(await page.locator('#count-rows tr[data-index]').count(),2);assert.equal(createdMsupply,1);
  await click('footer button');await visible('#login-card');
  await page.goto('https://district.test/inventaire/mobile.html');await visible('#initGo');
  assert.deepEqual(errors,[]);console.log('Bureau 1024/1366/1920, filtres, transmission, catalogue Excel et saisie mobile vérifiés');

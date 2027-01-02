@@ -1,0 +1,9 @@
+# Coller les DCI Excel — inventaire en ligne
+
+1. Dans **Nouvel inventaire**, choisir la structure et le programme, puis **Coller les DCI Excel**.
+2. Coller une seule colonne et choisir **Reconnaître et ajouter les DCI**. Les désignations locales reconnues (correspondance unique, accents/casse/espaces normalisés) sont immédiatement enregistrées dans le brouillon, sans doublon ni report des quantités. Les références unitaires, derniers lots, DLC et prix restent gérées par le mécanisme actuel.
+3. Les DCI restantes sont automatiquement comparées à la dernière liste complète des produits Recouvrables de mSupply sauvegardée sur Neon. La première fois, ou pour actualiser la liste, entrer les accès mSupply du magasin du District. Le serveur utilise les listes de programmes mSupply (masterLists/masterListLines), en lecture seule et avec pagination. Si plusieurs listes sont proposées, confirmer la bonne liste.
+4. Une correspondance exacte de désignation ou de CIP est distinguée d'une suggestion. Vérifier dosage, forme, présentation et CIP. Les articles Recouvrables ne peuvent être ajoutés que dans un inventaire Recouvrables. Un CIP existant y est réutilisé, un nouvel article n'est créé qu'après confirmation explicite. Si son unité manque, compléter d'abord le catalogue. Quantité et prix inconnus ne sont pas inventés.
+5. Les DCI sans correspondance peuvent être rapprochées manuellement du catalogue du programme, ou ignorées explicitement. La validation globale reste inchangée.
+
+La connexion mSupply est éphémère, les accès ne sont pas conservés. Seuls la liste de produits, sa source, le magasin et sa date d'actualisation sont stockés dans Neon, accessibles au District admin. Si la synchronisation échoue, les lignes déjà reconnues demeurent dans le brouillon et l'ancienne liste, si présente, reste disponible. Aucune écriture vers mSupply.
